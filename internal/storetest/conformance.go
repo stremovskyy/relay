@@ -1,0 +1,149 @@
+// Package storetest shares persistence contract tests between shipped backends.
+package storetest
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/stremovskyy/relay/store"
+)
+
+func Run(t *testing.T, factory func(*testing.T) store.Store) {
+	t.Helper()
+	key := store.Key{Namespace: "contract", Service: "worker", Tenant: "tenant", Run: "run"}
+
+	t.Run("rollback", func(t *testing.T) {
+		s := factory(t)
+		ctx := context.Background()
+		sentinel := errors.New("abort")
+		err := s.Update(
+			ctx,
+			key,
+
+			func(tx store.Transaction) error { tx.Record().Data = []byte("discard"); return sentinel },
+		)
+
+		if !errors.Is(err, sentinel) {
+			t.Fatal(err)
+		}
+
+		if _, err = s.Get(ctx, key); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("failed creation persisted: %v", err)
+		}
+
+		if err = s.Update(ctx, key, func(tx store.Transaction) error { tx.Record().Data = []byte("keep"); return nil }); err != nil {
+			t.Fatal(err)
+		}
+
+		err = s.Update(ctx, key, func(tx store.Transaction) error { tx.Record().Data[0] = 'X'; return sentinel })
+
+		if !errors.Is(err, sentinel) {
+			t.Fatal(err)
+		}
+
+		row, err := s.Get(ctx, key)
+
+		if err != nil || string(row.Data) != "keep" || row.Revision != 1 {
+			t.Fatalf("rollback failed: %+v %v", row, err)
+		}
+
+		row.Data[0] = 'X'
+		other, err := s.Get(ctx, key)
+
+		if err != nil || string(other.Data) != "keep" {
+			t.Fatal("Get aliases persisted data", err)
+		}
+	})
+	t.Run("immutable-identity", func(t *testing.T) {
+		s := factory(t)
+		err := s.Update(
+			context.Background(),
+			key,
+
+			func(tx store.Transaction) error { tx.Record().Key.Tenant = "other"; return nil },
+		)
+
+		if !errors.Is(err, store.ErrIdentityChanged) {
+			t.Fatalf("identity mutation accepted: %v", err)
+		}
+
+		if _, err = s.Get(context.Background(), key); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("invalid record committed: %v", err)
+		}
+	})
+	t.Run("owned-revision", func(t *testing.T) {
+		s := factory(t)
+		ctx := context.Background()
+
+		for i := 1; i <= 3; i++ {
+			if err := s.Update(ctx, key, func(tx store.Transaction) error {
+				tx.Record().Revision = 900
+				tx.Record().Data = []byte("ok")
+
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+
+			row, err := s.Get(ctx, key)
+
+			if err != nil || row.Revision != uint64(i) {
+				t.Fatalf("callback controls revision: %+v %v", row, err)
+			}
+		}
+	})
+	t.Run("cancelled-callback", func(t *testing.T) {
+		s := factory(t)
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		err := s.Update(
+			ctx,
+			key,
+
+			func(store.Transaction) error { t.Fatal("callback on cancelled context"); return nil },
+		)
+
+		if !errors.Is(err, context.Canceled) {
+			t.Fatal(err)
+		}
+	})
+	t.Run("due-isolation", func(t *testing.T) {
+		s := factory(t)
+		ctx := context.Background()
+
+		for _, tenant := range []string{"b", "a"} {
+			k := key
+			k.Tenant = tenant
+
+			if err := s.Update(ctx, k, func(tx store.Transaction) error { tx.Record().WakeAt = 0; return nil }); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		hidden := key
+		hidden.Namespace = "different"
+
+		if err := s.Update(ctx, hidden, func(tx store.Transaction) error { tx.Record().WakeAt = 0; return nil }); err != nil {
+			t.Fatal(err)
+		}
+
+		keys, err := s.Due(ctx, key.Namespace, key.Service, 1)
+
+		if err != nil || len(keys) != 1 || keys[0].Tenant != "a" {
+			t.Fatalf("unstable order or isolation: %v %v", keys, err)
+		}
+
+		keys, err = s.Due(ctx, key.Namespace, "missing", 10)
+
+		if err != nil || len(keys) != 0 {
+			t.Fatal(keys, err)
+		}
+
+		keys, err = s.Due(ctx, key.Namespace, key.Service, 0)
+
+		if err != nil || len(keys) != 0 {
+			t.Fatal(keys, err)
+		}
+	})
+}
