@@ -1,0 +1,296 @@
+package relay
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"time"
+
+	"github.com/stremovskyy/relay/store"
+)
+
+// Invocation identifies one logical external effect, not one HTTP attempt.
+// Fencing is only effective at providers that implement it; Key must be used
+// for provider idempotency or lookup even when FencingToken is supplied.
+type Invocation struct {
+	Key            string
+	RunID          string
+	StepID         string
+	Tenant         string
+	FencingToken   uint64
+	Attempt        int
+	FirstAttemptAt time.Time
+}
+type Adapter[I, O any] interface {
+	Execute(context.Context, Invocation, I) (O, error)
+	// Resolve may poll, return a confirmed result, or safely re-submit using
+	// the SAME key if the provider contract permits it. Never guess success.
+	Resolve(context.Context, Invocation, I) (O, error)
+}
+type AdapterFuncs[I, O any] struct {
+	ExecuteFunc func(context.Context, Invocation, I) (O, error)
+	ResolveFunc func(context.Context, Invocation, I) (O, error)
+}
+
+func (a AdapterFuncs[I, O]) Execute(ctx context.Context, k Invocation, in I) (O, error) {
+	if a.ExecuteFunc == nil {
+		var z O
+
+		return z, Attention("missing_execute_adapter")
+	}
+
+	return a.ExecuteFunc(ctx, k, in)
+}
+
+func (a AdapterFuncs[I, O]) Resolve(ctx context.Context, k Invocation, in I) (O, error) {
+	if a.ResolveFunc == nil {
+		var z O
+
+		return z, Attention("missing_resolver")
+	}
+
+	return a.ResolveFunc(ctx, k, in)
+}
+
+type EffectClient[I, O any] struct {
+	Name    string
+	Adapter Adapter[I, O]
+	// MaximumExecuteAge bounds safe re-execution after explicit Retry errors.
+	// Resolve is still permitted beyond it. Zero disables this extra bound;
+	// the adapter still owns the provider's idempotency-window contract.
+	MaximumExecuteAge time.Duration
+}
+
+func (e EffectClient[I, O]) Do(c Call, input I) (O, error) {
+	return doEffect(c, e.Name, e.Adapter, input, e.MaximumExecuteAge)
+}
+
+func Effect[I, O any](c Call, name string, adapter Adapter[I, O], input I) (O, error) {
+	return doEffect(c, name, adapter, input, 0)
+}
+
+func doEffect[I, O any](c Call, name string, adapter Adapter[I, O], input I, window time.Duration) (O, error) {
+	return managed(c, func() (O, error) { return performEffect(c, name, adapter, input, window) })
+}
+
+func performEffect[I, O any](c Call, name string, adapter Adapter[I, O], input I, window time.Duration) (O, error) {
+	var zero O
+
+	if err := c.valid(); err != nil {
+		return zero, err
+	}
+
+	if !identifier.MatchString(name) || nilLike(adapter) || window < 0 {
+		return zero, ErrInvalidCall
+	}
+
+	raw, err := encode(input)
+	if err != nil {
+		return zero, Reject("invalid_effect_input")
+	}
+
+	if len(raw) > c.scope.node.valueLimit() {
+		return zero, Attention("value_limit")
+	}
+
+	inputHash := digest(raw)
+	var mode string
+	var saved json.RawMessage
+	var existing *Failure
+	var inv Invocation
+	err = c.scope.node.update(c.Context(), c.scope.key, nil, func(s *runState, tx store.Transaction) error {
+		t, err := checkTask(s, c, tx.Now().UnixMilli())
+		if err != nil {
+			return err
+		}
+
+		e := t.Effects[name]
+		if e == nil {
+			// Stop may have won after the handler was claimed. Serialize the
+			// first intent with that decision in this same journal transaction.
+			if s.stopping(t) {
+				return Reject("cancelled_before_effect")
+			}
+
+			if len(t.Effects) >= 32 {
+				return Attention("effect_limit")
+			}
+
+			e = &effectState{Phase: "new", InputHash: inputHash, BeganAt: tx.Now().UnixMilli()}
+			t.Effects[name] = e
+		}
+
+		if e.InputHash != inputHash {
+			return Attention("effect_input_changed")
+		}
+
+		if e.Phase == "succeeded" {
+			saved = append(json.RawMessage(nil), e.Result...)
+			mode = "cached"
+
+			return nil
+		}
+
+		if e.Phase == "rejected" {
+			existing = e.Problem
+			mode = "rejected"
+
+			return nil
+		}
+
+		mode = "resolve"
+		// A Retry can mean idempotent replay is safe, even when an earlier
+		// request took effect. During recovery only reconcile that intent.
+		if e.Phase == "new" && !s.stopping(t) {
+			mode = "execute"
+
+			if window > 0 && tx.Now().UnixMilli()-e.BeganAt > window.Milliseconds() {
+				return Attention("idempotency_window_expired")
+			}
+
+			e.Attempts++
+		} else {
+			e.Resolves++
+		}
+		// Write BEFORE I/O. A crash from this point is an uncertain effect,
+		// including a crash before the request was actually transmitted.
+		e.Phase = "uncertain"
+		e.Problem = &Failure{Kind: Uncertain, Code: "external_outcome_unknown"}
+		inv = Invocation{
+			Key:            c.OperationKey(name),
+			RunID:          s.ID,
+			StepID:         t.ID,
+			Tenant:         s.Tenant,
+			FencingToken:   t.Token,
+			Attempt:        e.Attempts,
+			FirstAttemptAt: time.UnixMilli(e.BeganAt),
+		}
+
+		return nil
+	})
+	if err != nil {
+		return zero, err
+	}
+
+	if mode == "cached" {
+		return decode[O](saved)
+	}
+
+	if mode == "rejected" {
+		if existing == nil {
+			existing = &Failure{Kind: Rejected, Code: "effect_rejected"}
+		}
+
+		return zero, existing
+	}
+
+	var out O
+	var callErr error
+	if mode == "execute" {
+		out, callErr = adapter.Execute(c.Context(), inv, input)
+	} else {
+		out, callErr = adapter.Resolve(c.Context(), inv, input)
+	}
+	var encoded json.RawMessage
+
+	if callErr == nil {
+		encoded, callErr = encode(out)
+		if callErr != nil {
+			callErr = Attention("invalid_external_output")
+		}
+
+		if len(encoded) > c.scope.node.valueLimit() {
+			callErr = Attention("value_limit")
+		}
+	}
+
+	problem := failure(callErr, Uncertain)
+	persistCtx, cancel := detached(c.Context())
+	defer cancel()
+
+	err = c.scope.node.update(persistCtx, c.scope.key, nil, func(s *runState, tx store.Transaction) error {
+		t, err := checkTask(s, c, tx.Now().UnixMilli())
+		if err != nil {
+			return err
+		}
+
+		e := t.Effects[name]
+
+		if e == nil || e.InputHash != inputHash {
+			return ErrConflict
+		}
+
+		if problem == nil {
+			e.Phase = "succeeded"
+			e.Result = encoded
+			e.Problem = nil
+
+			return nil
+		}
+
+		e.Problem = problem
+
+		switch problem.Kind {
+		case Rejected:
+			e.Phase = "rejected"
+		case Retryable:
+			e.Phase = "new"
+		default:
+			e.Phase = "uncertain"
+		}
+
+		return nil
+	})
+	if err != nil {
+		return zero, err
+	}
+
+	if problem != nil {
+		return zero, problem
+	}
+
+	return out, nil
+}
+
+func pendingEffect(t *taskState) *Failure {
+	var selected *Failure
+
+	for _, e := range t.Effects {
+		if e.Phase == "succeeded" {
+			continue
+		}
+
+		f := e.Problem
+		if f == nil {
+			f = &Failure{Kind: Uncertain, Code: "effect_not_confirmed"}
+		}
+
+		if selected == nil || failurePriority(f) > failurePriority(selected) ||
+			(failurePriority(f) == failurePriority(selected) && f.Code < selected.Code) {
+			selected = f
+		}
+	}
+
+	return selected
+}
+
+func hasSuccessfulEffect(t *taskState) bool {
+	for _, e := range t.Effects {
+		if e.Phase == "succeeded" {
+			return true
+		}
+	}
+
+	return false
+}
+
+func hasUncertainEffect(t *taskState) bool {
+	for _, e := range t.Effects {
+		if e.Phase == "uncertain" {
+			return true
+		}
+	}
+
+	return false
+}
+func isFenced(err error) bool { return errors.Is(err, ErrFenced) || errors.Is(err, ErrInvalidCall) }

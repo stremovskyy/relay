@@ -628,5 +628,3 @@ func (m Manifest) DOT() string {
 
 	return b.String()
 }
-
-func digest(b []byte) string { x := sha256.Sum256(b); return hex.EncodeToString(x[:]) }

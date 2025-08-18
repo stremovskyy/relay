@@ -1,0 +1,436 @@
+package relay
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/stremovskyy/relay/security"
+	"github.com/stremovskyy/relay/store"
+)
+
+// Observer is deliberately small. Adapters can add OpenTelemetry without
+// importing it into the runtime's dependency graph. Implementations must be
+// concurrent-safe, bounded, and non-panicking. Payloads are never provided.
+type Observer interface {
+	Attempt(context.Context, AttemptInfo) (context.Context, func(error))
+}
+type AttemptInfo struct {
+	Namespace, Service, Workflow, Version, Run, Step, Tenant string
+	Attempt                                                  int
+	Compensation                                             bool
+}
+
+// Propagation carries only bounded W3C tracing headers, never arbitrary baggage.
+type Propagation interface {
+	Inject(context.Context) map[string]string
+	Extract(context.Context, map[string]string) context.Context
+}
+
+func traceHeaders(in map[string]string) map[string]string {
+	out := map[string]string{}
+
+	for _, k := range []string{"traceparent", "tracestate"} {
+		if v := in[k]; v != "" && len(v) <= 512 {
+			out[k] = v
+		}
+	}
+
+	return out
+}
+
+type Config struct {
+	Namespace         string
+	Service           string
+	Store             store.Store
+	Transport         Transport
+	Auth              security.Authenticator
+	UnsafeDevelopment bool
+	Definitions       []Definition
+	Logger            *slog.Logger
+	Observer          Observer
+	Propagation       Propagation
+	Concurrency       int
+	PollInterval      time.Duration
+	Lease             time.Duration
+	AttemptTimeout    time.Duration
+	RetryMin          time.Duration
+	RetryMax          time.Duration
+	MaxAttempts       int
+	MaxFanout         int
+	MaxMessageBytes   int
+	MaxStateBytes     int
+}
+
+type Node struct {
+	cfg         Config
+	bindings    map[string]Binding
+	definitions map[string]Manifest
+	serving     atomic.Bool
+	clientOnly  bool
+}
+
+func New(c Config, services ...Service) (*Node, error) {
+	return newNode(c, false, services...)
+}
+
+// NewClient creates a journal-backed client without business handlers or a broker
+// connection. Start/StartAtomic, Wait, Snapshot, Inspect, Signal and recovery
+// requests use the same writer database as the service runtime. A separate
+// Node created with New must serve that namespace/service to execute work and
+// deliver its outbox. Serve, Tick and Receive are deliberately disabled here.
+// Database/API authorization remains the application's responsibility.
+func NewClient(c Config) (*Node, error) {
+	return newNode(c, true)
+}
+
+func newNode(c Config, clientOnly bool, services ...Service) (*Node, error) {
+	if !identifier.MatchString(c.Namespace) || !identifier.MatchString(c.Service) {
+		return nil, errors.New("relay: valid Namespace and Service are required")
+	}
+
+	if nilLike(c.Store) {
+		return nil, errors.New("relay: Store is required")
+	}
+
+	if !clientOnly && nilLike(c.Transport) {
+		return nil, errors.New("relay: Transport is required")
+	}
+
+	if nilLike(c.Auth) {
+		c.Auth = nil
+	}
+
+	if nilLike(c.Observer) {
+		c.Observer = nil
+	}
+
+	if nilLike(c.Propagation) {
+		c.Propagation = nil
+	}
+
+	if c.Auth == nil && !c.UnsafeDevelopment && !clientOnly {
+		return nil, errors.New("relay: protocol authentication required (UnsafeDevelopment is tests-only)")
+	}
+
+	if c.Logger == nil {
+		c.Logger = slog.Default()
+	}
+
+	if c.Concurrency == 0 {
+		c.Concurrency = 8
+	}
+
+	if c.PollInterval == 0 {
+		c.PollInterval = 100 * time.Millisecond
+	}
+
+	if c.Lease == 0 {
+		c.Lease = 30 * time.Second
+	}
+
+	if c.AttemptTimeout == 0 {
+		c.AttemptTimeout = 20 * time.Second
+	}
+
+	if c.RetryMin == 0 {
+		c.RetryMin = time.Second
+	}
+
+	if c.RetryMax == 0 {
+		c.RetryMax = time.Minute
+	}
+
+	if c.MaxAttempts == 0 {
+		c.MaxAttempts = 100
+	}
+
+	if c.MaxFanout == 0 {
+		c.MaxFanout = 256
+	}
+
+	if c.MaxMessageBytes == 0 {
+		c.MaxMessageBytes = 4 << 20
+	}
+
+	if c.MaxStateBytes == 0 {
+		c.MaxStateBytes = 32 << 20
+	}
+
+	if c.Concurrency < 1 || c.Concurrency > 1024 || c.PollInterval <= 0 || c.Lease < 30*time.Millisecond ||
+		c.AttemptTimeout <= 0 ||
+		c.RetryMin <= 0 ||
+		c.RetryMax < c.RetryMin ||
+		c.MaxAttempts < 1 ||
+		c.MaxFanout < 1 ||
+		c.MaxMessageBytes < 1024 ||
+		c.MaxStateBytes < c.MaxMessageBytes {
+		return nil, errors.New("relay: invalid runtime limits")
+	}
+
+	n := &Node{cfg: c, clientOnly: clientOnly, bindings: map[string]Binding{}, definitions: map[string]Manifest{}}
+
+	for _, svc := range services {
+		if svc.invalid != "" {
+			return nil, fmt.Errorf("relay: %s: %s", svc.Name, svc.invalid)
+		}
+
+		if svc.Name != c.Service {
+			return nil, fmt.Errorf("relay: cannot bind service %s on %s", svc.Name, c.Service)
+		}
+
+		for _, b := range svc.Bindings {
+			if b.invalid != "" {
+				return nil, fmt.Errorf("relay: %s", b.invalid)
+			}
+
+			if b.spec.Service != c.Service {
+				return nil, errors.New("relay: binding service mismatch")
+			}
+
+			if b.spec.Atomic != (b.atomic != nil) || (!b.spec.Atomic && b.execute == nil) {
+				return nil, errors.New("relay: invalid binding mode")
+			}
+
+			if b.spec.Reversible != (b.undo != nil) {
+				return nil, fmt.Errorf("relay: compensation contract missing or unexpected: %s", b.spec.Key())
+			}
+
+			if _, ok := n.bindings[b.spec.Key()]; ok {
+				return nil, fmt.Errorf("relay: duplicate binding %s", b.spec.Key())
+			}
+
+			n.bindings[b.spec.Key()] = b
+		}
+	}
+
+	identities := map[string]string{}
+
+	for _, d := range c.Definitions {
+		if nilLike(d) {
+			return nil, errors.New("relay: nil definition")
+		}
+
+		m := cloneManifest(d.Definition())
+
+		if err := validateManifest(m); err != nil {
+			return nil, err
+		}
+
+		hash := m.Hash
+		m.Hash = ""
+		raw, _ := json.Marshal(m)
+
+		if digest(raw) != hash {
+			return nil, errors.New("relay: invalid manifest hash")
+		}
+
+		m.Hash = hash
+		identity := m.Name + "@" + m.Version
+
+		if prior, ok := identities[identity]; ok && prior != hash {
+			return nil, errors.New("relay: same workflow version has conflicting plans")
+		}
+
+		identities[identity] = hash
+
+		for _, s := range m.Nodes {
+			if s.Operation.Service == c.Service && !clientOnly {
+				b, ok := n.bindings[s.Operation.Key()]
+
+				if !ok {
+					return nil, fmt.Errorf("relay: unbound local operation %s", s.Operation.Key())
+				}
+
+				if b.spec != s.Operation {
+					return nil, fmt.Errorf("relay: contract mismatch %s", s.Operation.Key())
+				}
+			}
+		}
+
+		n.definitions[m.Hash] = m
+	}
+
+	return n, nil
+}
+
+func digest(b []byte) string { x := sha256.Sum256(b); return hex.EncodeToString(x[:]) }
+func (n *Node) key(tenant, id string) store.Key {
+	return store.Key{Namespace: n.cfg.Namespace, Service: n.cfg.Service, Tenant: tenant, Run: id}
+}
+func (n *Node) Service() string { return n.cfg.Service }
+
+func (n *Node) update(
+	ctx context.Context,
+	key store.Key,
+	init func(int64) *runState,
+	fn func(*runState, store.Transaction) error,
+) error {
+	return n.cfg.Store.Update(ctx, key, func(tx store.Transaction) error {
+		r := tx.Record()
+		var s *runState
+		if len(r.Data) == 0 {
+			if init == nil {
+				return store.ErrNotFound
+			}
+
+			s = init(tx.Now().UnixMilli())
+		} else {
+			var err error
+			s, err = decodeState(*r)
+			if err != nil {
+				return err
+			}
+		}
+
+		if err := fn(s, tx); err != nil {
+			return err
+		}
+
+		if err := n.advance(s, tx.Now().UnixMilli()); err != nil {
+			return err
+		}
+
+		s.UpdatedAt = tx.Now().UnixMilli()
+		raw, err := json.Marshal(s)
+		if err != nil {
+			return err
+		}
+
+		if len(raw) > n.cfg.MaxStateBytes {
+			return errors.New("relay: state limit exceeded; split the workflow")
+		}
+
+		r.Data = raw
+		r.WakeAt = s.wake()
+
+		return nil
+	})
+}
+
+// Serve owns neither the DB nor the transport client; their creator closes
+// them after Serve returns. Cancellation stops workers, not business runs.
+func (n *Node) Serve(ctx context.Context) error {
+	if n.clientOnly {
+		return ErrClientOnly
+	}
+
+	if !n.serving.CompareAndSwap(false, true) {
+		return errors.New("relay: node already serving")
+	}
+
+	defer n.serving.Store(false)
+
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	transportDone := make(chan error, 1)
+	go func() { transportDone <- n.cfg.Transport.Consume(ctx, n.cfg.Service, n.Receive) }()
+	sem := make(chan struct{}, n.cfg.Concurrency)
+	var wg sync.WaitGroup
+	ticker := time.NewTicker(n.cfg.PollInterval)
+	defer ticker.Stop()
+
+	schedule := func() {
+		keys, err := n.cfg.Store.Due(ctx, n.cfg.Namespace, n.cfg.Service, n.cfg.Concurrency*4)
+		if err != nil {
+			if ctx.Err() == nil {
+				n.cfg.Logger.ErrorContext(ctx, "relay scan failed", "service", n.cfg.Service, "error", err)
+			}
+
+			return
+		}
+
+		for _, key := range keys {
+			select {
+			case sem <- struct{}{}:
+				wg.Add(1)
+				go func(k store.Key) {
+					defer wg.Done()
+					defer func() { <-sem }()
+
+					if err := n.process(ctx, k); err != nil && ctx.Err() == nil {
+						n.cfg.Logger.ErrorContext(
+							ctx,
+							"relay processing failed",
+							"service",
+							n.cfg.Service,
+							"run",
+							k.Run,
+							"error",
+							err,
+						)
+					}
+				}(key)
+			default:
+				return
+			}
+		}
+	}
+	schedule()
+	var result error
+	consumed := false
+loop:
+	for {
+		select {
+		case <-ctx.Done():
+			break loop
+		case err := <-transportDone:
+			consumed = true
+
+			if ctx.Err() == nil {
+				if err == nil {
+					err = errors.New("relay: transport stopped unexpectedly")
+				}
+
+				result = err
+			}
+
+			cancel()
+			break loop
+		case <-ticker.C:
+			schedule()
+		}
+	}
+	cancel()
+	wg.Wait()
+
+	// Consume implementations must honor context cancellation.
+	if !consumed {
+		<-transportDone
+	}
+
+	return result
+}
+
+// Tick executes a bounded deterministic scheduling pass, useful for tests and
+// externally scheduled workers. It is safe to call from multiple replicas.
+func (n *Node) Tick(ctx context.Context) error {
+	if n.clientOnly {
+		return ErrClientOnly
+	}
+
+	keys, err := n.cfg.Store.Due(ctx, n.cfg.Namespace, n.cfg.Service, n.cfg.Concurrency*4)
+	if err != nil {
+		return err
+	}
+
+	for _, k := range keys {
+		if err := n.process(ctx, k); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func detached(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+}

@@ -111,6 +111,15 @@ type Compensation[I, O any] struct {
 	Reason       string `json:"reason"`
 }
 
+type Binding struct {
+	invalid string
+	spec    OperationSpec
+
+	execute func(Call, json.RawMessage) (json.RawMessage, error)
+	atomic  func(Transaction, json.RawMessage) (json.RawMessage, error)
+	undo    func(Call, json.RawMessage) (json.RawMessage, error)
+}
+
 type Validator interface{ Validate() error }
 
 func validateValue[T any](v T) error {
@@ -141,6 +150,102 @@ func encode[T any](v T) (json.RawMessage, error) {
 	}
 
 	return json.Marshal(v)
+}
+
+// Bind creates a managed handler. All side effects inside fn must go through
+// Effect or Local; direct side effects cannot be made safe by this signature.
+func Bind[I, O any](op Operation[I, O], fn func(Call, I) (O, error)) Binding {
+	if fn == nil {
+		return Binding{invalid: "nil handler"}
+	}
+
+	return Binding{spec: op.spec, execute: func(call Call, raw json.RawMessage) (json.RawMessage, error) {
+		in, err := decode[I](raw)
+		if err != nil {
+			return nil, Reject("invalid_input")
+		}
+
+		out, err := fn(call, in)
+		if err != nil {
+			return nil, err
+		}
+
+		b, err := encode(out)
+		if err != nil {
+			return nil, Attention("invalid_output")
+		}
+
+		return b, nil
+	}}
+}
+
+func WithCompensation[I, O any](b Binding, fn func(Call, Compensation[I, O]) (Unit, error)) Binding {
+	if fn == nil || b.spec.InputType != typeName[I]() || b.spec.OutputType != typeName[O]() {
+		b.invalid = "invalid compensation handler or types"
+
+		return b
+	}
+
+	b.undo = func(c Call, raw json.RawMessage) (json.RawMessage, error) {
+		in, err := decode[Compensation[I, O]](raw)
+		if err != nil {
+			return nil, Attention("invalid_compensation")
+		}
+
+		out, err := fn(c, in)
+		if err != nil {
+			return nil, err
+		}
+
+		return encode(out)
+	}
+
+	return b
+}
+
+func BindAtomic[I, O any](op Operation[I, O], fn func(Transaction, I) (O, error)) Binding {
+	if fn == nil {
+		return Binding{invalid: "nil atomic handler"}
+	}
+
+	return Binding{spec: op.spec, atomic: func(tx Transaction, raw json.RawMessage) (json.RawMessage, error) {
+		in, err := decode[I](raw)
+		if err != nil {
+			return nil, Reject("invalid_input")
+		}
+
+		out, err := fn(tx, in)
+		if err != nil {
+			return nil, err
+		}
+
+		b, err := encode(out)
+		if err != nil {
+			return nil, Attention("invalid_output")
+		}
+
+		return b, nil
+	}}
+}
+
+type Service struct {
+	Name     string
+	Bindings []Binding
+	invalid  string
+}
+
+func Provide(name string, bindings ...Binding) Service {
+	return Service{Name: name, Bindings: bindings}
+}
+
+// BindService is used by generated bindings to validate an implementation
+// before taking method values (which panics on a nil interface).
+func BindService(name string, server any, build func() []Binding) Service {
+	if nilLike(server) || build == nil {
+		return Service{Name: name, invalid: "nil service implementation"}
+	}
+
+	return Provide(name, build()...)
 }
 
 func nilLike(v any) bool {

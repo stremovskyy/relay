@@ -1,0 +1,309 @@
+package relay
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/stremovskyy/relay/store"
+)
+
+type Key struct {
+	Tenant string
+	Value  string
+}
+
+func (k Key) validate() error {
+	if strings.TrimSpace(k.Tenant) == "" || len(k.Tenant) > 128 || strings.TrimSpace(k.Value) == "" ||
+		len(k.Value) > 512 {
+		return errors.New("relay: tenant and idempotency key are required and bounded")
+	}
+
+	// JSON replaces malformed byte sequences with U+FFFD. Distinct keys
+	// would then hash to the same run, or change tenant on a journal read.
+	if !utf8.ValidString(k.Tenant) || !utf8.ValidString(k.Value) {
+		return errors.New("relay: tenant and idempotency key must be valid UTF-8")
+	}
+
+	return nil
+}
+
+type Run[O any] struct {
+	ID     string
+	Tenant string
+	node   *Node
+}
+
+// Start durably accepts a run in the initiating service's local database.
+// The caller's context controls acceptance, never the business run lifetime.
+func Start[I, O any](ctx context.Context, n *Node, w Workflow[I, O], key Key, input I) (Run[O], error) {
+	return start(ctx, n, w, key, input, nil)
+}
+
+// StartAtomic commits acceptance with application SQL on the SAME writer.
+// prepare runs only for a newly accepted key, never an idempotent retry.
+// It must do SQL only, using tx.SQL(); no remote calls or manual commit.
+func StartAtomic[I, O any](
+	ctx context.Context,
+	n *Node,
+	w Workflow[I, O],
+	key Key,
+	input I,
+	prepare func(Transaction) error,
+) (Run[O], error) {
+	if prepare == nil {
+		return Run[O]{}, errors.New("relay: nil start preparation")
+	}
+
+	return start(ctx, n, w, key, input, prepare)
+}
+
+func start[I, O any](
+	ctx context.Context,
+	n *Node,
+	w Workflow[I, O],
+	key Key,
+	input I,
+	prepare func(Transaction) error,
+) (Run[O], error) {
+	var run Run[O]
+
+	if n == nil {
+		return run, errors.New("relay: nil node")
+	}
+
+	if err := key.validate(); err != nil {
+		return run, err
+	}
+
+	m := w.Definition()
+
+	if _, ok := n.definitions[m.Hash]; !ok {
+		return run, fmt.Errorf("%w: workflow not allowed on this node", ErrUnsupported)
+	}
+
+	raw, err := encode(input)
+	if err != nil {
+		return run, err
+	}
+
+	if len(raw) > n.valueLimit() {
+		return run, errors.New("relay: input exceeds value limit; use an immutable object reference")
+	}
+
+	identity, _ := json.Marshal([]string{n.cfg.Namespace, n.cfg.Service, key.Tenant, m.Name, key.Value})
+	id := digest(identity)
+	inputHash := digest(raw)
+	err = n.update(ctx, n.key(key.Tenant, id), func(now int64) *runState {
+		s := newState(id, key.Tenant, n.cfg.Service, m, n.cfg.Service, now)
+		s.InputHash = inputHash
+
+		if n.cfg.Propagation != nil {
+			s.Trace = traceHeaders(n.cfg.Propagation.Inject(ctx))
+		}
+
+		return s
+	}, func(s *runState, tx store.Transaction) error {
+		if s.InputHash != inputHash || s.Manifest.Name != m.Name {
+			return ErrConflict
+		}
+
+		if s.Manifest.OutputType != m.OutputType {
+			return fmt.Errorf("%w: existing run uses another result schema", ErrConflict)
+		}
+
+		if len(s.Input) > 0 {
+			return nil
+		}
+
+		if prepare != nil {
+			if _, err := tx.SQL(); err != nil {
+				return err
+			}
+
+			scope := &callScope{node: n, key: n.key(key.Tenant, id), ctx: ctx, atomicHandler: true}
+			scope.active.Store(true)
+			defer scope.active.Store(false)
+
+			call := Call{scope}
+
+			if err := call.closeHandler(prepare(Transaction{Call: call, tx: tx})); err != nil {
+				return err
+			}
+		}
+
+		// Start retries retain the first accepted manifest, including across a
+		// deployment of a newer workflow version with the same request key.
+		s.Input = raw
+
+		for _, service := range s.Manifest.services(false) {
+			if service == n.cfg.Service {
+				continue
+			}
+
+			needsInput := false
+
+			for _, spec := range s.Manifest.Nodes {
+				if spec.Operation.Service == service && usesInput(spec.Input) {
+					needsInput = true
+				}
+			}
+
+			n.enqueue(s, service, "start", tx.Now().UnixMilli(), func(msg *message) {
+				if needsInput {
+					msg.Input = raw
+				}
+			})
+		}
+
+		return nil
+	})
+	if err != nil {
+		return run, err
+	}
+
+	return Run[O]{ID: id, Tenant: key.Tenant, node: n}, nil
+}
+
+func Get[O any](n *Node, tenant, id string) Run[O] { return Run[O]{ID: id, Tenant: tenant, node: n} }
+
+func (r Run[O]) Snapshot(ctx context.Context) (Snapshot, error) {
+	if r.node == nil {
+		return Snapshot{}, errors.New("relay: invalid run")
+	}
+
+	return r.node.Snapshot(ctx, r.Tenant, r.ID)
+}
+
+func (n *Node) Snapshot(ctx context.Context, tenant, id string) (Snapshot, error) {
+	if tenant == "" || len(id) != 64 {
+		return Snapshot{}, store.ErrNotFound
+	}
+
+	row, err := n.cfg.Store.Get(ctx, n.key(tenant, id))
+	if err != nil {
+		return Snapshot{}, err
+	}
+
+	s, err := decodeState(row)
+	if err != nil {
+		return Snapshot{}, err
+	}
+
+	return s.Snapshot, nil
+}
+
+func (r Run[O]) Wait(ctx context.Context) (O, error) {
+	var zero O
+	ticker := time.NewTicker(50 * time.Millisecond)
+	defer ticker.Stop()
+
+	for {
+		snap, err := r.Snapshot(ctx)
+		if err != nil {
+			return zero, err
+		}
+
+		if snap.State == Succeeded {
+			return decode[O](snap.Result)
+		}
+
+		if snap.State.Terminal() || snap.State == RequiresAttention {
+			return zero, &RunError{ID: r.ID, State: snap.State, Code: snap.Code}
+		}
+
+		select {
+		case <-ctx.Done():
+			return zero, ctx.Err()
+		case <-ticker.C:
+		}
+	}
+}
+
+// Cancel submits a durable REQUEST to the final authority. nil means accepted
+// for delivery, not cancelled. Observe the run until its decision is known.
+func (r Run[O]) Cancel(ctx context.Context) error {
+	if r.node == nil {
+		return ErrInvalidCall
+	}
+
+	n := r.node
+
+	return n.update(ctx, n.key(r.Tenant, r.ID), nil, func(s *runState, tx store.Transaction) error {
+		if s.Origin != n.cfg.Service {
+			return ErrUnauthorized
+		}
+
+		if s.Snapshot.State.Terminal() {
+			return ErrTooLate
+		}
+
+		if s.Control != nil {
+			if s.Control.Decision != "" {
+				return ErrTooLate
+			}
+
+			n.stop(s, "cancelled", tx.Now().UnixMilli())
+		} else {
+			for _, out := range s.Outbox {
+				if out.Message.Kind == "cancel" {
+					return nil
+				}
+			}
+
+			n.enqueue(s, s.Manifest.authority(), "cancel", tx.Now().UnixMilli(), nil)
+		}
+
+		return nil
+	})
+}
+
+// Resume retries a locally parked step without clearing results, uncertainty,
+// operation keys, or the compensation journal. Authorization belongs to the
+// application's operator API; Relay deliberately exposes no unauthenticated UI.
+func (n *Node) Resume(ctx context.Context, tenant, id, step string) error {
+	return n.update(ctx, n.key(tenant, id), nil, func(s *runState, tx store.Transaction) error {
+		t := s.Tasks[step]
+		if t == nil {
+			return store.ErrNotFound
+		}
+
+		if t.Phase != attention {
+			return errors.New("relay: only an attention step can be resumed")
+		}
+
+		if !t.Undo && !t.After && s.Snapshot.State.Terminal() {
+			return ErrTooLate
+		}
+
+		if !t.Started && !t.Undo && t.Parent == "" {
+			// Input binding and fanout limits can park a plan node before
+			// execution. Let advance recheck them before any handler runs.
+			t.Phase = waiting
+			t.NextAt = 0
+		} else {
+			t.Phase = retrying
+			t.NextAt = tx.Now().UnixMilli()
+		}
+		t.RetryBase = t.Attempt
+
+		// Release callbacks received after their deadline only on explicit
+		// operator recovery. Missing callbacks keep their original deadlines.
+		for name, signal := range t.Signals {
+			if signal.Late {
+				signal.Late = false
+				t.Signals[name] = signal
+			}
+		}
+
+		t.Problem = nil
+		t.Revision++
+		n.progress(s, t, tx.Now().UnixMilli())
+
+		return nil
+	})
+}
