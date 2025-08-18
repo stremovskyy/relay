@@ -1,6 +1,7 @@
 package relay
 
 import (
+	"context"
 	"errors"
 	"testing"
 )
@@ -32,6 +33,21 @@ func TestInvalidPlansAreRejectedBeforeExecution(t *testing.T) {
 	}
 }
 
+func TestDefinitionIsImmutableAndHashStable(t *testing.T) {
+	w := paymentWorkflow()
+	a := w.Definition()
+	a.Nodes[0].Operation.Name = "corrupted"
+	b := w.Definition()
+
+	if b.Nodes[0].Operation.Name == "corrupted" {
+		t.Fatal("aliased manifest")
+	}
+
+	if paymentWorkflow().Definition().Hash != b.Hash {
+		t.Fatal("unstable manifest")
+	}
+}
+
 func TestAfterSuccessAlwaysDependsOnMainResult(t *testing.T) {
 	op := Op[int, int]("a", "main", "v1")
 	after := Op[int, int]("b", "after", "v1")
@@ -45,6 +61,16 @@ func TestAfterSuccessAlwaysDependsOnMainResult(t *testing.T) {
 	if !contains(m.Nodes[1].Dependencies, m.Result) || !m.Nodes[1].After {
 		t.Fatal("after effect not gated")
 	}
+}
+
+func FuzzEnvelopeDecoder(f *testing.F) {
+	f.Add([]byte(`{}`))
+	f.Add([]byte(`{"body":{"protocol":1}}`))
+	f.Add([]byte("garbage"))
+	f.Fuzz(func(t *testing.T, raw []byte) {
+		n := &Node{cfg: Config{Namespace: "test", Service: "banker", MaxMessageBytes: 4096, UnsafeDevelopment: true}}
+		_, _ = n.unpack(raw)
+	})
 }
 
 func TestObjectRejectsWrongAndUnknownFieldTypes(t *testing.T) {
@@ -88,6 +114,66 @@ func TestNilBuilderHelpersReturnInvalidReference(t *testing.T) {
 		if b != nil {
 			t.Fatal("nil builder fabricated a plan")
 		}
+	}
+}
+
+func TestPendingRunRejectsChangedUnderlyingType(t *testing.T) {
+	ctx := context.Background()
+	const original = 9007199254740993
+	type Amount int64
+	op := Op[Amount, int64]("bank", "record", "v1")
+	w := MustDefine("record", "v1", func(b *Builder, in Ref[Amount]) Plan[int64] {
+		return Plan[int64]{Result: CallTask(b, op, in)}
+	})
+	svc := Provide("bank", Bind(op, func(_ Call, in Amount) (int64, error) { return int64(in), nil }))
+	c := newCluster(t, []Definition{w}, svc)
+	n := c.nodes[0]
+	r, err := Start(ctx, n, w, Key{"tenant", "pending"}, original)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Both declarations have the same package path and reflected name.
+	{
+		type Amount float64
+		changed := Op[Amount, int64]("bank", "record", "v1")
+		next := MustDefine("record", "v1", func(b *Builder, in Ref[Amount]) Plan[int64] {
+			return Plan[int64]{Result: CallTask(b, changed, in)}
+		})
+
+		if next.Definition().Hash == w.Definition().Hash {
+			t.Fatal("underlying type change did not change the plan hash")
+		}
+
+		cfg := n.cfg
+		cfg.Definitions = []Definition{next}
+		replacement, err := New(cfg, Provide("bank", Bind(changed, func(_ Call, in Amount) (int64, error) {
+			t.Fatal("incompatible binding received a pending request")
+
+			return int64(in), nil
+		})))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if err := replacement.Tick(ctx); err != nil {
+			t.Fatal(err)
+		}
+
+		if s, err := r.Snapshot(ctx); err != nil || s.State != RequiresAttention ||
+			s.Code != "handler_version_missing" {
+			t.Fatalf("snapshot=%+v err=%v", s, err)
+		}
+	}
+
+	if err := n.Resume(ctx, r.Tenant, r.ID, w.Definition().Result); err != nil {
+		t.Fatal(err)
+	}
+
+	c.pump(t, 2)
+
+	if s, err := r.Snapshot(ctx); err != nil || s.State != Succeeded || string(s.Result) != "9007199254740993" {
+		t.Fatalf("snapshot=%+v err=%v", s, err)
 	}
 }
 
