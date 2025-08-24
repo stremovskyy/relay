@@ -1,0 +1,346 @@
+package relay
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+
+	memoryTransport "github.com/stremovskyy/relay/transport/memory"
+)
+
+func TestResumeRechecksFanoutBeforeExecutingItems(t *testing.T) {
+	ctx := context.Background()
+	op := Op[int, int]("worker", "double", "v1", ReadOnly())
+	w := MustDefine("resume-collection", "v1", func(b *Builder, in Ref[[]int]) Plan[[]int] {
+		return Plan[[]int]{Result: Each(b, op, in)}
+	})
+	var calls []int
+	svc := Provide("worker", Bind(op, func(_ Call, in int) (int, error) {
+		calls = append(calls, in)
+
+		return 2 * in, nil
+	}))
+	c := newCluster(t, []Definition{w}, svc)
+	n := c.nodes[0]
+	n.cfg.MaxFanout = 1
+	run, err := Start(ctx, n, w, Key{"tenant", "items"}, []int{3, 7})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	step := w.Definition().Result
+
+	if err := n.Resume(ctx, run.Tenant, run.ID, step); err != nil {
+		t.Fatal(err)
+	}
+
+	c.pump(t, 3)
+
+	if s, err := run.Snapshot(ctx); err != nil || s.State != RequiresAttention || s.Code != "fanout_limit" ||
+		len(calls) != 0 {
+		t.Fatalf("resume bypassed fanout limit: snapshot=%+v calls=%v err=%v", s, calls, err)
+	}
+
+	// A compatible worker with a larger limit can expand the original array.
+	cfg := n.cfg
+	cfg.MaxFanout = 2
+	c.nodes[0], err = New(cfg, svc)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := c.nodes[0].Resume(ctx, run.Tenant, run.ID, step); err != nil {
+		t.Fatal(err)
+	}
+
+	c.pump(t, 5)
+
+	if s, err := run.Snapshot(ctx); err != nil || s.State != Succeeded || string(s.Result) != "[6,14]" ||
+		!slices.Equal(calls, []int{3, 7}) {
+		t.Fatalf("snapshot=%+v calls=%v err=%v", s, calls, err)
+	}
+}
+
+func TestResumeRechecksMissingBinding(t *testing.T) {
+	ctx := context.Background()
+	type request struct {
+		Name string `json:"name,omitempty"`
+	}
+	op := Op[string, string]("worker", "name", "v1")
+	w := MustDefine("missing-binding", "v1", func(b *Builder, in Ref[request]) Plan[string] {
+		return Plan[string]{Result: CallTask(b, op, Field[request, string](in, "name"))}
+	})
+	c := newCluster(t, []Definition{w}, Provide("worker", Bind(op, func(Call, string) (string, error) {
+		t.Error("handler received unbound input")
+
+		return "", nil
+	})))
+	run, err := Start(ctx, c.nodes[0], w, Key{"t", "k"}, request{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := c.nodes[0].Resume(ctx, run.Tenant, run.ID, w.Definition().Result); err != nil {
+		t.Fatal(err)
+	}
+
+	c.pump(t, 3)
+
+	if s, err := run.Snapshot(ctx); err != nil || s.State != RequiresAttention || s.Code != "invalid_input_binding" ||
+		s.Steps[w.Definition().Result].Attempt != 0 {
+		t.Fatalf("snapshot=%+v err=%v", s, err)
+	}
+}
+
+func TestObjectProjectionAndEmptyObjectSurvivePlanCloning(t *testing.T) {
+	ctx := context.Background()
+	seed := Op[Unit, string]("worker", "seed", "v1", ReadOnly())
+	use := Op[string, string]("worker", "use", "v1", ReadOnly())
+	w := MustDefine("project-object", "v1", func(b *Builder, in Ref[string]) Plan[string] {
+		first := CallTask(b, seed, Object[Unit](b, nil))
+		obj := Object[pair](b, map[string]Action{"left": first, "right": in})
+
+		return Plan[string]{Result: CallTask(b, use, Field[pair, string](obj, "left"))}
+	})
+	c := newCluster(t, []Definition{w}, Provide("worker",
+		Bind(seed, func(Call, Unit) (string, error) { return "selected", nil }),
+		Bind(use, func(_ Call, in string) (string, error) { return in, nil })))
+	run, err := Start(ctx, c.nodes[0], w, Key{"t", "k"}, "other")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	c.pump(t, 5)
+
+	if s, err := run.Snapshot(ctx); err != nil || s.State != Succeeded || string(s.Result) != `"selected"` {
+		t.Fatalf("snapshot=%+v err=%v", s, err)
+	}
+}
+
+func TestDelayedUndoProgressCannotClearAttention(t *testing.T) {
+	ctx := context.Background()
+	create := Op[int, int]("worker", "create", "v1", Reversible())
+	finish := Op[int, int]("authority", "finish", "v1", ReadOnly())
+	w := MustDefine("undo-order", "v1", func(b *Builder, in Ref[int]) Plan[int] {
+		second := CallTask(b, create, CallTask(b, create, in))
+
+		return Plan[int]{Result: CallTask(b, finish, second), OnFailure: Compensate}
+	})
+	var undos []int
+	work := WithCompensation[int, int](Bind(create, func(_ Call, in int) (int, error) {
+		return in + 1, nil
+	}), func(_ Call, in Compensation[int, int]) (Unit, error) {
+		undos = append(undos, in.Input)
+
+		if len(undos) == 1 {
+			return Unit{}, Attention("needs_review")
+		}
+
+		return Unit{}, nil
+	})
+	c := newCluster(t, []Definition{w},
+		Provide("authority", Bind(finish, func(Call, int) (int, error) { return 0, Reject("failed") })),
+		Provide("worker", work))
+	authority := c.nodes[0]
+	var delayed []byte
+	c.bus.Filter(func(p memoryTransport.Packet) (int, error) {
+		m, err := authority.unpack(p.Body)
+
+		if err == nil && m.Kind == "undo-result" && m.Outcome.Phase == executing {
+			delayed = p.Body
+
+			return 0, nil
+		}
+
+		return 1, nil
+	})
+	run, err := Start(ctx, authority, w, Key{"t", "k"}, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	c.pump(t, 25)
+
+	if s, err := run.Snapshot(ctx); err != nil || s.State != RequiresAttention || delayed == nil {
+		t.Fatalf("expected parked compensation, got %+v err=%v", s, err)
+	}
+
+	c.bus.Filter(nil)
+
+	if err := authority.Receive(ctx, delayed); err != nil {
+		t.Fatal(err)
+	}
+
+	if s, err := run.Snapshot(ctx); err != nil || s.State != RequiresAttention ||
+		s.Code != "compensation_requires_attention" {
+		t.Fatalf("stale progress cleared attention: snapshot=%+v err=%v", s, err)
+	}
+
+	step := "undo/" + w.Definition().Nodes[1].ID
+
+	if err := c.nodes[1].Resume(ctx, run.Tenant, run.ID, step); err != nil {
+		t.Fatal(err)
+	}
+
+	c.pump(t, 25)
+
+	if s, err := run.Snapshot(ctx); err != nil || s.State != Compensated || !slices.Equal(undos, []int{2, 2, 1}) {
+		t.Fatalf("snapshot=%+v undos=%v err=%v", s, undos, err)
+	}
+}
+
+func TestKeyRejectsLossyJSONEncoding(t *testing.T) {
+	for _, key := range []Key{{Tenant: "tenant", Value: "\xff"}, {Tenant: "\xff", Value: "key"}} {
+		if err := key.validate(); err == nil {
+			t.Fatalf("accepted invalid UTF-8 in key %+v", key)
+		}
+	}
+}
+
+func TestDecodeStateRejectsInvalidRecoveryIndexAndChildCycles(t *testing.T) {
+	ctx := context.Background()
+	op := Op[int, int]("worker", "item", "v1", ReadOnly())
+	w := MustDefine("corruption", "v1", func(b *Builder, in Ref[[]int]) Plan[[]int] {
+		return Plan[[]int]{Result: Each(b, op, in)}
+	})
+	c := newCluster(
+		t,
+		[]Definition{w},
+		Provide("worker", Bind(op, func(_ Call, in int) (int, error) { return in, nil })),
+	)
+	n := c.nodes[0]
+	run, err := Start(ctx, n, w, Key{"t", "k"}, []int{1})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	row, err := n.cfg.Store.Get(ctx, n.key(run.Tenant, run.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for name, mutate := range map[string]func(*runState){
+		"negative undo index": func(s *runState) { s.Control.UndoIndex = -1 },
+		"orphaned child":      func(s *runState) { s.Tasks[s.Manifest.Result].Children = nil },
+		"child cycle": func(s *runState) {
+			parent := s.Tasks[s.Manifest.Result]
+			parent.Children = []string{parent.ID}
+			parent.Parent = parent.ID
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, err := decodeState(row)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			mutate(s)
+			bad := row
+			bad.Data, err = json.Marshal(s)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if _, err := decodeState(bad); !errors.Is(err, ErrCorruptState) {
+				t.Fatalf("expected corrupt state, got %v", err)
+			}
+		})
+	}
+}
+
+func TestEachRemoteDeliveryPreservesCompensationData(t *testing.T) {
+	ctx := context.Background()
+	item := Op[int, string]("worker", "allocate", "v1", Reversible())
+	join := Op[[]string, int]("owner", "activate", "v1")
+	w := MustDefine("batch", "v1", func(b *Builder, in Ref[[]int]) Plan[int] {
+		return Plan[int]{Result: CallTask(b, join, Each(b, item, in)), OnFailure: Compensate}
+	})
+	// Each value fits and the array fits. Two copies of the array do not.
+	value := func(i int) string { return strings.Repeat(string(rune('a'+i)), 2048) }
+	var undone []int
+	var joins int
+	work := WithCompensation(Bind(item, func(_ Call, i int) (string, error) {
+		return value(i), nil
+	}), func(_ Call, undo Compensation[int, string]) (Unit, error) {
+		if undo.Output != value(undo.Input) {
+			t.Fatal("lost original child result")
+		}
+
+		undone = append(undone, undo.Input)
+
+		return Unit{}, nil
+	})
+	c := newCluster(t, []Definition{w}, Provide("worker", work),
+		Provide("owner", Bind(join, func(_ Call, out []string) (int, error) {
+			joins++
+
+			if len(out) != 9 {
+				t.Fatalf("delivered %d items", len(out))
+			}
+
+			for i := range out {
+				if out[i] != value(i) {
+					t.Fatalf("wrong output at index %d", i)
+				}
+			}
+
+			return 0, Reject("unavailable")
+		})))
+
+	for _, n := range c.nodes {
+		n.cfg.MaxMessageBytes = 32 << 10
+	}
+
+	r, err := Start(ctx, c.nodes[0], w, Key{"tenant", "batch"}, []int{0, 1, 2, 3, 4, 5, 6, 7, 8})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	c.pump(t, 85)
+
+	if s, err := r.Snapshot(ctx); err != nil || s.State != Compensated || joins != 1 ||
+		!slices.Equal(undone, []int{8, 7, 6, 5, 4, 3, 2, 1, 0}) {
+		t.Fatalf("state=%s joins=%d undos=%v err=%v", s.State, joins, undone, err)
+	}
+}
+
+func TestEachResultLimitCanResume(t *testing.T) {
+	ctx := context.Background()
+	op := Op[int, string]("worker", "item", "v1", ReadOnly())
+	w := MustDefine("large-group", "v1", func(b *Builder, in Ref[[]int]) Plan[[]string] {
+		return Plan[[]string]{Result: Each(b, op, in)}
+	})
+	var calls [7]int
+	c := newCluster(t, []Definition{w}, Provide("worker", Bind(op, func(_ Call, i int) (string, error) {
+		calls[i]++
+
+		return strings.Repeat("x", 500), nil
+	})))
+	n := c.nodes[0]
+	n.cfg.MaxMessageBytes = 4096
+	run, err := Start(ctx, n, w, Key{"tenant", "limit"}, []int{0, 1, 2, 3, 4, 5, 6})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	c.pump(t, 10)
+
+	if s, err := run.Snapshot(ctx); err != nil || s.State != RequiresAttention || s.Code != "fanout_result_limit" {
+		t.Fatalf("snapshot=%+v err=%v", s, err)
+	}
+
+	n.cfg.MaxMessageBytes = 8192
+
+	if err := n.Resume(ctx, run.Tenant, run.ID, itemID(w.Definition().Result, 6)); err != nil {
+		t.Fatal(err)
+	}
+
+	c.pump(t, 3)
+
+	if s, err := run.Snapshot(ctx); err != nil || s.State != Succeeded || calls != [7]int{1, 1, 1, 1, 1, 1, 2} {
+		t.Fatalf("state=%s calls=%v err=%v", s.State, calls, err)
+	}
+}
