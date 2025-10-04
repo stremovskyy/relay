@@ -1,0 +1,231 @@
+// Package sqlstore implements Relay's journal with database/sql. It intentionally
+// imports no database driver. Use the writer/primary connection, not a replica.
+package sqlstore
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/stremovskyy/relay/store"
+)
+
+type Dialect string
+
+const (
+	MySQL      Dialect = "mysql"
+	PostgreSQL Dialect = "postgres"
+	SQLite     Dialect = "sqlite"
+)
+
+type Store struct {
+	db      *sql.DB
+	dialect Dialect
+}
+
+func New(db *sql.DB, dialect Dialect) (*Store, error) {
+	if db == nil {
+		return nil, errors.New("relay/sqlstore: nil DB")
+	}
+
+	if dialect != MySQL && dialect != PostgreSQL && dialect != SQLite {
+		return nil, errors.New("relay/sqlstore: unsupported dialect")
+	}
+
+	return &Store{db: db, dialect: dialect}, nil
+}
+
+func (s *Store) query(q string) string {
+	if s.dialect != PostgreSQL {
+		return q
+	}
+
+	var b strings.Builder
+	i := 1
+
+	for _, r := range q {
+		if r == '?' {
+			fmt.Fprintf(&b, "$%d", i)
+			i++
+		} else {
+			b.WriteRune(r)
+		}
+	}
+
+	return b.String()
+}
+
+func (s *Store) nowQuery() string {
+	switch s.dialect {
+	case MySQL:
+		return "SELECT CAST(UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3))*1000 AS SIGNED)"
+	case PostgreSQL:
+		return "SELECT CAST(EXTRACT(EPOCH FROM clock_timestamp())*1000 AS BIGINT)"
+	default:
+		return "SELECT CAST((julianday('now')-2440587.5)*86400000 AS INTEGER)"
+	}
+}
+func keyArgs(k store.Key) []any { return []any{k.Namespace, k.Service, k.Tenant, k.Run} }
+
+const selectRecord = "SELECT revision, wake_at, data FROM relay_state WHERE namespace=? AND service=? AND tenant=? AND run_id=?"
+
+func (s *Store) Get(ctx context.Context, k store.Key) (store.Record, error) {
+	r := store.Record{Key: k}
+	err := s.db.QueryRowContext(ctx, s.query(selectRecord), keyArgs(k)...).Scan(&r.Revision, &r.WakeAt, &r.Data)
+
+	if errors.Is(err, sql.ErrNoRows) {
+		err = store.ErrNotFound
+	}
+
+	return r, err
+}
+
+type transaction struct {
+	tx  *sql.Tx
+	r   *store.Record
+	now time.Time
+}
+
+func (t transaction) Record() *store.Record { return t.r }
+func (t transaction) Now() time.Time        { return t.now }
+func (t transaction) SQL() (*sql.Tx, error) { return t.tx, nil }
+
+func (s *Store) Update(ctx context.Context, k store.Key, fn func(store.Transaction) error) error {
+	isolation := sql.LevelReadCommitted
+
+	if s.dialect == SQLite {
+		isolation = sql.LevelSerializable
+	}
+
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: isolation})
+	if err != nil {
+		return err
+	}
+
+	defer tx.Rollback()
+
+	insert := "INSERT INTO relay_state (namespace,service,tenant,run_id,revision,wake_at,data) VALUES (?,?,?,?,0,?,?)"
+	if s.dialect == MySQL {
+		insert += " ON DUPLICATE KEY UPDATE run_id=run_id"
+	} else {
+		insert += " ON CONFLICT (namespace,service,tenant,run_id) DO NOTHING"
+	}
+	args := append(keyArgs(k), store.Idle, []byte{})
+
+	if _, err = tx.ExecContext(ctx, s.query(insert), args...); err != nil {
+		return err
+	}
+
+	q := selectRecord
+
+	if s.dialect != SQLite {
+		q += " FOR UPDATE"
+	}
+
+	r := store.Record{Key: k}
+
+	if err = tx.QueryRowContext(ctx, s.query(q), keyArgs(k)...).Scan(&r.Revision, &r.WakeAt, &r.Data); err != nil {
+		return err
+	}
+
+	revision := r.Revision
+	var ms int64
+
+	if err = tx.QueryRowContext(ctx, s.nowQuery()).Scan(&ms); err != nil {
+		return err
+	}
+
+	// Never retry fn in the adapter: it may execute business SQL.
+	if err = fn(transaction{tx, &r, time.UnixMilli(ms).UTC()}); err != nil {
+		return err
+	}
+
+	if r.Key != k {
+		return store.ErrIdentityChanged
+	}
+
+	if err = ctx.Err(); err != nil {
+		return err
+	}
+
+	update := "UPDATE relay_state SET revision=?, wake_at=?, data=? WHERE namespace=? AND service=? AND tenant=? AND run_id=? AND revision=?"
+	args = []any{revision + 1, r.WakeAt, r.Data}
+	args = append(args, keyArgs(k)...)
+	args = append(args, revision)
+	result, err := tx.ExecContext(ctx, s.query(update), args...)
+	if err != nil {
+		return err
+	}
+
+	count, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+
+	if count != 1 {
+		return store.ErrConflict
+	}
+
+	return tx.Commit()
+}
+
+func (s *Store) Due(ctx context.Context, ns, service string, limit int) ([]store.Key, error) {
+	if limit <= 0 {
+		return nil, nil
+	}
+
+	var now int64
+
+	if err := s.db.QueryRowContext(ctx, s.nowQuery()).Scan(&now); err != nil {
+		return nil, err
+	}
+
+	q := s.query(
+		"SELECT namespace,service,tenant,run_id FROM relay_state WHERE namespace=? AND service=? AND wake_at<=? ORDER BY wake_at,run_id,tenant LIMIT ?",
+	)
+	rows, err := s.db.QueryContext(ctx, q, ns, service, now, limit)
+	if err != nil {
+		return nil, err
+	}
+
+	defer rows.Close()
+
+	var keys []store.Key
+
+	for rows.Next() {
+		var key store.Key
+
+		if err = rows.Scan(&key.Namespace, &key.Service, &key.Tenant, &key.Run); err != nil {
+			return nil, err
+		}
+
+		keys = append(keys, key)
+	}
+
+	return keys, rows.Err()
+}
+
+// Check verifies connectivity and the journal columns without running DDL or
+// scanning business payloads. It does not validate every index or SQL type.
+func (s *Store) Check(ctx context.Context) error {
+	rows, err := s.db.QueryContext(
+		ctx,
+		"SELECT namespace,service,tenant,run_id,revision,wake_at,data FROM relay_state WHERE 1=0",
+	)
+	if err != nil {
+		return fmt.Errorf("relay/sqlstore: journal schema check failed: %w", err)
+	}
+
+	defer rows.Close()
+
+	if err = rows.Err(); err != nil {
+		return err
+	}
+
+	return rows.Close()
+}
+
+var _ store.Store = (*Store)(nil)
