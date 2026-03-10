@@ -1,0 +1,16 @@
+module github.com/stremovskyy/relay/adapters/kafka
+
+go 1.26.0
+
+require (
+	github.com/stremovskyy/relay v0.1.0-rc.3
+	github.com/twmb/franz-go v1.20.7
+)
+
+require (
+	github.com/klauspost/compress v1.18.4 // indirect
+	github.com/pierrec/lz4/v4 v4.1.25 // indirect
+	github.com/twmb/franz-go/pkg/kmsg v1.12.0 // indirect
+)
+
+replace github.com/stremovskyy/relay => ../..
