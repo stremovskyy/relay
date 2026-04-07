@@ -3,7 +3,6 @@ package relay
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"time"
 
 	"github.com/stremovskyy/relay/store"
@@ -293,4 +292,3 @@ func hasUncertainEffect(t *taskState) bool {
 
 	return false
 }
-func isFenced(err error) bool { return errors.Is(err, ErrFenced) || errors.Is(err, ErrInvalidCall) }

@@ -47,16 +47,12 @@ func TestWriterLockAndRollback(t *testing.T) {
 
 			storetest.CreateSchema(t, ctx, db, "../../store/sqlstore/schema/"+tc.name+".sql")
 			key := store.Key{
-				Namespace: "integration",
+				Namespace: "integration" + time.Now().Format("20060102150405.000000000"),
 				Service:   "test",
 				Tenant:    "t",
-				Run:       time.Now().Format("20060102150405.000000000"),
+				Run:       "counter",
 			}
-
-			if err = journal.Update(ctx, key, func(tx store.Transaction) error { tx.Record().Data = []byte("0"); return nil }); err != nil {
-				t.Fatal(err)
-			}
-
+			// Race the initial insert as well as subsequent row locks.
 			var wg sync.WaitGroup
 			errs := make(chan error, 20)
 
@@ -68,10 +64,13 @@ func TestWriterLockAndRollback(t *testing.T) {
 					errs <- journal.Update(ctx, key, func(tx store.Transaction) error {
 						var n int
 
-						if err := json.Unmarshal(tx.Record().Data, &n); err != nil {
-							return err
+						if tx.Record().Revision != 0 {
+							if err := json.Unmarshal(tx.Record().Data, &n); err != nil {
+								return err
+							}
 						}
 
+						tx.Record().WakeAt = tx.Now().UnixMilli()
 						n++
 						tx.Record().Data, _ = json.Marshal(n)
 
@@ -93,6 +92,12 @@ func TestWriterLockAndRollback(t *testing.T) {
 
 			if err != nil || string(row.Data) != "20" {
 				t.Fatal(string(row.Data), err)
+			}
+
+			due, err := journal.Due(ctx, key.Namespace, key.Service, 10)
+
+			if err != nil || len(due) != 1 || due[0] != key || row.Revision != 20 {
+				t.Fatalf("due=%v revision=%d err=%v", due, row.Revision, err)
 			}
 
 			aborted := errors.New("rollback")

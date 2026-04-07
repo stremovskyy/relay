@@ -156,6 +156,10 @@ func (c Call) closeHandler(err error) error {
 	return err
 }
 
+func (t *taskState) ownsLease(token uint64, now int64) bool {
+	return t != nil && t.Token == token && t.Phase == executing && t.LeaseUntil > now
+}
+
 func checkTask(s *runState, c Call, now int64) (*taskState, error) {
 	if c.scope == nil || !c.scope.active.Load() {
 		return nil, ErrInvalidCall
@@ -163,7 +167,7 @@ func checkTask(s *runState, c Call, now int64) (*taskState, error) {
 
 	t := s.Tasks[c.scope.task]
 
-	if t == nil || t.Token != c.scope.token || t.Phase != executing || t.LeaseUntil <= now {
+	if !t.ownsLease(c.scope.token, now) {
 		return nil, ErrFenced
 	}
 

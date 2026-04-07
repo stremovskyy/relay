@@ -117,7 +117,7 @@ func start[I, O any](
 		}
 
 		if len(s.Input) > 0 {
-			return nil
+			return errUnchanged
 		}
 
 		if prepare != nil {

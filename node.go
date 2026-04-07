@@ -74,6 +74,7 @@ type Node struct {
 	bindings    map[string]Binding
 	definitions map[string]Manifest
 	serving     atomic.Bool
+	wake        chan struct{}
 	clientOnly  bool
 }
 
@@ -175,7 +176,13 @@ func newNode(c Config, clientOnly bool, services ...Service) (*Node, error) {
 		return nil, errors.New("relay: invalid runtime limits")
 	}
 
-	n := &Node{cfg: c, clientOnly: clientOnly, bindings: map[string]Binding{}, definitions: map[string]Manifest{}}
+	n := &Node{
+		cfg:         c,
+		clientOnly:  clientOnly,
+		wake:        make(chan struct{}, 1),
+		bindings:    map[string]Binding{},
+		definitions: map[string]Manifest{},
+	}
 
 	for _, svc := range services {
 		if svc.invalid != "" {
@@ -273,7 +280,8 @@ func (n *Node) update(
 	init func(int64) *runState,
 	fn func(*runState, store.Transaction) error,
 ) error {
-	return n.cfg.Store.Update(ctx, key, func(tx store.Transaction) error {
+	var due bool
+	err := n.cfg.Store.Update(ctx, key, func(tx store.Transaction) error {
 		r := tx.Record()
 		var s *runState
 		if len(r.Data) == 0 {
@@ -310,9 +318,33 @@ func (n *Node) update(
 
 		r.Data = raw
 		r.WakeAt = s.wake()
+		due = r.WakeAt <= s.UpdatedAt
 
 		return nil
 	})
+
+	if err == errUnchanged {
+		return nil
+	}
+
+	if err == nil && due && n.serving.Load() {
+		n.notify()
+	}
+
+	return err
+}
+
+// Returning this from a journal callback rolls back a stale scan or a
+// duplicate delivery without rewriting the record or advancing its revision.
+var errUnchanged = errors.New("relay: unchanged journal")
+
+// Hints coalesce. The journal remains authoritative, including on restart
+// and when another process commits work without notifying this node.
+func (n *Node) notify() {
+	select {
+	case n.wake <- struct{}{}:
+	default:
+	}
 }
 
 // Serve owns neither the DB nor the transport client; their creator closes
@@ -333,53 +365,57 @@ func (n *Node) Serve(ctx context.Context) error {
 
 	transportDone := make(chan error, 1)
 	go func() { transportDone <- n.cfg.Transport.Consume(ctx, n.cfg.Service, n.Receive) }()
-	sem := make(chan struct{}, n.cfg.Concurrency)
+	// Each reservation covers both the claim and its handlers. A worker
+	// returns unused slots immediately and completed slots after commit.
+	free := n.cfg.Concurrency
+	released := make(chan int, free)
+	var keys []store.Key
 	var wg sync.WaitGroup
 	ticker := time.NewTicker(n.cfg.PollInterval)
 	defer ticker.Stop()
 
-	schedule := func() {
-		keys, err := n.cfg.Store.Due(ctx, n.cfg.Namespace, n.cfg.Service, n.cfg.Concurrency*4)
-		if err != nil {
-			if ctx.Err() == nil {
-				n.cfg.Logger.ErrorContext(ctx, "relay scan failed", "service", n.cfg.Service, "error", err)
-			}
-
-			return
-		}
-
-		for _, key := range keys {
-			select {
-			case sem <- struct{}{}:
-				wg.Add(1)
-				go func(k store.Key) {
-					defer wg.Done()
-					defer func() { <-sem }()
-
-					if err := n.process(ctx, k); err != nil && ctx.Err() == nil {
-						n.cfg.Logger.ErrorContext(
-							ctx,
-							"relay processing failed",
-							"service",
-							n.cfg.Service,
-							"run",
-							k.Run,
-							"error",
-							err,
-						)
-					}
-				}(key)
-			default:
-				return
-			}
-		}
-	}
-	schedule()
+	n.notify()
 	var result error
 	consumed := false
 loop:
-	for {
+	for ctx.Err() == nil {
+		for len(keys) > 0 && free > 0 {
+			// Split the currently available slots across runs in scan order.
+			slots := max(1, free/len(keys))
+			key := keys[0]
+			keys = keys[1:]
+			free -= slots
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+
+				if err := n.process(ctx, key, slots, released); err != nil && ctx.Err() == nil {
+					n.cfg.Logger.ErrorContext(ctx, "relay processing failed", "service", n.cfg.Service, "run", key.Run, "error", err)
+				}
+			}()
+		}
+
+		var wake <-chan struct{}
+
+		if free > 0 {
+			wake = n.wake
+		}
+
 		select {
+		case slots := <-released:
+			free += slots
+		case <-wake:
+			var err error
+			keys, err = n.cfg.Store.Due(ctx, n.cfg.Namespace, n.cfg.Service, n.cfg.Concurrency*4)
+			if err != nil {
+				keys = nil
+
+				if ctx.Err() == nil {
+					n.cfg.Logger.ErrorContext(ctx, "relay scan failed", "service", n.cfg.Service, "error", err)
+				}
+			} else if len(keys) == n.cfg.Concurrency*4 {
+				n.notify()
+			}
 		case <-ctx.Done():
 			break loop
 		case err := <-transportDone:
@@ -396,7 +432,7 @@ loop:
 			cancel()
 			break loop
 		case <-ticker.C:
-			schedule()
+			n.notify()
 		}
 	}
 	cancel()
@@ -423,7 +459,7 @@ func (n *Node) Tick(ctx context.Context) error {
 	}
 
 	for _, k := range keys {
-		if err := n.process(ctx, k); err != nil {
+		if err := n.process(ctx, k, 1, nil); err != nil {
 			return err
 		}
 	}

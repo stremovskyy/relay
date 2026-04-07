@@ -372,7 +372,7 @@ func TestCancelBeforeAnyWorkQuiescesEveryParticipant(t *testing.T) {
 
 	// Initiator is not the authority and may still begin work until it receives
 	// stop; that race is handled as a settled partial effect, never false undo.
-	if err := c.nodes[0].flush(context.Background(), c.nodes[0].key(run.Tenant, run.ID)); err != nil {
+	if err := c.nodes[0].process(context.Background(), c.nodes[0].key(run.Tenant, run.ID), 0, nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -382,7 +382,7 @@ func TestCancelBeforeAnyWorkQuiescesEveryParticipant(t *testing.T) {
 		}
 	}
 
-	if err := c.nodes[1].flush(context.Background(), c.nodes[1].key(run.Tenant, run.ID)); err != nil {
+	if err := c.nodes[1].process(context.Background(), c.nodes[1].key(run.Tenant, run.ID), 0, nil); err != nil {
 		t.Fatal(err)
 	}
 

@@ -125,22 +125,11 @@ func (n *Node) emit(s *runState, t *taskState, now int64) {
 
 func (n *Node) progress(s *runState, t *taskState, now int64) {
 	if t.Parent != "" {
-		if parent := s.Tasks[t.Parent]; parent != nil {
-			parent.Revision++
-			parent.Problem = nil
-
-			for _, id := range parent.Children {
-				child := s.Tasks[id]
-
-				if child != nil && child.Phase != success && child.Problem != nil {
-					if parent.Problem == nil || failurePriority(child.Problem) > failurePriority(parent.Problem) {
-						parent.Problem = child.Problem
-					}
-				}
-			}
-
-			n.progress(s, parent, now)
-		}
+		// Report the whole collection once per transaction, after all child
+		// transitions have been applied. No intermediate state was committed.
+		parent := s.Tasks[t.Parent]
+		parent.Revision++
+		parent.childrenChanged = true
 
 		return
 	}
@@ -234,6 +223,19 @@ func (n *Node) advance(s *runState, now int64) error {
 			}
 
 			if t.Phase == grouping {
+				if t.childrenChanged {
+					t.Problem = nil
+
+					for _, childID := range t.Children {
+						child := s.Tasks[childID]
+
+						if child.Phase != success && child.Problem != nil &&
+							(t.Problem == nil || failurePriority(child.Problem) > failurePriority(t.Problem)) {
+							t.Problem = child.Problem
+						}
+					}
+				}
+
 				complete := true
 				allOK := true
 				var problem *Failure
@@ -270,8 +272,10 @@ func (n *Node) advance(s *runState, now int64) error {
 						n.finish(s, t, rejected, nil, problem, now)
 					}
 					changed = true
+				} else if t.childrenChanged {
+					n.progress(s, t, now)
 				}
-
+				t.childrenChanged = false
 				continue
 			}
 

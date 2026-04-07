@@ -184,9 +184,11 @@ func (n *Node) Receive(ctx context.Context, body []byte) error {
 				}
 
 				delete(s.Outbox, m.Ack)
+
+				return nil
 			}
 
-			return nil
+			return errUnchanged
 		}
 
 		if old, seen := s.Inbox[m.ID]; seen {
@@ -194,7 +196,7 @@ func (n *Node) Receive(ctx context.Context, body []byte) error {
 				return ErrConflict
 			}
 
-			return nil
+			return errUnchanged
 		}
 
 		if err := n.accept(s, m, tx.Now().UnixMilli()); err != nil {
@@ -435,40 +437,29 @@ func (n *Node) accept(s *runState, m message, now int64) error {
 	return nil
 }
 
-func (n *Node) flush(ctx context.Context, key store.Key) error {
-	var batch []message
-	err := n.update(ctx, key, nil, func(s *runState, tx store.Transaction) error {
-		now := tx.Now().UnixMilli()
-		ids := make([]string, 0, len(s.Outbox))
+func (n *Node) claimMessages(s *runState, now int64) []message {
+	var ids []string
 
-		for id := range s.Outbox {
+	for id, out := range s.Outbox {
+		if out.NextAt <= now {
 			ids = append(ids, id)
 		}
-
-		sort.Strings(ids)
-
-		for _, id := range ids {
-			out := s.Outbox[id]
-
-			if out.NextAt > now {
-				continue
-			}
-
-			if len(batch) >= 32 {
-				break
-			}
-
-			out.Attempts++
-			out.NextAt = now + n.backoff(out.Attempts, id).Milliseconds()
-			batch = append(batch, out.Message)
-		}
-
-		return nil
-	})
-	if err != nil {
-		return err
 	}
 
+	sort.Strings(ids)
+	var batch []message
+
+	for _, id := range ids[:min(32, len(ids))] {
+		out := s.Outbox[id]
+		out.Attempts++
+		out.NextAt = now + n.backoff(out.Attempts, id).Milliseconds()
+		batch = append(batch, out.Message)
+	}
+
+	return batch
+}
+
+func (n *Node) publish(ctx context.Context, batch []message) error {
 	var errs []error
 
 	for _, m := range batch {

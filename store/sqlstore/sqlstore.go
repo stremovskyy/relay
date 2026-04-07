@@ -107,18 +107,6 @@ func (s *Store) Update(ctx context.Context, k store.Key, fn func(store.Transacti
 
 	defer tx.Rollback()
 
-	insert := "INSERT INTO relay_state (namespace,service,tenant,run_id,revision,wake_at,data) VALUES (?,?,?,?,0,?,?)"
-	if s.dialect == MySQL {
-		insert += " ON DUPLICATE KEY UPDATE run_id=run_id"
-	} else {
-		insert += " ON CONFLICT (namespace,service,tenant,run_id) DO NOTHING"
-	}
-	args := append(keyArgs(k), store.Idle, []byte{})
-
-	if _, err = tx.ExecContext(ctx, s.query(insert), args...); err != nil {
-		return err
-	}
-
 	q := selectRecord
 
 	if s.dialect != SQLite {
@@ -126,8 +114,33 @@ func (s *Store) Update(ctx context.Context, k store.Key, fn func(store.Transacti
 	}
 
 	r := store.Record{Key: k}
+	lock := func() error {
+		return tx.QueryRowContext(ctx, s.query(q), keyArgs(k)...).Scan(&r.Revision, &r.WakeAt, &r.Data)
+	}
 
-	if err = tx.QueryRowContext(ctx, s.query(q), keyArgs(k)...).Scan(&r.Revision, &r.WakeAt, &r.Data); err != nil {
+	// Lock existing rows directly. SQLite needs a write before the first
+	// read. On a cold key the upsert also serializes competing creators.
+	if s.dialect != SQLite {
+		err = lock()
+	}
+
+	if s.dialect == SQLite || errors.Is(err, sql.ErrNoRows) {
+		insert := "INSERT INTO relay_state (namespace,service,tenant,run_id,revision,wake_at,data) VALUES (?,?,?,?,0,?,?)"
+		if s.dialect == MySQL {
+			insert += " ON DUPLICATE KEY UPDATE run_id=run_id"
+		} else {
+			insert += " ON CONFLICT (namespace,service,tenant,run_id) DO NOTHING"
+		}
+		args := append(keyArgs(k), store.Idle, []byte{})
+
+		if _, err = tx.ExecContext(ctx, s.query(insert), args...); err != nil {
+			return err
+		}
+
+		err = lock()
+	}
+
+	if err != nil {
 		return err
 	}
 
@@ -152,7 +165,7 @@ func (s *Store) Update(ctx context.Context, k store.Key, fn func(store.Transacti
 	}
 
 	update := "UPDATE relay_state SET revision=?, wake_at=?, data=? WHERE namespace=? AND service=? AND tenant=? AND run_id=? AND revision=?"
-	args = []any{revision + 1, r.WakeAt, r.Data}
+	args := []any{revision + 1, r.WakeAt, r.Data}
 	args = append(args, keyArgs(k)...)
 	args = append(args, revision)
 	result, err := tx.ExecContext(ctx, s.query(update), args...)
@@ -177,16 +190,10 @@ func (s *Store) Due(ctx context.Context, ns, service string, limit int) ([]store
 		return nil, nil
 	}
 
-	var now int64
-
-	if err := s.db.QueryRowContext(ctx, s.nowQuery()).Scan(&now); err != nil {
-		return nil, err
-	}
-
 	q := s.query(
-		"SELECT namespace,service,tenant,run_id FROM relay_state WHERE namespace=? AND service=? AND wake_at<=? ORDER BY wake_at,run_id,tenant LIMIT ?",
+		"SELECT namespace,service,tenant,run_id FROM relay_state WHERE namespace=? AND service=? AND wake_at<=(" + s.nowQuery() + ") ORDER BY wake_at,run_id,tenant LIMIT ?",
 	)
-	rows, err := s.db.QueryContext(ctx, q, ns, service, now, limit)
+	rows, err := s.db.QueryContext(ctx, q, ns, service, limit)
 	if err != nil {
 		return nil, err
 	}

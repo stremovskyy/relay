@@ -80,26 +80,27 @@ type signalState struct {
 	Late  bool            `json:"late,omitempty"`
 }
 type taskState struct {
-	ID            string                  `json:"id"`
-	Node          string                  `json:"node"`
-	Parent        string                  `json:"parent,omitempty"`
-	Undo          bool                    `json:"undo,omitempty"`
-	After         bool                    `json:"after,omitempty"`
-	Phase         phase                   `json:"phase"`
-	Input         json.RawMessage         `json:"input,omitempty"`
-	Output        json.RawMessage         `json:"output,omitempty"`
-	Problem       *Failure                `json:"problem,omitempty"`
-	Started       bool                    `json:"started,omitempty"`
-	Token         uint64                  `json:"token"`
-	Attempt       int                     `json:"attempt"`
-	RetryBase     int                     `json:"retry_base"`
-	Revision      uint64                  `json:"revision"`
-	LeaseUntil    int64                   `json:"lease_until,omitempty"`
-	NextAt        int64                   `json:"next_at,omitempty"`
-	Children      []string                `json:"children,omitempty"`
-	Effects       map[string]*effectState `json:"effects"`
-	Signals       map[string]signalState  `json:"signals"`
-	WaitDeadlines map[string]int64        `json:"wait_deadlines"`
+	childrenChanged bool                    // transient, consumed by advance before commit
+	ID              string                  `json:"id"`
+	Node            string                  `json:"node"`
+	Parent          string                  `json:"parent,omitempty"`
+	Undo            bool                    `json:"undo,omitempty"`
+	After           bool                    `json:"after,omitempty"`
+	Phase           phase                   `json:"phase"`
+	Input           json.RawMessage         `json:"input,omitempty"`
+	Output          json.RawMessage         `json:"output,omitempty"`
+	Problem         *Failure                `json:"problem,omitempty"`
+	Started         bool                    `json:"started,omitempty"`
+	Token           uint64                  `json:"token"`
+	Attempt         int                     `json:"attempt"`
+	RetryBase       int                     `json:"retry_base"`
+	Revision        uint64                  `json:"revision"`
+	LeaseUntil      int64                   `json:"lease_until,omitempty"`
+	NextAt          int64                   `json:"next_at,omitempty"`
+	Children        []string                `json:"children,omitempty"`
+	Effects         map[string]*effectState `json:"effects"`
+	Signals         map[string]signalState  `json:"signals"`
+	WaitDeadlines   map[string]int64        `json:"wait_deadlines"`
 }
 type outcome struct {
 	Node     string          `json:"node"`
@@ -291,6 +292,7 @@ func controlOutcome(s *runState, t *taskState) outcome {
 	}
 
 	spec, _ := s.Manifest.node(t.Node)
+	o.Children = make([]outcome, 0, len(t.Children))
 
 	for _, id := range t.Children {
 		if c := s.Tasks[id]; c != nil {

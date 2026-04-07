@@ -45,7 +45,7 @@ func (n *Node) Signal(ctx context.Context, tenant, id, step, name, key string, v
 				return ErrConflict
 			}
 
-			return nil
+			return errUnchanged
 		}
 
 		if t.Phase.terminal() {
