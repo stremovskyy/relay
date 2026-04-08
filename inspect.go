@@ -31,13 +31,13 @@ func (n *Node) Inspect(ctx context.Context, tenant, id string) (Inspection, erro
 		return Inspection{}, err
 	}
 
-	s, err := decodeState(row)
+	s, err := n.decodeState(row)
 	if err != nil {
 		return Inspection{}, err
 	}
 
 	view := Inspection{
-		Snapshot:      s.Snapshot,
+		Snapshot:      s.snapshot(),
 		Service:       n.cfg.Service,
 		OutboxPending: len(s.Outbox),
 		InboxRecords:  len(s.Inbox),

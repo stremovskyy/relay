@@ -439,7 +439,7 @@ func (n *Node) advance(s *runState, now int64) error {
 	return nil
 }
 
-func (n *Node) project(s *runState, now int64) {
+func (s *runState) projection() Snapshot {
 	c := s.Control
 	view := Snapshot{
 		ID:        s.ID,
@@ -513,6 +513,24 @@ func (n *Node) project(s *runState, now int64) {
 		view.Result = c.Global[s.Manifest.Result].Output
 	}
 
+	return view
+}
+
+// The authority can reconstruct the step view from its local and remote
+// outcomes. Other services keep the last view received from the authority.
+func (s *runState) snapshot() Snapshot {
+	view := s.Snapshot
+
+	if s.Control != nil {
+		view.Steps = s.projection().Steps
+	}
+
+	return view
+}
+
+func (n *Node) project(s *runState, now int64) {
+	c := s.Control
+	view := s.projection()
 	raw, _ := json.Marshal(view)
 	hash := digest(raw)
 

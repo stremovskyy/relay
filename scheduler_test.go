@@ -160,7 +160,7 @@ func TestBatchClaimAndCompletionFenceEachChild(t *testing.T) {
 		t.Fatalf("expected a single completion commit: %d, %v", row.Revision, err)
 	}
 
-	s, err := decodeState(row)
+	s, err := n.decodeState(row)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -360,7 +360,7 @@ func TestClaimReportsCollectionOnceAndDuplicateDeliveryStillAcks(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	s, err := decodeState(row)
+	s, err := worker.decodeState(row)
 	if err != nil {
 		t.Fatal(err)
 	}

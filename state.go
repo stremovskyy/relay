@@ -311,10 +311,15 @@ func controlOutcome(s *runState, t *taskState) outcome {
 
 // decodeState rejects structural corruption before any callback or transition
 // runs. Validate backups separately.
-func decodeState(row store.Record) (*runState, error) {
+func (n *Node) decodeState(row store.Record) (*runState, error) {
+	raw, err := unpackState(row.Data, n.cfg.MaxStateBytes)
+	if err != nil {
+		return nil, err
+	}
+
 	var s *runState
 
-	if err := json.Unmarshal(row.Data, &s); err != nil {
+	if err := json.Unmarshal(raw, &s); err != nil {
 		return nil, fmt.Errorf("%w: malformed JSON", ErrCorruptState)
 	}
 
@@ -404,6 +409,17 @@ func decodeState(row store.Record) (*runState, error) {
 	for _, out := range s.Outbox {
 		if out == nil {
 			return bad()
+		}
+	}
+
+	// Rebuild only after validating every link. Recovery uses the same
+	// per-item inputs and outputs as an uninterrupted execution.
+	if c := s.Control; c != nil {
+		for id, o := range c.Global {
+			if t := s.Tasks[id]; t != nil && len(t.Children) > 0 {
+				o.Children = controlOutcome(s, t).Children
+				c.Global[id] = o
+			}
 		}
 	}
 

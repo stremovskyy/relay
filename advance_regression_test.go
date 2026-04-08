@@ -232,7 +232,7 @@ func TestDecodeStateRejectsInvalidRecoveryIndexAndChildCycles(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			s, err := decodeState(row)
+			s, err := n.decodeState(row)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -244,7 +244,7 @@ func TestDecodeStateRejectsInvalidRecoveryIndexAndChildCycles(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			if _, err := decodeState(bad); !errors.Is(err, ErrCorruptState) {
+			if _, err := n.decodeState(bad); !errors.Is(err, ErrCorruptState) {
 				t.Fatalf("expected corrupt state, got %v", err)
 			}
 		})

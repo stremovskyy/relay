@@ -70,11 +70,26 @@ func (s *Store) nowQuery() string {
 }
 func keyArgs(k store.Key) []any { return []any{k.Namespace, k.Service, k.Tenant, k.Run} }
 
-const selectRecord = "SELECT revision, wake_at, data FROM relay_state WHERE namespace=? AND service=? AND tenant=? AND run_id=?"
+const (
+	recordKey    = " FROM relay_state WHERE namespace=? AND service=? AND tenant=? AND run_id=?"
+	selectRecord = "SELECT revision, wake_at, data" + recordKey
+)
 
 func (s *Store) Get(ctx context.Context, k store.Key) (store.Record, error) {
+	return s.get(ctx, k, selectRecord, keyArgs(k))
+}
+
+// GetIfChanged returns the current revision and omits Data when it matches
+// the caller's revision. A missing run still returns store.ErrNotFound.
+func (s *Store) GetIfChanged(ctx context.Context, k store.Key, revision uint64) (store.Record, error) {
+	const q = "SELECT revision, wake_at, CASE WHEN revision=? THEN NULL ELSE data END" + recordKey
+
+	return s.get(ctx, k, q, append([]any{revision}, keyArgs(k)...))
+}
+
+func (s *Store) get(ctx context.Context, k store.Key, q string, args []any) (store.Record, error) {
 	r := store.Record{Key: k}
-	err := s.db.QueryRowContext(ctx, s.query(selectRecord), keyArgs(k)...).Scan(&r.Revision, &r.WakeAt, &r.Data)
+	err := s.db.QueryRowContext(ctx, s.query(q), args...).Scan(&r.Revision, &r.WakeAt, &r.Data)
 
 	if errors.Is(err, sql.ErrNoRows) {
 		err = store.ErrNotFound

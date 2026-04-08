@@ -2,12 +2,46 @@
 package storetest
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"testing"
 
 	"github.com/stremovskyy/relay/store"
+	"github.com/stremovskyy/relay/store/sqlstore"
 )
+
+// CheckConditionalRead exercises the same query against all SQL dialects.
+func CheckConditionalRead(t *testing.T, ctx context.Context, s *sqlstore.Store, key store.Key) {
+	t.Helper()
+
+	if _, err := s.GetIfChanged(ctx, key, 1); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("missing record: %v", err)
+	}
+
+	payload := []byte{1, 0, 0xff}
+
+	if err := s.Update(ctx, key, func(tx store.Transaction) error {
+		tx.Record().Data = payload
+		tx.Record().WakeAt = store.Idle
+
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	row, err := s.GetIfChanged(ctx, key, 1)
+
+	if err != nil || row.Revision != 1 || row.Data != nil || row.WakeAt != store.Idle {
+		t.Fatalf("unchanged: %+v %v", row, err)
+	}
+
+	row, err = s.GetIfChanged(ctx, key, 0)
+
+	if err != nil || row.Revision != 1 || !bytes.Equal(row.Data, payload) {
+		t.Fatalf("changed: %+v %v", row, err)
+	}
+}
 
 func Run(t *testing.T, factory func(*testing.T) store.Store) {
 	t.Helper()

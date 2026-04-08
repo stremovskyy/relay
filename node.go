@@ -76,6 +76,9 @@ type Node struct {
 	serving     atomic.Bool
 	wake        chan struct{}
 	clientOnly  bool
+
+	waitMu  sync.Mutex
+	waiters map[store.Key]map[chan Snapshot]struct{}
 }
 
 func New(c Config, services ...Service) (*Node, error) {
@@ -281,6 +284,7 @@ func (n *Node) update(
 	fn func(*runState, store.Transaction) error,
 ) error {
 	var due bool
+	var result Snapshot
 	err := n.cfg.Store.Update(ctx, key, func(tx store.Transaction) error {
 		r := tx.Record()
 		var s *runState
@@ -292,7 +296,7 @@ func (n *Node) update(
 			s = init(tx.Now().UnixMilli())
 		} else {
 			var err error
-			s, err = decodeState(*r)
+			s, err = n.decodeState(*r)
 			if err != nil {
 				return err
 			}
@@ -307,16 +311,13 @@ func (n *Node) update(
 		}
 
 		s.UpdatedAt = tx.Now().UnixMilli()
-		raw, err := json.Marshal(s)
+		data, err := n.encodeState(s)
 		if err != nil {
 			return err
 		}
 
-		if len(raw) > n.cfg.MaxStateBytes {
-			return errors.New("relay: state limit exceeded; split the workflow")
-		}
-
-		r.Data = raw
+		r.Data = data
+		result = s.Snapshot
 		r.WakeAt = s.wake()
 		due = r.WakeAt <= s.UpdatedAt
 
@@ -327,11 +328,19 @@ func (n *Node) update(
 		return nil
 	}
 
-	if err == nil && due && n.serving.Load() {
+	if err != nil {
+		return err
+	}
+
+	if result.State.Terminal() || result.State == RequiresAttention {
+		n.publishResult(key, result)
+	}
+
+	if due && n.serving.Load() {
 		n.notify()
 	}
 
-	return err
+	return nil
 }
 
 // Returning this from a journal callback rolls back a stale scan or a

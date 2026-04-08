@@ -189,37 +189,140 @@ func (n *Node) Snapshot(ctx context.Context, tenant, id string) (Snapshot, error
 		return Snapshot{}, err
 	}
 
-	s, err := decodeState(row)
+	s, err := n.decodeState(row)
 	if err != nil {
 		return Snapshot{}, err
 	}
 
-	return s.Snapshot, nil
+	return s.snapshot(), nil
 }
 
+// Subscribe before reading the journal so a local commit racing the first
+// read cannot be missed. Each waiter can leave independently.
+func (n *Node) subscribe(key store.Key) (<-chan Snapshot, func()) {
+	ch := make(chan Snapshot, 1)
+
+	n.waitMu.Lock()
+
+	if n.waiters == nil {
+		n.waiters = make(map[store.Key]map[chan Snapshot]struct{})
+	}
+
+	if n.waiters[key] == nil {
+		n.waiters[key] = make(map[chan Snapshot]struct{})
+	}
+
+	n.waiters[key][ch] = struct{}{}
+	n.waitMu.Unlock()
+
+	return ch, func() {
+		n.waitMu.Lock()
+		delete(n.waiters[key], ch)
+
+		if len(n.waiters[key]) == 0 {
+			delete(n.waiters, key)
+		}
+
+		n.waitMu.Unlock()
+	}
+}
+
+// Called only after Store.Update commits. Detach the group before sending
+// so no subscriber can receive a second result or block the worker.
+func (n *Node) publishResult(key store.Key, snap Snapshot) {
+	n.waitMu.Lock()
+	group := n.waiters[key]
+	delete(n.waiters, key)
+	n.waitMu.Unlock()
+
+	for ch := range group {
+		ch <- snap
+	}
+}
+
+// Wait listens for a local commit and polls the journal for other writers.
+// Canceling ctx stops this observation without canceling the workflow.
 func (r Run[O]) Wait(ctx context.Context) (O, error) {
 	var zero O
-	ticker := time.NewTicker(50 * time.Millisecond)
-	defer ticker.Stop()
+	n := r.node
+	if n == nil {
+		return zero, errors.New("relay: invalid run")
+	}
+
+	if r.Tenant == "" || len(r.ID) != 64 {
+		return zero, store.ErrNotFound
+	}
+
+	snap, err := n.wait(ctx, n.key(r.Tenant, r.ID))
+	if err != nil {
+		return zero, err
+	}
+
+	if snap.State == Succeeded {
+		return decode[O](snap.Result)
+	}
+
+	return zero, &RunError{ID: r.ID, State: snap.State, Code: snap.Code}
+}
+
+// Stores can avoid transferring unchanged payloads without changing the
+// Store interface. Other adapters continue to use ordinary reads.
+type changeReader interface {
+	GetIfChanged(context.Context, store.Key, uint64) (store.Record, error)
+}
+
+func (n *Node) wait(ctx context.Context, key store.Key) (Snapshot, error) {
+	ready, leave := n.subscribe(key)
+	defer leave()
+
+	const maxPoll = 50 * time.Millisecond
+	delay := maxPoll
+
+	if n.clientOnly {
+		delay = 10 * time.Millisecond
+	}
+
+	reader, _ := n.cfg.Store.(changeReader)
+	row, err := n.cfg.Store.Get(ctx, key)
+	var revision uint64
 
 	for {
-		snap, err := r.Snapshot(ctx)
 		if err != nil {
-			return zero, err
+			return Snapshot{}, err
 		}
 
-		if snap.State == Succeeded {
-			return decode[O](snap.Result)
+		if revision == 0 || row.Revision != revision {
+			s, err := n.decodeState(row)
+			if err != nil {
+				return Snapshot{}, err
+			}
+
+			if s.Snapshot.State.Terminal() || s.Snapshot.State == RequiresAttention {
+				return s.Snapshot, nil
+			}
+
+			revision = row.Revision
 		}
 
-		if snap.State.Terminal() || snap.State == RequiresAttention {
-			return zero, &RunError{ID: r.ID, State: snap.State, Code: snap.Code}
-		}
+		timer := time.NewTimer(delay)
 
 		select {
 		case <-ctx.Done():
-			return zero, ctx.Err()
-		case <-ticker.C:
+			timer.Stop()
+
+			return Snapshot{}, ctx.Err()
+		case snap := <-ready:
+			timer.Stop()
+
+			return snap, nil
+		case <-timer.C:
+		}
+
+		delay = min(2*delay, maxPoll)
+		if reader != nil && revision != 0 {
+			row, err = reader.GetIfChanged(ctx, key, revision)
+		} else {
+			row, err = n.cfg.Store.Get(ctx, key)
 		}
 	}
 }

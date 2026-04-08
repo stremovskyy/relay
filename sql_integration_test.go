@@ -234,6 +234,14 @@ func TestStartAtomicRollsBackAndDoesNotPrepareIdempotentRetry(t *testing.T) {
 }
 
 func TestSQLStoreContract(t *testing.T) {
+	_, journal := sqlDatabase(t)
+	storetest.CheckConditionalRead(
+		t,
+		context.Background(),
+		journal,
+		store.Key{Namespace: "contract", Service: "worker", Tenant: "t", Run: "conditional"},
+	)
+
 	storetest.Run(t, func(t *testing.T) store.Store { _, journal := sqlDatabase(t); return journal })
 }
 
