@@ -87,9 +87,9 @@ func (t *Transport) Consume(ctx context.Context, service string, accept func(con
 	defer client.Close()
 
 	for ctx.Err() == nil {
-		// One record at a time: never commit past a failed earlier record from a
-		// partition. SQL acceptance is short; business work is scheduled elsewhere.
-		fetched := client.PollRecords(ctx, 1)
+		// Poll only available records, without waiting for a full batch.
+		// Keep the assignment until all accepted offsets are committed.
+		fetched := client.PollRecords(ctx, 32)
 
 		if ctx.Err() != nil {
 			client.AllowRebalance()
@@ -103,21 +103,36 @@ func (t *Transport) Consume(ctx context.Context, service string, accept func(con
 			return fmt.Errorf("relay/kafka: fetch: %w", es[0].Err)
 		}
 
-		for _, record := range fetched.Records() {
-			if err = accept(ctx, record.Value); err != nil {
+		records := fetched.Records()
+		var deliveryErr error
+
+		for i, record := range records {
+			if ctx.Err() != nil {
 				client.AllowRebalance()
 
-				return fmt.Errorf("relay/kafka: delivery not accepted: %w", err)
+				return nil
 			}
 
-			if err = client.CommitRecords(ctx, record); err != nil {
-				client.AllowRebalance()
-
-				return err
+			if err := accept(ctx, record.Value); err != nil {
+				// Commit only the accepted prefix. Never skip a failed
+				// record, even when the poll spans multiple partitions.
+				records = records[:i]
+				deliveryErr = fmt.Errorf("relay/kafka: delivery not accepted: %w", err)
+				break
 			}
 		}
 
+		var commitErr error
+
+		if len(records) != 0 {
+			commitErr = client.CommitRecords(ctx, records...)
+		}
+
 		client.AllowRebalance()
+
+		if err := errors.Join(deliveryErr, commitErr); err != nil {
+			return err
+		}
 	}
 
 	return nil

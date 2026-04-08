@@ -114,3 +114,67 @@ func TestDottedRoutesAreDistinct(t *testing.T) {
 		t.Fatalf("unexpected route names: %v", seen)
 	}
 }
+
+// One partition makes the first uncommitted offset observable on restart.
+func TestKafkaRestartsAtFirstFailedDelivery(t *testing.T) {
+	brokers := os.Getenv("KAFKA_BROKERS")
+
+	if brokers == "" {
+		t.Skip("KAFKA_BROKERS required")
+	}
+
+	ns := fmt.Sprintf("resume%d", time.Now().UnixNano())
+	tr, err := New(
+		Config{
+			Namespace: ns,
+			Brokers:   strings.Split(brokers, ","),
+			Options:   []kgo.Opt{kgo.AllowAutoTopicCreation(), kgo.RecordPartitioner(kgo.ManualPartitioner())},
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	defer tr.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	topic, err := Topic(ns, "worker")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var records []*kgo.Record
+
+	for i := range 40 {
+		records = append(records, &kgo.Record{Topic: topic, Partition: 0, Value: []byte{byte(i)}})
+	}
+
+	if err = tr.producer.ProduceSync(ctx, records...).FirstErr(); err != nil {
+		t.Fatal(err)
+	}
+
+	stop := errors.New("journal unavailable")
+
+	for _, span := range [][2]int{{0, 7}, {7, 39}} {
+		next := span[0]
+		err = tr.Consume(ctx, "worker", func(_ context.Context, body []byte) error {
+			if len(body) != 1 || int(body[0]) != next {
+				return fmt.Errorf("got %v, expected %d", body, next)
+			}
+
+			if next == span[1] {
+				return stop
+			}
+
+			next++
+
+			return nil
+		})
+
+		if !errors.Is(err, stop) || next != span[1] {
+			t.Fatalf("stopped at %d: %v", next, err)
+		}
+	}
+}
