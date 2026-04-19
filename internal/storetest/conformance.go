@@ -8,11 +8,10 @@ import (
 	"testing"
 
 	"github.com/stremovskyy/relay/store"
-	"github.com/stremovskyy/relay/store/sqlstore"
 )
 
-// CheckConditionalRead exercises the same query against all SQL dialects.
-func CheckConditionalRead(t *testing.T, ctx context.Context, s *sqlstore.Store, key store.Key) {
+// CheckConditionalRead verifies revision checks on every shipped journal.
+func CheckConditionalRead(t *testing.T, ctx context.Context, s store.ChangeReader, key store.Key) {
 	t.Helper()
 
 	if _, err := s.GetIfChanged(ctx, key, 1); !errors.Is(err, store.ErrNotFound) {
@@ -47,6 +46,9 @@ func Run(t *testing.T, factory func(*testing.T) store.Store) {
 	t.Helper()
 	key := store.Key{Namespace: "contract", Service: "worker", Tenant: "tenant", Run: "run"}
 
+	t.Run("unchanged-read", func(t *testing.T) {
+		CheckConditionalRead(t, context.Background(), factory(t).(store.ChangeReader), key)
+	})
 	t.Run("rollback", func(t *testing.T) {
 		s := factory(t)
 		ctx := context.Background()

@@ -7,5 +7,5 @@ CREATE TABLE IF NOT EXISTS relay_state (
     wake_at BIGINT NOT NULL,
     data LONGBLOB NOT NULL,
     PRIMARY KEY (namespace, service, tenant, run_id),
-    INDEX relay_due (namespace, service, wake_at)
+    INDEX relay_due (namespace, service, wake_at, run_id, tenant)
 ) ENGINE=InnoDB;

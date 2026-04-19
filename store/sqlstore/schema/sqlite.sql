@@ -9,4 +9,4 @@ CREATE TABLE IF NOT EXISTS relay_state (
     PRIMARY KEY (namespace, service, tenant, run_id)
 );
 
-CREATE INDEX IF NOT EXISTS relay_due ON relay_state(namespace, service, wake_at);
+CREATE INDEX IF NOT EXISTS relay_due ON relay_state(namespace, service, wake_at, run_id, tenant);

@@ -10,7 +10,7 @@ import (
 
 // CreateSchema loads the journal DDL in a disposable test database.
 // The schema files contain only simple CREATE TABLE and CREATE INDEX statements.
-func CreateSchema(t *testing.T, ctx context.Context, db *sql.DB, path string) {
+func CreateSchema(t testing.TB, ctx context.Context, db *sql.DB, path string) {
 	t.Helper()
 	ddl, err := os.ReadFile(path)
 	if err != nil {

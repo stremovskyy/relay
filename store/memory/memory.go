@@ -5,16 +5,17 @@ package memory
 import (
 	"context"
 	"database/sql"
-	"sort"
 	"sync"
 	"time"
 
 	"github.com/stremovskyy/relay/store"
+	"github.com/stremovskyy/relay/store/internal/schedule"
 )
 
 type Store struct {
-	mu      sync.Mutex
-	records map[store.Key]store.Record
+	mu       sync.Mutex
+	records  map[store.Key]store.Record
+	schedule schedule.Index
 
 	clock func() time.Time
 }
@@ -25,11 +26,16 @@ func WithClock(clock func() time.Time) *Store {
 		clock = time.Now
 	}
 
-	return &Store{records: make(map[store.Key]store.Record), clock: clock}
+	return &Store{records: make(map[store.Key]store.Record), schedule: make(schedule.Index), clock: clock}
 }
 
 func clone(r store.Record) store.Record { r.Data = append([]byte(nil), r.Data...); return r }
 func (s *Store) Get(ctx context.Context, key store.Key) (store.Record, error) {
+	return s.GetIfChanged(ctx, key, 0)
+}
+
+// GetIfChanged skips the payload copy for an unchanged revision.
+func (s *Store) GetIfChanged(ctx context.Context, key store.Key, revision uint64) (store.Record, error) {
 	if err := ctx.Err(); err != nil {
 		return store.Record{}, err
 	}
@@ -41,6 +47,12 @@ func (s *Store) Get(ctx context.Context, key store.Key) (store.Record, error) {
 
 	if !ok {
 		return r, store.ErrNotFound
+	}
+
+	if revision != 0 && r.Revision == revision {
+		r.Data = nil
+
+		return r, nil
 	}
 
 	return clone(r), nil
@@ -85,6 +97,7 @@ func (s *Store) Update(ctx context.Context, key store.Key, fn func(store.Transac
 
 	r.Revision = revision + 1
 	s.records[key] = clone(r)
+	s.schedule.Set(key, r.WakeAt)
 
 	return nil
 }
@@ -101,38 +114,7 @@ func (s *Store) Due(ctx context.Context, ns, service string, limit int) ([]store
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	now := s.clock().UnixMilli()
-	rows := make([]store.Record, 0)
-
-	for _, r := range s.records {
-		if r.Key.Namespace == ns && r.Key.Service == service && r.WakeAt <= now {
-			rows = append(rows, r)
-		}
-	}
-
-	sort.Slice(rows, func(i, j int) bool {
-		if rows[i].WakeAt == rows[j].WakeAt {
-			if rows[i].Key.Run == rows[j].Key.Run {
-				return rows[i].Key.Tenant < rows[j].Key.Tenant
-			}
-
-			return rows[i].Key.Run < rows[j].Key.Run
-		}
-
-		return rows[i].WakeAt < rows[j].WakeAt
-	})
-
-	if len(rows) > limit {
-		rows = rows[:limit]
-	}
-
-	keys := make([]store.Key, len(rows))
-
-	for i := range rows {
-		keys[i] = rows[i].Key
-	}
-
-	return keys, nil
+	return s.schedule.Due(ns, service, s.clock().UnixMilli(), limit), nil
 }
 
 var _ store.Store = (*Store)(nil)

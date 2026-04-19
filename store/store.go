@@ -48,5 +48,14 @@ type Store interface {
 	Due(context.Context, string, string, int) ([]Key, error)
 }
 
+// ChangeReader optionally allows Wait to poll without copying an unchanged
+// record. GetIfChanged returns the current metadata with nil Data on a match.
+// A missing record still returns ErrNotFound.
+type ChangeReader interface {
+	Store
+
+	GetIfChanged(context.Context, Key, uint64) (Record, error)
+}
+
 // Idle is safely representable by SQLite, PostgreSQL, MySQL, and Go int64.
 const Idle int64 = 1 << 62

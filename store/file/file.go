@@ -14,20 +14,21 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/stremovskyy/relay/store"
+	"github.com/stremovskyy/relay/store/internal/schedule"
 )
 
 type Store struct {
-	mu      sync.Mutex
-	path    string
-	lock    *os.File
-	records map[store.Key]store.Record
-	closed  bool
+	mu       sync.Mutex
+	path     string
+	lock     *os.File
+	records  map[store.Key]store.Record
+	schedule schedule.Index
+	closed   bool
 }
 
 func Open(path string) (*Store, error) {
@@ -40,7 +41,7 @@ func Open(path string) (*Store, error) {
 		return nil, err
 	}
 
-	s := &Store{path: path, lock: lock, records: map[store.Key]store.Record{}}
+	s := &Store{path: path, lock: lock, records: map[store.Key]store.Record{}, schedule: make(schedule.Index)}
 	entries, err := os.ReadDir(path)
 	if err != nil {
 		_ = unlockDirectory(lock)
@@ -75,6 +76,7 @@ func Open(path string) (*Store, error) {
 		}
 
 		s.records[r.Key] = r
+		s.schedule.Set(r.Key, r.WakeAt)
 	}
 
 	return s, nil
@@ -89,6 +91,11 @@ func recordName(key store.Key) string {
 
 func clone(r store.Record) store.Record { r.Data = append([]byte(nil), r.Data...); return r }
 func (s *Store) Get(ctx context.Context, key store.Key) (store.Record, error) {
+	return s.GetIfChanged(ctx, key, 0)
+}
+
+// GetIfChanged skips the payload copy for an unchanged revision.
+func (s *Store) GetIfChanged(ctx context.Context, key store.Key, revision uint64) (store.Record, error) {
 	if err := ctx.Err(); err != nil {
 		return store.Record{}, err
 	}
@@ -104,6 +111,12 @@ func (s *Store) Get(ctx context.Context, key store.Key) (store.Record, error) {
 
 	if !ok {
 		return r, store.ErrNotFound
+	}
+
+	if revision != 0 && r.Revision == revision {
+		r.Data = nil
+
+		return r, nil
 	}
 
 	return clone(r), nil
@@ -187,6 +200,7 @@ func (s *Store) Update(ctx context.Context, key store.Key, fn func(store.Transac
 	}
 
 	s.records[key] = clone(r) // rename may be visible even if directory fsync fails
+	s.schedule.Set(key, r.WakeAt)
 	dir, err := os.Open(s.path)
 	if err != nil {
 		return err
@@ -214,38 +228,7 @@ func (s *Store) Due(ctx context.Context, ns, service string, limit int) ([]store
 		return nil, errors.New("relay/file: closed")
 	}
 
-	now := time.Now().UnixMilli()
-	rows := []store.Record{}
-
-	for _, r := range s.records {
-		if r.Key.Namespace == ns && r.Key.Service == service && r.WakeAt <= now {
-			rows = append(rows, r)
-		}
-	}
-
-	sort.Slice(rows, func(i, j int) bool {
-		if rows[i].WakeAt == rows[j].WakeAt {
-			if rows[i].Key.Run == rows[j].Key.Run {
-				return rows[i].Key.Tenant < rows[j].Key.Tenant
-			}
-
-			return rows[i].Key.Run < rows[j].Key.Run
-		}
-
-		return rows[i].WakeAt < rows[j].WakeAt
-	})
-
-	if len(rows) > limit {
-		rows = rows[:limit]
-	}
-
-	keys := make([]store.Key, len(rows))
-
-	for i, r := range rows {
-		keys[i] = r.Key
-	}
-
-	return keys, nil
+	return s.schedule.Due(ns, service, time.Now().UnixMilli(), limit), nil
 }
 
 func (s *Store) Close() error {

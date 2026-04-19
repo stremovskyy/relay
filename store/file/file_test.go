@@ -102,3 +102,35 @@ func TestRejectSymlinkRecord(t *testing.T) {
 		t.Fatal("followed record symlink")
 	}
 }
+
+func TestRestartRebuildsDeadlines(t *testing.T) {
+	dir := t.TempDir()
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := context.Background()
+	k := store.Key{Namespace: "test", Service: "worker", Tenant: "t", Run: "run"}
+
+	if err = s.Update(ctx, k, func(tx store.Transaction) error { tx.Record().WakeAt = 10; return nil }); err != nil {
+		t.Fatal(err)
+	}
+
+	if err = s.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	s, err = Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	defer s.Close()
+
+	keys, err := s.Due(ctx, k.Namespace, k.Service, 1)
+
+	if err != nil || len(keys) != 1 || keys[0] != k {
+		t.Fatalf("missing after restart: %v, %v", keys, err)
+	}
+}
