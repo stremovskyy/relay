@@ -441,6 +441,12 @@ func (n *Node) advance(s *runState, now int64) error {
 
 func (s *runState) projection() Snapshot {
 	c := s.Control
+	steps := len(s.Manifest.Nodes)
+
+	for _, o := range c.Global {
+		steps += len(o.Children)
+	}
+
 	view := Snapshot{
 		ID:        s.ID,
 		Tenant:    s.Tenant,
@@ -448,7 +454,7 @@ func (s *runState) projection() Snapshot {
 		Version:   s.Manifest.Version,
 		Authority: s.Manifest.authority(),
 		State:     Running,
-		Steps:     map[string]StepStatus{},
+		Steps:     make(map[string]StepStatus, steps),
 	}
 
 	for _, spec := range s.Manifest.Nodes {

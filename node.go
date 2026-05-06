@@ -388,6 +388,12 @@ func (n *Node) Serve(ctx context.Context) error {
 	consumed := false
 loop:
 	for ctx.Err() == nil {
+		// More slots may have been returned while Due was reading the
+		// journal. Use all available capacity before splitting a new batch.
+		for len(released) > 0 {
+			free += <-released
+		}
+
 		for len(keys) > 0 && free > 0 {
 			// Split the currently available slots across runs in scan order.
 			slots := max(1, free/len(keys))

@@ -265,12 +265,6 @@ func (r Run[O]) Wait(ctx context.Context) (O, error) {
 	return zero, &RunError{ID: r.ID, State: snap.State, Code: snap.Code}
 }
 
-// Stores can avoid transferring unchanged payloads without changing the
-// Store interface. Other adapters continue to use ordinary reads.
-type changeReader interface {
-	GetIfChanged(context.Context, store.Key, uint64) (store.Record, error)
-}
-
 func (n *Node) wait(ctx context.Context, key store.Key) (Snapshot, error) {
 	ready, leave := n.subscribe(key)
 	defer leave()
@@ -282,7 +276,7 @@ func (n *Node) wait(ctx context.Context, key store.Key) (Snapshot, error) {
 		delay = 10 * time.Millisecond
 	}
 
-	reader, _ := n.cfg.Store.(changeReader)
+	reader, _ := n.cfg.Store.(store.ChangeReader)
 	row, err := n.cfg.Store.Get(ctx, key)
 	var revision uint64
 

@@ -83,9 +83,13 @@ type attempt struct {
 }
 
 func (n *Node) claimTasks(s *runState, now int64, limit int) ([]attempt, error) {
+	return n.claimFrom(s, now, limit, sortedTasks(s))
+}
+
+func (n *Node) claimFrom(s *runState, now int64, limit int, ids []string) ([]attempt, error) {
 	var tasks []attempt
 
-	for _, id := range sortedTasks(s) {
+	for _, id := range ids {
 		if len(tasks) >= limit {
 			break
 		}
@@ -233,7 +237,7 @@ func (n *Node) process(ctx context.Context, key store.Key, slots int, released c
 		defer release(1)
 
 		r := n.execute(ctx, key, tasks[0])
-		err = n.complete(ctx, key, []*taskResult{r})
+		_, err = n.complete(ctx, key, []*taskResult{r}, false)
 	} else {
 		err = n.runTasks(ctx, key, tasks, released)
 	}
@@ -254,39 +258,60 @@ type taskResult struct {
 }
 
 func (n *Node) runTasks(ctx context.Context, key store.Key, tasks []attempt, released chan<- int) error {
+	// Bound consecutive groups so the scheduler can share capacity with
+	// other runs. A partial group releases slots as soon as it commits.
+	const maxGroups = 4
+	var errs []error
 	done := make(chan *taskResult, len(tasks))
 
-	for _, a := range tasks {
-		go func() { done <- n.execute(ctx, key, a) }()
-	}
+	for round := 1; len(tasks) > 0; round++ {
+		var next []attempt
 
-	// Coalesce results that finish together, but never wait for a slow
-	// sibling before committing progress and releasing the other slots.
-	var errs []error
+		for _, a := range tasks {
+			go func() { done <- n.execute(ctx, key, a) }()
+		}
 
-	for remaining := len(tasks); remaining > 0; {
-		group := []*taskResult{<-done}
+		// Coalesce results that finish together, but never wait for a slow
+		// sibling before committing progress and releasing the other slots.
+		for remaining := len(tasks); remaining > 0; {
+			group := make([]*taskResult, 0, min(remaining, 8))
+			group = append(group, <-done)
 
-		if remaining > 1 {
-			timer := time.NewTimer(250 * time.Microsecond)
-		collect:
-			for len(group) < remaining {
-				select {
-				case result := <-done:
-					group = append(group, result)
-				case <-timer.C:
-					break collect
+			if remaining > 1 {
+				timer := time.NewTimer(250 * time.Microsecond)
+			collect:
+				for len(group) < remaining {
+					select {
+					case result := <-done:
+						group = append(group, result)
+					case <-timer.C:
+						// A scheduler pause can make the timer and queued
+						// results ready together. Drain without waiting.
+						for len(done) > 0 {
+							group = append(group, <-done)
+						}
+
+						break collect
+					}
 				}
+				timer.Stop()
 			}
-			timer.Stop()
+
+			refill := round < maxGroups && len(group) == len(tasks) && len(group) > 1
+			var err error
+			next, err = n.complete(ctx, key, group, refill)
+			if err != nil {
+				errs = append(errs, err)
+			}
+
+			if free := len(group) - len(next); free > 0 {
+				released <- free
+			}
+
+			remaining -= len(group)
 		}
 
-		if err := n.complete(ctx, key, group); err != nil {
-			errs = append(errs, err)
-		}
-
-		released <- len(group)
-		remaining -= len(group)
+		tasks = next
 	}
 
 	return errors.Join(errs...)
@@ -414,7 +439,7 @@ func (n *Node) execute(parent context.Context, key store.Key, a attempt) *taskRe
 	return &taskResult{t, result, runErr, finish}
 }
 
-func (n *Node) complete(ctx context.Context, key store.Key, group []*taskResult) error {
+func (n *Node) complete(ctx context.Context, key store.Key, group []*taskResult, refill bool) ([]attempt, error) {
 	// Successful atomic handlers already committed their own result.
 	results := group[:0]
 
@@ -425,9 +450,12 @@ func (n *Node) complete(ctx context.Context, key store.Key, group []*taskResult)
 	}
 
 	if len(results) == 0 {
-		return nil
+		return nil, nil
 	}
 
+	var next []attempt
+	parent := results[0].task.Parent
+	refill = refill && parent != "" && len(results) == len(group)
 	finishCtx, cancel := detached(ctx)
 	defer cancel()
 
@@ -440,20 +468,33 @@ func (n *Node) complete(ctx context.Context, key store.Key, group []*taskResult)
 
 			// An atomic SQL commit may have succeeded despite a lost reply.
 			if current != nil && current.Phase.terminal() {
+				refill = false
 				continue
 			}
 
 			if !current.ownsLease(r.task.Token, now) {
 				r.err = ErrFenced
+				refill = false
 				continue
 			}
 
 			n.applyResult(s, current, r, now)
+			refill = refill && current.Phase == success && current.Parent == parent
 			changed = true
 		}
 
 		if !changed {
 			return errUnchanged
+		}
+
+		// Only claim siblings of the same local collection. New graph
+		// dependencies, deliveries and recovery go through the normal scan.
+		if refill && !s.Stopping && s.Control != nil && s.Origin == n.cfg.Service && len(s.Outbox) == 0 &&
+			ctx.Err() == nil {
+			var err error
+			next, err = n.claimFrom(s, now, len(results), s.Tasks[parent].Children)
+
+			return err
 		}
 
 		return nil
@@ -463,7 +504,12 @@ func (n *Node) complete(ctx context.Context, key store.Key, group []*taskResult)
 		r.end(errors.Join(r.err, err))
 	}
 
-	return err
+	if err != nil {
+		// Never run handlers whose claim failed to commit.
+		return nil, err
+	}
+
+	return next, nil
 }
 
 func (n *Node) applyResult(s *runState, current *taskState, r *taskResult, now int64) {

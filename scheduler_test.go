@@ -150,7 +150,7 @@ func TestBatchClaimAndCompletionFenceEachChild(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err = n.complete(ctx, key, results); err != nil {
+	if _, err = n.complete(ctx, key, results, true); err != nil {
 		t.Fatal(err)
 	}
 
@@ -407,5 +407,86 @@ func TestClaimReportsCollectionOnceAndDuplicateDeliveryStillAcks(t *testing.T) {
 
 	if err != nil || row.Revision != 3 {
 		t.Fatalf("duplicate ack rewrote journal: revision=%d err=%v", row.Revision, err)
+	}
+}
+
+func TestSiblingClaimsCommitWithResultsAndRecoverAfterRestart(t *testing.T) {
+	for _, rollback := range []bool{false, true} {
+		name := "commit"
+
+		if rollback {
+			name = "rollback"
+		}
+
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			var calls atomic.Int32
+
+			c, w := batchWorker(t, func(_ Call, i int) (int, error) { calls.Add(1); return i, nil })
+			n := c.nodes[0]
+			run, err := Start(ctx, n, w, Key{"t", "refill"}, []int{1, 2, 3, 4, 5})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			key := n.key(run.Tenant, run.ID)
+			var first []attempt
+			err = n.update(ctx, key, nil, func(s *runState, tx store.Transaction) error {
+				var err error
+				first, err = n.claimTasks(s, tx.Now().UnixMilli(), 2)
+
+				return err
+			})
+
+			if err != nil || len(first) != 2 {
+				t.Fatalf("claim: %v", err)
+			}
+
+			journal := n.cfg.Store
+			abort := errors.New("commit failed")
+
+			if rollback {
+				n.cfg.Store = rollbackStore{journal, abort}
+			}
+
+			results := []*taskResult{n.execute(ctx, key, first[0]), n.execute(ctx, key, first[1])}
+			next, err := n.complete(ctx, key, results, true)
+			n.cfg.Store = journal
+			if rollback {
+				if !errors.Is(err, abort) || len(next) != 0 {
+					t.Fatalf("uncommitted claims escaped: %d, %v", len(next), err)
+				}
+			} else if err != nil || len(next) != 2 {
+				t.Fatalf("missing claims: %d, %v", len(next), err)
+			}
+			view, err := n.Inspect(ctx, run.Tenant, run.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			parent := w.Definition().Result
+			firstState, thirdState := success, executing
+			wantCalls := int32(5)
+
+			if rollback {
+				firstState, thirdState = executing, ready
+				wantCalls = 7
+			}
+
+			if view.Steps[itemID(parent, 0)].State != string(firstState) ||
+				view.Steps[itemID(parent, 2)].State != string(thirdState) {
+				t.Fatalf("inconsistent commit: %v", view.Steps)
+			}
+
+			// Simulate losing the process before the next handlers started.
+			c.clock.Advance(2 * time.Second)
+			c.pump(t, 5)
+			snap, err := run.Snapshot(ctx)
+
+			if err != nil || snap.State != Succeeded || string(snap.Result) != "[1,2,3,4,5]" ||
+				calls.Load() != wantCalls {
+				t.Fatalf("calls=%d snapshot=%+v err=%v", calls.Load(), snap, err)
+			}
+		})
 	}
 }

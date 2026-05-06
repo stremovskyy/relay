@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"sync"
 )
 
 // Small records stay plain JSON. A binary tag distinguishes compressed
@@ -42,11 +41,10 @@ func (n *Node) encodeState(s *runState) ([]byte, error) {
 	return packState(raw), nil
 }
 
-var stateWriters = sync.Pool{New: func() any {
-	w, _ := zlib.NewWriterLevel(io.Discard, zlib.BestSpeed)
-
-	return w
-}}
+// A fast deflate writer owns about a megabyte of scratch space. Keep a
+// small process-wide reserve across garbage collections. A busy worker
+// never waits for another writer and excess writers are released.
+var stateWriters = make(chan *zlib.Writer, 4)
 
 func packState(raw []byte) []byte {
 	if len(raw) < compressAt {
@@ -55,12 +53,23 @@ func packState(raw []byte) []byte {
 
 	var buf bytes.Buffer
 	buf.WriteByte(zlibState)
-	w := stateWriters.Get().(*zlib.Writer)
-	w.Reset(&buf)
+	var w *zlib.Writer
+
+	select {
+	case w = <-stateWriters:
+		w.Reset(&buf)
+	default:
+		w, _ = zlib.NewWriterLevel(&buf, zlib.BestSpeed)
+	}
+
 	_, err := w.Write(raw)
 	closeErr := w.Close()
 	w.Reset(io.Discard)
-	stateWriters.Put(w)
+
+	select {
+	case stateWriters <- w:
+	default:
+	}
 
 	if err != nil || closeErr != nil || buf.Len() >= len(raw) {
 		return raw
@@ -86,9 +95,10 @@ func unpackState(data []byte, limit int) ([]byte, error) {
 
 	defer r.Close()
 
-	// Read through the checksum even at the limit, and reject trailing data.
+	// Cap speculative growth for poorly compressible or damaged data.
 	var buf bytes.Buffer
-	buf.Grow(min(len(data)*8, limit))
+	buf.Grow(min(len(data)*20, 128<<10, limit))
+	// Read through the checksum even at the limit, and reject trailing data.
 	_, err = buf.ReadFrom(io.LimitReader(r, int64(limit)+1))
 
 	if err != nil || buf.Len() > limit || src.Len() != 0 {
