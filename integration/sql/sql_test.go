@@ -52,6 +52,9 @@ func TestWriterLockAndRollback(t *testing.T) {
 				Tenant:    "t",
 				Run:       "counter",
 			}
+			paged := key
+			paged.Run = "paged"
+			storetest.CheckPages(t, ctx, journal, paged)
 			conditional := key
 			conditional.Run = "conditional"
 			storetest.CheckConditionalRead(t, ctx, journal, conditional)

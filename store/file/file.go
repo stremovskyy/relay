@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/stremovskyy/relay/store"
+	"github.com/stremovskyy/relay/store/internal/pages"
 	"github.com/stremovskyy/relay/store/internal/schedule"
 )
 
@@ -50,6 +51,12 @@ func Open(path string) (*Store, error) {
 	}
 
 	for _, entry := range entries {
+		if strings.HasSuffix(entry.Name(), ".page") && entry.Type()&os.ModeSymlink != 0 {
+			_ = unlockDirectory(lock)
+
+			return nil, fmt.Errorf("relay/file: symlink page rejected: %s", entry.Name())
+		}
+
 		if !strings.HasSuffix(entry.Name(), ".json") {
 			continue
 		}
@@ -89,6 +96,10 @@ func recordName(key store.Key) string {
 	return hex.EncodeToString(sum[:]) + ".json"
 }
 
+func pageName(key store.Key, id uint64) string {
+	return fmt.Sprintf("%s.%d.page", recordName(key), id)
+}
+
 func clone(r store.Record) store.Record { r.Data = append([]byte(nil), r.Data...); return r }
 func (s *Store) Get(ctx context.Context, key store.Key) (store.Record, error) {
 	return s.GetIfChanged(ctx, key, 0)
@@ -122,7 +133,38 @@ func (s *Store) GetIfChanged(ctx context.Context, key store.Key, revision uint64
 	return clone(r), nil
 }
 
+func (s *Store) ReadPage(ctx context.Context, key store.Key, id uint64) ([]byte, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	if s.closed {
+		return nil, errors.New("relay/file: closed")
+	}
+
+	if id == 0 || id > s.records[key].PageCount {
+		return nil, store.ErrNotFound
+	}
+
+	return s.readPage(key, id)
+}
+
+func (s *Store) readPage(key store.Key, id uint64) ([]byte, error) {
+	data, err := os.ReadFile(filepath.Join(s.path, pageName(key, id)))
+
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, store.ErrNotFound
+	}
+
+	return data, err
+}
+
 type transaction struct {
+	*pages.Batch
+
 	r   *store.Record
 	now time.Time
 }
@@ -151,7 +193,9 @@ func (s *Store) Update(ctx context.Context, key store.Key, fn func(store.Transac
 		return err
 	}
 
-	if err := fn(transaction{&r, time.Now().UTC()}); err != nil {
+	batch := &pages.Batch{Count: r.PageCount, Load: func(id uint64) ([]byte, error) { return s.readPage(key, id) }}
+
+	if err := fn(transaction{batch, &r, time.Now().UTC()}); err != nil {
 		return err
 	}
 
@@ -163,12 +207,41 @@ func (s *Store) Update(ctx context.Context, key store.Key, fn func(store.Transac
 		return store.ErrIdentityChanged
 	}
 
+	for i, data := range batch.Pending {
+		if err := s.write(pageName(key, batch.Count+uint64(i)+1), data); err != nil {
+			return err
+		}
+	}
+
+	// A crash before publishing PageCount leaves only unreachable files.
+	if len(batch.Pending) > 0 {
+		if err := s.syncDir(); err != nil {
+			return err
+		}
+	}
+
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	r.PageCount = batch.Total()
 	r.Revision = revision + 1
 	raw, err := json.Marshal(r)
 	if err != nil {
 		return err
 	}
 
+	if err = s.write(recordName(key), raw); err != nil {
+		return err
+	}
+
+	s.records[key] = clone(r) // rename may be visible even if directory fsync fails
+	s.schedule.Set(key, r.WakeAt)
+
+	return s.syncDir()
+}
+
+func (s *Store) write(filename string, raw []byte) error {
 	tmp, err := os.CreateTemp(s.path, ".relay-*.tmp")
 	if err != nil {
 		return err
@@ -195,12 +268,10 @@ func (s *Store) Update(ctx context.Context, key store.Key, fn func(store.Transac
 		return err
 	}
 
-	if err = os.Rename(name, filepath.Join(s.path, recordName(key))); err != nil {
-		return err
-	}
+	return os.Rename(name, filepath.Join(s.path, filename))
+}
 
-	s.records[key] = clone(r) // rename may be visible even if directory fsync fails
-	s.schedule.Set(key, r.WakeAt)
+func (s *Store) syncDir() error {
 	dir, err := os.Open(s.path)
 	if err != nil {
 		return err

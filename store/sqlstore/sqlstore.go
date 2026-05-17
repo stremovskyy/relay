@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/stremovskyy/relay/store"
+	"github.com/stremovskyy/relay/store/internal/pages"
 )
 
 type Dialect string
@@ -72,7 +73,7 @@ func keyArgs(k store.Key) []any { return []any{k.Namespace, k.Service, k.Tenant,
 
 const (
 	recordKey    = " FROM relay_state WHERE namespace=? AND service=? AND tenant=? AND run_id=?"
-	selectRecord = "SELECT revision, wake_at, data" + recordKey
+	selectRecord = "SELECT revision, page_count, wake_at, data" + recordKey
 )
 
 func (s *Store) Get(ctx context.Context, k store.Key) (store.Record, error) {
@@ -82,14 +83,14 @@ func (s *Store) Get(ctx context.Context, k store.Key) (store.Record, error) {
 // GetIfChanged returns the current revision and omits Data when it matches
 // the caller's revision. A missing run still returns store.ErrNotFound.
 func (s *Store) GetIfChanged(ctx context.Context, k store.Key, revision uint64) (store.Record, error) {
-	const q = "SELECT revision, wake_at, CASE WHEN revision=? THEN NULL ELSE data END" + recordKey
+	const q = "SELECT revision, page_count, wake_at, CASE WHEN revision=? THEN NULL ELSE data END" + recordKey
 
 	return s.get(ctx, k, q, append([]any{revision}, keyArgs(k)...))
 }
 
 func (s *Store) get(ctx context.Context, k store.Key, q string, args []any) (store.Record, error) {
 	r := store.Record{Key: k}
-	err := s.db.QueryRowContext(ctx, s.query(q), args...).Scan(&r.Revision, &r.WakeAt, &r.Data)
+	err := s.db.QueryRowContext(ctx, s.query(q), args...).Scan(&r.Revision, &r.PageCount, &r.WakeAt, &r.Data)
 
 	if errors.Is(err, sql.ErrNoRows) {
 		err = store.ErrNotFound
@@ -98,7 +99,50 @@ func (s *Store) get(ctx context.Context, k store.Key, q string, args []any) (sto
 	return r, err
 }
 
+type pageReader interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+func (s *Store) ReadPage(ctx context.Context, k store.Key, id uint64) ([]byte, error) {
+	return s.readPage(ctx, s.db, k, id)
+}
+
+func (s *Store) readPage(ctx context.Context, db pageReader, k store.Key, id uint64) ([]byte, error) {
+	const q = "SELECT data FROM relay_pages WHERE namespace=? AND service=? AND tenant=? AND run_id=? AND page_id=?"
+	var data []byte
+	err := db.QueryRowContext(ctx, s.query(q), append(keyArgs(k), id)...).Scan(&data)
+
+	if errors.Is(err, sql.ErrNoRows) {
+		err = store.ErrNotFound
+	}
+
+	return data, err
+}
+
+func (s *Store) appendPages(ctx context.Context, tx *sql.Tx, k store.Key, b *pages.Batch) error {
+	const insert = "INSERT INTO relay_pages (namespace,service,tenant,run_id,page_id,data) VALUES "
+
+	for i := 0; i < len(b.Pending); {
+		var args []any
+		var rows []string
+
+		for end := min(i+128, len(b.Pending)); i < end; i++ {
+			rows = append(rows, "(?,?,?,?,?,?)")
+			args = append(args, keyArgs(k)...)
+			args = append(args, b.Count+uint64(i)+1, b.Pending[i])
+		}
+
+		if _, err := tx.ExecContext(ctx, s.query(insert+strings.Join(rows, ",")), args...); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
 type transaction struct {
+	*pages.Batch
+
 	tx  *sql.Tx
 	r   *store.Record
 	now time.Time
@@ -130,7 +174,7 @@ func (s *Store) Update(ctx context.Context, k store.Key, fn func(store.Transacti
 
 	r := store.Record{Key: k}
 	lock := func() error {
-		return tx.QueryRowContext(ctx, s.query(q), keyArgs(k)...).Scan(&r.Revision, &r.WakeAt, &r.Data)
+		return tx.QueryRowContext(ctx, s.query(q), keyArgs(k)...).Scan(&r.Revision, &r.PageCount, &r.WakeAt, &r.Data)
 	}
 
 	// Lock existing rows directly. SQLite needs a write before the first
@@ -140,7 +184,7 @@ func (s *Store) Update(ctx context.Context, k store.Key, fn func(store.Transacti
 	}
 
 	if s.dialect == SQLite || errors.Is(err, sql.ErrNoRows) {
-		insert := "INSERT INTO relay_state (namespace,service,tenant,run_id,revision,wake_at,data) VALUES (?,?,?,?,0,?,?)"
+		insert := "INSERT INTO relay_state (namespace,service,tenant,run_id,revision,page_count,wake_at,data) VALUES (?,?,?,?,0,0,?,?)"
 		if s.dialect == MySQL {
 			insert += " ON DUPLICATE KEY UPDATE run_id=run_id"
 		} else {
@@ -167,7 +211,12 @@ func (s *Store) Update(ctx context.Context, k store.Key, fn func(store.Transacti
 	}
 
 	// Never retry fn in the adapter: it may execute business SQL.
-	if err = fn(transaction{tx, &r, time.UnixMilli(ms).UTC()}); err != nil {
+	batch := &pages.Batch{
+		Count: r.PageCount,
+		Load:  func(id uint64) ([]byte, error) { return s.readPage(ctx, tx, k, id) },
+	}
+
+	if err = fn(transaction{batch, tx, &r, time.UnixMilli(ms).UTC()}); err != nil {
 		return err
 	}
 
@@ -179,8 +228,12 @@ func (s *Store) Update(ctx context.Context, k store.Key, fn func(store.Transacti
 		return err
 	}
 
-	update := "UPDATE relay_state SET revision=?, wake_at=?, data=? WHERE namespace=? AND service=? AND tenant=? AND run_id=? AND revision=?"
-	args := []any{revision + 1, r.WakeAt, r.Data}
+	if err = s.appendPages(ctx, tx, k, batch); err != nil {
+		return err
+	}
+
+	update := "UPDATE relay_state SET revision=?, page_count=?, wake_at=?, data=? WHERE namespace=? AND service=? AND tenant=? AND run_id=? AND revision=?"
+	args := []any{revision + 1, batch.Total(), r.WakeAt, r.Data}
 	args = append(args, keyArgs(k)...)
 	args = append(args, revision)
 	result, err := tx.ExecContext(ctx, s.query(update), args...)
@@ -233,21 +286,25 @@ func (s *Store) Due(ctx context.Context, ns, service string, limit int) ([]store
 // Check verifies connectivity and the journal columns without running DDL or
 // scanning business payloads. It does not validate every index or SQL type.
 func (s *Store) Check(ctx context.Context) error {
-	rows, err := s.db.QueryContext(
-		ctx,
-		"SELECT namespace,service,tenant,run_id,revision,wake_at,data FROM relay_state WHERE 1=0",
-	)
-	if err != nil {
-		return fmt.Errorf("relay/sqlstore: journal schema check failed: %w", err)
+	for _, q := range []string{
+		"SELECT namespace,service,tenant,run_id,revision,page_count,wake_at,data FROM relay_state WHERE 1=0",
+		"SELECT namespace,service,tenant,run_id,page_id,data FROM relay_pages WHERE 1=0",
+	} {
+		rows, err := s.db.QueryContext(ctx, q)
+		if err != nil {
+			return fmt.Errorf("relay/sqlstore: journal schema check failed: %w", err)
+		}
+
+		if err = rows.Close(); err != nil {
+			return err
+		}
+
+		if err = rows.Err(); err != nil {
+			return err
+		}
 	}
 
-	defer rows.Close()
-
-	if err = rows.Err(); err != nil {
-		return err
-	}
-
-	return rows.Close()
+	return nil
 }
 
 var _ store.Store = (*Store)(nil)

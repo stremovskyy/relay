@@ -28,7 +28,12 @@ func TestRestartAndExclusiveLock(t *testing.T) {
 
 	key := store.Key{Namespace: "test", Service: "one", Tenant: "t", Run: "run"}
 
-	if err = s.Update(context.Background(), key, func(tx store.Transaction) error { tx.Record().Data = []byte(`{"value":1}`); return nil }); err != nil {
+	if err = s.Update(context.Background(), key, func(tx store.Transaction) error {
+		tx.AppendPage([]byte("items"))
+		tx.Record().Data = []byte(`{"value":1}`)
+
+		return nil
+	}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -56,6 +61,10 @@ func TestRestartAndExclusiveLock(t *testing.T) {
 
 	if err != nil || string(row.Data) != `{"value":1}` {
 		t.Fatalf("row=%+v err=%v", row, err)
+	}
+
+	if data, err := s.ReadPage(context.Background(), key, 1); err != nil || string(data) != "items" {
+		t.Fatalf("restart page=%q %v", data, err)
 	}
 
 	row.Data[0] = 'X'

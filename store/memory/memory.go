@@ -9,12 +9,14 @@ import (
 	"time"
 
 	"github.com/stremovskyy/relay/store"
+	"github.com/stremovskyy/relay/store/internal/pages"
 	"github.com/stremovskyy/relay/store/internal/schedule"
 )
 
 type Store struct {
 	mu       sync.Mutex
 	records  map[store.Key]store.Record
+	pages    map[store.Key][][]byte
 	schedule schedule.Index
 
 	clock func() time.Time
@@ -26,7 +28,12 @@ func WithClock(clock func() time.Time) *Store {
 		clock = time.Now
 	}
 
-	return &Store{records: make(map[store.Key]store.Record), schedule: make(schedule.Index), clock: clock}
+	return &Store{
+		pages:    make(map[store.Key][][]byte),
+		records:  make(map[store.Key]store.Record),
+		schedule: make(schedule.Index),
+		clock:    clock,
+	}
 }
 
 func clone(r store.Record) store.Record { r.Data = append([]byte(nil), r.Data...); return r }
@@ -58,7 +65,28 @@ func (s *Store) GetIfChanged(ctx context.Context, key store.Key, revision uint64
 	return clone(r), nil
 }
 
+func (s *Store) ReadPage(ctx context.Context, key store.Key, id uint64) ([]byte, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	if id == 0 || id > s.records[key].PageCount {
+		return nil, store.ErrNotFound
+	}
+
+	return s.readPage(key, id)
+}
+
+func (s *Store) readPage(key store.Key, id uint64) ([]byte, error) {
+	return append([]byte(nil), s.pages[key][id-1]...), nil
+}
+
 type transaction struct {
+	*pages.Batch
+
 	r   *store.Record
 	now time.Time
 }
@@ -83,7 +111,9 @@ func (s *Store) Update(ctx context.Context, key store.Key, fn func(store.Transac
 		return err
 	}
 
-	if err := fn(transaction{&r, s.clock().UTC()}); err != nil {
+	batch := &pages.Batch{Count: r.PageCount, Load: func(id uint64) ([]byte, error) { return s.readPage(key, id) }}
+
+	if err := fn(transaction{batch, &r, s.clock().UTC()}); err != nil {
 		return err
 	}
 
@@ -95,6 +125,11 @@ func (s *Store) Update(ctx context.Context, key store.Key, fn func(store.Transac
 		return store.ErrIdentityChanged
 	}
 
+	if len(batch.Pending) > 0 {
+		s.pages[key] = append(s.pages[key], batch.Pending...)
+	}
+
+	r.PageCount = batch.Total()
 	r.Revision = revision + 1
 	s.records[key] = clone(r)
 	s.schedule.Set(key, r.WakeAt)

@@ -52,6 +52,7 @@ func TestSQLJournalAndBusinessRowsRollbackTogether(t *testing.T) {
 			return err
 		}
 
+		tx.AppendPage([]byte("staged"))
 		tx.Record().Data = []byte("uncommitted")
 
 		return sentinel
@@ -66,6 +67,10 @@ func TestSQLJournalAndBusinessRowsRollbackTogether(t *testing.T) {
 	}
 
 	var count int
+
+	if err = db.QueryRow("SELECT COUNT(*) FROM relay_pages").Scan(&count); err != nil || count != 0 {
+		t.Fatal("pages escaped rollback", count, err)
+	}
 
 	if err = db.QueryRow("SELECT COUNT(*) FROM business").Scan(&count); err != nil || count != 0 {
 		t.Fatalf("business escaped rollback: %d %v", count, err)

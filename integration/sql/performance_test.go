@@ -25,9 +25,18 @@ import (
 // BenchmarkJournal isolates the local Start-to-Wait path. All backends use
 // the same single-service workflow, with no broker traffic.
 func BenchmarkJournal(b *testing.B) {
+	benchmarkSizes(b, []int{1, 256})
+}
+
+// BenchmarkLargeEach executes one workflow per iteration, including Wait.
+func BenchmarkLargeEach(b *testing.B) {
+	benchmarkSizes(b, []int{256, 1024, 4096, 16384, 65536})
+}
+
+func benchmarkSizes(b *testing.B, sizes []int) {
 	for _, backend := range []string{"memory", "file", "sqlite", "postgres", "mysql"} {
 		b.Run(backend, func(b *testing.B) {
-			for _, size := range []int{1, 256} {
+			for _, size := range sizes {
 				b.Run(strconv.Itoa(size), func(b *testing.B) { benchmarkJournal(b, openJournal(b, backend), size) })
 			}
 		})
@@ -103,6 +112,7 @@ func benchmarkJournal(b *testing.B, journal store.Store, size int) {
 			Transport:         transport.New(),
 			UnsafeDevelopment: true,
 			Definitions:       []relay.Definition{w},
+			MaxFanout:         max(size, 256),
 		},
 		relay.Provide(service, relay.Bind(op, func(_ relay.Call, v int) (int, error) { return v * v, nil })),
 	)
@@ -124,15 +134,16 @@ func benchmarkJournal(b *testing.B, journal store.Store, size int) {
 	input := make([]int, size)
 
 	for i := range input {
-		input[i] = i + 1
+		// Keep the 64K input within the normal 256 KiB value limit.
+		input[i] = i%997 + 1
 	}
 
-	var commits uint64
+	var commits, pages uint64
 	i := 0
 
 	for b.Loop() {
 		i++
-		call, stop := context.WithTimeout(ctx, time.Minute)
+		call, stop := context.WithTimeout(ctx, 5*time.Minute)
 		run, err := relay.Start(call, n, w, relay.Key{Tenant: "bench", Value: strconv.Itoa(i)}, input)
 		if err != nil {
 			stop()
@@ -161,8 +172,10 @@ func benchmarkJournal(b *testing.B, journal store.Store, size int) {
 		}
 
 		commits += rec.Revision
+		pages += rec.PageCount
 		b.StartTimer()
 	}
 
+	b.ReportMetric(float64(pages)/float64(b.N), "pages/op")
 	b.ReportMetric(float64(commits)/float64(b.N), "commits/op")
 }

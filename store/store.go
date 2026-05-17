@@ -25,22 +25,28 @@ type Key struct {
 
 // Record is opaque to adapters. WakeAt is an index, not the authoritative state.
 type Record struct {
-	Key      Key    `json:"key"`
-	Revision uint64 `json:"revision"`
-	WakeAt   int64  `json:"wake_at"`
-	Data     []byte `json:"data"`
+	Key       Key    `json:"key"`
+	PageCount uint64 `json:"page_count,omitempty"`
+	Revision  uint64 `json:"revision"`
+	WakeAt    int64  `json:"wake_at"`
+	Data      []byte `json:"data"`
 }
 
 // Transaction callbacks execute once. Adapters must NOT transparently replay
 // callbacks: a callback may contain application SQL statements.
 type Transaction interface {
 	Record() *Record
+	// Pages are immutable, numbered from 1 and scoped to this record.
+	// Appends commit together with the record and any application SQL.
+	AppendPage([]byte) uint64
+	ReadPage(uint64) ([]byte, error)
 	Now() time.Time
 	SQL() (*sql.Tx, error)
 }
 
 type Store interface {
 	Get(context.Context, Key) (Record, error)
+	ReadPage(context.Context, Key, uint64) ([]byte, error)
 	// Update locks a record, creating an empty one if necessary. Record changes
 	// and SQL work made through Transaction.SQL commit or roll back together.
 	Update(context.Context, Key, func(Transaction) error) error

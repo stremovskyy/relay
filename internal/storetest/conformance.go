@@ -42,10 +42,93 @@ func CheckConditionalRead(t *testing.T, ctx context.Context, s store.ChangeReade
 	}
 }
 
+// CheckPages verifies that a page is immutable, run-scoped and published
+// only by the transaction that commits its parent record.
+func CheckPages(t *testing.T, ctx context.Context, s store.Store, key store.Key) {
+	t.Helper()
+	payload := []byte("first")
+
+	if err := s.Update(ctx, key, func(tx store.Transaction) error {
+		tx.Record().WakeAt = store.Idle
+		tx.Record().Data = []byte("root")
+		id := tx.AppendPage(payload)
+		payload[0] = 'X'
+		data, err := tx.ReadPage(id)
+
+		if err != nil || id != 1 || string(data) != "first" {
+			t.Fatalf("staged page %d %q %v", id, data, err)
+		}
+
+		data[0] = 'X'
+
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	abort := errors.New("rollback")
+	err := s.Update(ctx, key, func(tx store.Transaction) error {
+		data, err := tx.ReadPage(1)
+
+		if err != nil || string(data) != "first" {
+			t.Fatalf("page %q %v", data, err)
+		}
+
+		data[0] = 'X'
+		tx.AppendPage([]byte("discard"))
+
+		return abort
+	})
+
+	if !errors.Is(err, abort) {
+		t.Fatal(err)
+	}
+
+	if _, err = s.ReadPage(ctx, key, 2); !errors.Is(err, store.ErrNotFound) {
+		t.Fatal("page escaped rollback", err)
+	}
+
+	other := key
+	other.Tenant = "other"
+
+	if _, err = s.ReadPage(ctx, other, 1); !errors.Is(err, store.ErrNotFound) {
+		t.Fatal("page escaped tenant", err)
+	}
+
+	if err = s.Update(ctx, key, func(tx store.Transaction) error {
+		if tx.AppendPage([]byte("second")) != 2 {
+			t.Fatal("wrong next id")
+		}
+
+		tx.Record().PageCount = 100
+
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	row, err := s.Get(ctx, key)
+
+	if err != nil || row.PageCount != 2 || row.Revision != 2 {
+		t.Fatalf("record=%+v err=%v", row, err)
+	}
+
+	for i, want := range []string{"first", "second"} {
+		data, err := s.ReadPage(ctx, key, uint64(i+1))
+
+		if err != nil || string(data) != want {
+			t.Fatalf("page %d %q %v", i+1, data, err)
+		}
+	}
+}
+
 func Run(t *testing.T, factory func(*testing.T) store.Store) {
 	t.Helper()
 	key := store.Key{Namespace: "contract", Service: "worker", Tenant: "tenant", Run: "run"}
 
+	t.Run("pages", func(t *testing.T) {
+		CheckPages(t, context.Background(), factory(t), key)
+	})
 	t.Run("unchanged-read", func(t *testing.T) {
 		CheckConditionalRead(t, context.Background(), factory(t).(store.ChangeReader), key)
 	})
