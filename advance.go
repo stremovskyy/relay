@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"github.com/stremovskyy/relay/store"
 )
 
 var errNotReady = errors.New("relay: dependency not ready")
@@ -158,6 +160,10 @@ func (n *Node) finish(s *runState, t *taskState, p phase, out json.RawMessage, p
 		return
 	}
 
+	if t.Parent != "" {
+		s.Tasks[t.Parent].ResultBytes += len(out)
+	}
+
 	t.Phase = p
 	t.Output = out
 	t.Problem = problem
@@ -199,7 +205,8 @@ func (n *Node) advance(s *runState, now int64) error {
 		for _, id := range sortedTasks(s) {
 			t := s.Tasks[id]
 
-			if t.Undo {
+			// A preceding parent may have sealed this child during the pass.
+			if t == nil || t.Undo {
 				continue
 			}
 
@@ -223,59 +230,12 @@ func (n *Node) advance(s *runState, now int64) error {
 			}
 
 			if t.Phase == grouping {
-				if t.childrenChanged {
-					t.Problem = nil
-
-					for _, childID := range t.Children {
-						child := s.Tasks[childID]
-
-						if child.Phase != success && child.Problem != nil &&
-							(t.Problem == nil || failurePriority(child.Problem) > failurePriority(t.Problem)) {
-							t.Problem = child.Problem
-						}
-					}
+				moved, err := n.advanceEach(s, t, now)
+				if err != nil {
+					return err
 				}
 
-				complete := true
-				allOK := true
-				var problem *Failure
-				outputs := make([]json.RawMessage, 0, len(t.Children))
-
-				for _, childID := range t.Children {
-					child := s.Tasks[childID]
-
-					if !child.Phase.terminal() {
-						complete = false
-						break
-					}
-
-					if child.Phase != success {
-						allOK = false
-
-						if problem == nil {
-							problem = child.Problem
-						}
-					}
-
-					outputs = append(outputs, child.Output)
-				}
-
-				if complete {
-					if allOK {
-						out, _ := json.Marshal(outputs)
-						n.finish(s, t, success, out, nil, now)
-					} else {
-						if problem == nil {
-							problem = &Failure{Kind: Rejected, Code: "group_failed"}
-						}
-
-						n.finish(s, t, rejected, nil, problem, now)
-					}
-					changed = true
-				} else if t.childrenChanged {
-					n.progress(s, t, now)
-				}
-				t.childrenChanged = false
+				changed = changed || moved
 				continue
 			}
 
@@ -313,6 +273,19 @@ func (n *Node) advance(s *runState, now int64) error {
 				n.finish(s, t, skipped, nil, &Failure{Kind: Rejected, Code: "dependency_failed"}, now)
 				changed = true
 				continue
+			}
+
+			if s.InputPage != 0 && usesInput(spec.Input) && len(s.Input) == 0 {
+				raw, err := s.tx.ReadPage(s.InputPage)
+				if err != nil {
+					return err
+				}
+
+				if digest(raw) != s.InputHash {
+					return ErrCorruptState
+				}
+
+				s.Input = raw
 			}
 
 			input, err := resolveExpr(s, spec.Input)
@@ -353,15 +326,8 @@ func (n *Node) advance(s *runState, now int64) error {
 				t.Phase = grouping
 				t.Revision++
 
-				for i, item := range items {
-					childID := itemID(t.ID, i)
-					child := newTask(childID, t.Node, t.After)
-					child.Parent = t.ID
-					child.Phase = ready
-					child.Input = item
-					child.NextAt = now
-					s.Tasks[childID] = child
-					t.Children = append(t.Children, childID)
+				if err := n.startEach(s, t, items, now); err != nil {
+					return err
 				}
 
 				n.progress(s, t, now)
@@ -418,9 +384,17 @@ func (n *Node) advance(s *runState, now int64) error {
 			}
 
 			if all {
-				n.prepareRecovery(s, now)
+				n.prepareRecovery(s)
 				changed = true
 			}
+		}
+
+		if c := s.Control; c != nil && c.Decision == "recovering" && !c.UndoSent {
+			if err := n.scheduleUndo(s, now); err != nil {
+				return err
+			}
+
+			changed = true
 		}
 
 		if !changed {
@@ -531,6 +505,39 @@ func (s *runState) snapshot() Snapshot {
 		view.Steps = s.projection().Steps
 	}
 
+	if view.Steps == nil {
+		view.Steps = map[string]StepStatus{}
+	}
+
+	for _, spec := range s.Manifest.Nodes {
+		g, ok := s.Groups[spec.ID]
+
+		if s.Control != nil {
+			p := s.Control.Global[spec.ID].Items
+			if p == nil {
+				continue
+			}
+
+			g, ok = *p, true
+		}
+
+		if !ok {
+			continue
+		}
+
+		terminal := phase(view.Steps[spec.ID].State).terminal()
+
+		for i := 0; i < g.Total; i++ {
+			id := itemID(spec.ID, i)
+
+			if _, found := view.Steps[id]; found {
+				continue
+			}
+
+			view.Steps[id] = g.status(i, spec.After, terminal)
+		}
+	}
+
 	return view
 }
 
@@ -551,7 +558,22 @@ func (n *Node) project(s *runState, now int64) {
 	s.Snapshot = view
 
 	if s.Origin != n.cfg.Service {
-		n.enqueue(s, s.Origin, "status", now, func(m *message) { copy := view; m.Status = &copy })
+		n.enqueue(s, s.Origin, "status", now, func(m *message) {
+			copy := view
+			m.Status = &copy
+
+			for id, o := range c.Global {
+				if o.Items == nil {
+					continue
+				}
+
+				if m.Groups == nil {
+					m.Groups = map[string]itemProgress{}
+				}
+
+				m.Groups[id] = *o.Items
+			}
+		})
 	}
 }
 
@@ -576,7 +598,7 @@ func (n *Node) stop(s *runState, reason string, now int64) {
 	}
 }
 
-func (n *Node) prepareRecovery(s *runState, now int64) {
+func (n *Node) prepareRecovery(s *runState) {
 	c := s.Control
 	c.Decision = "settled"
 	successes := []outcome{}
@@ -598,6 +620,14 @@ func (n *Node) prepareRecovery(s *runState, now int64) {
 		}
 
 		if spec.Each {
+			if g := o.Items; g != nil {
+				for j := g.Done - 1; j >= 0; j-- {
+					if g.status(j, false, true).State == string(success) {
+						successes = append(successes, outcome{Node: spec.ID, Step: itemID(spec.ID, j)})
+					}
+				}
+			}
+
 			for j := len(o.Children) - 1; j >= 0; j-- {
 				child := o.Children[j]
 
@@ -648,10 +678,9 @@ func (n *Node) prepareRecovery(s *runState, now int64) {
 	c.Decision = "recovering"
 	c.UndoIndex = 0
 	c.UndoSent = false
-	n.scheduleUndo(s, now)
 }
 
-func (n *Node) scheduleUndo(s *runState, now int64) {
+func (n *Node) scheduleUndo(s *runState, now int64) error {
 	c := s.Control
 
 	if c.UndoIndex >= len(c.Undos) {
@@ -659,28 +688,36 @@ func (n *Node) scheduleUndo(s *runState, now int64) {
 		c.FinalStatus = Compensated
 		c.Problem = ""
 
-		return
-	}
-
-	if c.UndoSent {
-		return
+		return nil
 	}
 
 	u := c.Undos[c.UndoIndex]
 	spec, _ := s.Manifest.node(u.Node)
 	c.UndoSent = true
+
 	if spec.Operation.Service == n.cfg.Service {
-		_ = n.acceptUndo(s, u, now)
-	} else {
-		n.enqueue(s, spec.Operation.Service, "undo", now, func(m *message) { m.Undo = &u })
+		return n.acceptUndo(s, u, now)
 	}
+
+	n.enqueue(s, spec.Operation.Service, "undo", now, func(m *message) { m.Undo = &u })
+
+	return nil
 }
 
 func (n *Node) acceptUndo(s *runState, u undoCommand, now int64) error {
-	original := s.Tasks[u.Step]
+	original, err := n.findItem(s, u.Step)
+
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return err
+	}
 
 	if original == nil || original.Node != u.Node || original.Phase != success || original.After || original.Undo {
 		return ErrConflict
+	}
+
+	// For sealed pages only the owner holds the immutable business values.
+	if original.Parent != "" && s.Tasks[original.Parent].Pages != nil && len(u.Input) == 0 && len(u.Output) == 0 {
+		u.Input, u.Output = original.Input, original.Output
 	}
 
 	if !bytes.Equal(original.Input, u.Input) || !bytes.Equal(original.Output, u.Output) {
@@ -739,7 +776,6 @@ func (n *Node) acceptUndoResult(s *runState, o outcome, now int64) error {
 		c.UndoSent = false
 		c.FinalStatus = ""
 		c.Problem = ""
-		n.scheduleUndo(s, now)
 	} else if o.Phase == rejected || o.Phase == attention || (o.Problem != nil && o.Problem.Kind == NeedsAttention) {
 		c.FinalStatus = RequiresAttention
 		c.Problem = "compensation_requires_attention"

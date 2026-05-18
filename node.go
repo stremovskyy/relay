@@ -302,6 +302,8 @@ func (n *Node) update(
 			}
 		}
 
+		s.tx = tx
+
 		if err := fn(s, tx); err != nil {
 			return err
 		}

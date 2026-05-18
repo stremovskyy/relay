@@ -97,6 +97,8 @@ type taskState struct {
 	Revision        uint64                  `json:"revision"`
 	LeaseUntil      int64                   `json:"lease_until,omitempty"`
 	NextAt          int64                   `json:"next_at,omitempty"`
+	Pages           *eachPages              `json:"pages,omitempty"`
+	ResultBytes     int                     `json:"result_bytes,omitempty"`
 	Children        []string                `json:"children,omitempty"`
 	Effects         map[string]*effectState `json:"effects"`
 	Signals         map[string]signalState  `json:"signals"`
@@ -111,14 +113,15 @@ type outcome struct {
 	Input    json.RawMessage `json:"input,omitempty"`
 	Output   json.RawMessage `json:"output,omitempty"`
 	Problem  *Failure        `json:"problem,omitempty"`
+	Items    *itemProgress   `json:"items,omitempty"`
 	Children []outcome       `json:"children,omitempty"`
 	After    bool            `json:"after,omitempty"`
 }
 type undoCommand struct {
 	Node   string          `json:"node"`
 	Step   string          `json:"step"`
-	Input  json.RawMessage `json:"input"`
-	Output json.RawMessage `json:"output"`
+	Input  json.RawMessage `json:"input,omitempty"`
+	Output json.RawMessage `json:"output,omitempty"`
 	Reason string          `json:"reason"`
 }
 type controlState struct {
@@ -141,6 +144,10 @@ type outbound struct {
 	Attempts int     `json:"attempts"`
 }
 type runState struct {
+	tx        store.Transaction
+	InputPage uint64                  `json:"input_page,omitempty"`
+	Groups    map[string]itemProgress `json:"groups,omitempty"`
+
 	Trace           map[string]string     `json:"trace,omitempty"`
 	Schema          int                   `json:"schema"`
 	ID              string                `json:"id"`
@@ -183,7 +190,7 @@ func newTask(id, node string, after bool) *taskState {
 
 func newState(id, tenant, origin string, m Manifest, service string, now int64) *runState {
 	s := &runState{
-		Schema:    1,
+		Schema:    2,
 		ID:        id,
 		Tenant:    tenant,
 		Origin:    origin,
@@ -271,7 +278,7 @@ func taskOutcome(s *runState, t *taskState) outcome {
 	}
 	n, _ := s.Manifest.node(t.Node)
 
-	if n.Operation.Reversible && len(t.Children) == 0 {
+	if n.Operation.Reversible && len(t.Children) == 0 && t.Pages == nil {
 		o.Input = t.Input
 	}
 
@@ -281,7 +288,9 @@ func taskOutcome(s *runState, t *taskState) outcome {
 func controlOutcome(s *runState, t *taskState) outcome {
 	o := taskOutcome(s, t)
 
-	if len(t.Children) == 0 {
+	if t.Pages != nil {
+		o.Items = &t.Pages.Progress
+	} else if len(t.Children) == 0 {
 		return o
 	}
 
@@ -325,9 +334,13 @@ func (n *Node) decodeState(row store.Record) (*runState, error) {
 
 	bad := func() (*runState, error) { return nil, ErrCorruptState }
 
-	if s == nil || s.Schema != 1 || s.ID != row.Key.Run || s.Tenant != row.Key.Tenant ||
+	if s == nil || s.Schema != 2 || s.ID != row.Key.Run || s.Tenant != row.Key.Tenant ||
 		s.Tasks == nil || s.Outcomes == nil || s.Inbox == nil || s.Outbox == nil ||
 		!identifier.MatchString(s.Origin) || !digestPattern.MatchString(s.Manifest.Hash) {
+		return bad()
+	}
+
+	if s.InputPage > row.PageCount || !validGroups(s.Groups, n.progressLimit()) {
 		return bad()
 	}
 
@@ -367,7 +380,7 @@ func (n *Node) decodeState(row store.Record) (*runState, error) {
 
 		// Only a top-level Each owns children. Both progress and taskOutcome
 		// follow these links, so reject cycles before walking the graph.
-		if (len(t.Children) != 0 || t.Phase == grouping) && (!spec.Each || t.Undo || t.Parent != "") {
+		if (t.Pages != nil || len(t.Children) != 0 || t.Phase == grouping) && (!spec.Each || t.Undo || t.Parent != "") {
 			return bad()
 		}
 
@@ -393,8 +406,18 @@ func (n *Node) decodeState(row store.Record) (*runState, error) {
 			}
 		}
 
+		offset := 0
+
+		if t.Pages != nil {
+			if !t.validPages(row.PageCount, n.progressLimit()) {
+				return bad()
+			}
+
+			offset = t.Pages.Progress.Done
+		}
+
 		for i, child := range t.Children {
-			if child != itemID(t.ID, i) || s.Tasks[child] == nil || s.Tasks[child].Parent != t.ID {
+			if child != itemID(t.ID, offset+i) || s.Tasks[child] == nil || s.Tasks[child].Parent != t.ID {
 				return bad()
 			}
 
@@ -416,8 +439,13 @@ func (n *Node) decodeState(row store.Record) (*runState, error) {
 	// per-item inputs and outputs as an uninterrupted execution.
 	if c := s.Control; c != nil {
 		for id, o := range c.Global {
-			if t := s.Tasks[id]; t != nil && len(t.Children) > 0 {
-				o.Children = controlOutcome(s, t).Children
+			if o.Items != nil && !o.Items.valid(n.progressLimit()) {
+				return bad()
+			}
+
+			if t := s.Tasks[id]; t != nil && (len(t.Children) > 0 || t.Pages != nil) {
+				local := controlOutcome(s, t)
+				o.Children, o.Items = local.Children, local.Items
 				c.Global[id] = o
 			}
 		}

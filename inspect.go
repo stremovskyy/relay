@@ -36,6 +36,41 @@ func (n *Node) Inspect(ctx context.Context, tenant, id string) (Inspection, erro
 		return Inspection{}, err
 	}
 
+	for _, spec := range s.Manifest.Nodes {
+		t := s.Tasks[spec.ID]
+
+		if t == nil || t.Pages == nil {
+			continue
+		}
+
+		for i := range t.Pages.pageCount() {
+			tasks, err := n.history(
+				func(id uint64) ([]byte, error) { return n.cfg.Store.ReadPage(ctx, row.Key, id) },
+				t,
+				i,
+			)
+			if err != nil {
+				return Inspection{}, err
+			}
+
+			for _, c := range tasks {
+				s.Tasks[c.ID] = c
+			}
+		}
+
+		for i := t.Pages.Progress.Done + len(t.Children); i < t.Pages.Progress.Total; i++ {
+			id := itemID(t.ID, i)
+			st := t.Pages.Progress.status(i, t.After, t.Phase.terminal())
+			child := &taskState{ID: id, Parent: t.ID, Node: t.Node, Phase: phase(st.State)}
+
+			if st.Code != "" {
+				child.Problem = &Failure{Code: st.Code}
+			}
+
+			s.Tasks[id] = child
+		}
+	}
+
 	view := Inspection{
 		Snapshot:      s.snapshot(),
 		Service:       n.cfg.Service,

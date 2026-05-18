@@ -35,9 +35,9 @@ func (n *Node) Signal(ctx context.Context, tenant, id, step, name, key string, v
 	}
 
 	return n.update(ctx, n.key(tenant, id), nil, func(s *runState, tx store.Transaction) error {
-		t := s.Tasks[step]
-		if t == nil {
-			return store.ErrNotFound
+		t, err := n.findItem(s, step)
+		if err != nil {
+			return err
 		}
 
 		if old, ok := t.Signals[name]; ok {
@@ -59,6 +59,16 @@ func (n *Node) Signal(ctx context.Context, tenant, id, step, name, key string, v
 		now := tx.Now().UnixMilli()
 		deadline, awaited := t.WaitDeadlines[name]
 		t.Signals[name] = signalState{Key: key, Hash: digest(raw), Value: raw, Late: awaited && now >= deadline}
+
+		if s.Tasks[step] == nil {
+			p := s.Tasks[t.Parent].Pages
+
+			if p.Signals == nil {
+				p.Signals = map[string]map[string]signalState{}
+			}
+
+			p.Signals[step] = t.Signals
+		}
 
 		if awaited && waitingForSignal(t) {
 			t.NextAt = min(t.NextAt, now)

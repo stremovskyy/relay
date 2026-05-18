@@ -1,0 +1,409 @@
+package relay
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stremovskyy/relay/store"
+)
+
+func numberedItems(n int) []int {
+	items := make([]int, n)
+
+	for i := range items {
+		items[i] = i
+	}
+
+	return items
+}
+
+func TestEachPagesRestartSignalsAndReplay(t *testing.T) {
+	ctx := context.Background()
+	items := numberedItems(2*eachWindow + 3)
+	calls := make([]int, len(items))
+	handler := func(c Call, i int) (int, error) {
+		calls[i]++
+
+		if i == eachWindow && calls[i] == 1 {
+			return 0, Attention("paused")
+		}
+
+		if i == len(items)-1 {
+			return Await[int](c, "result", time.Minute)
+		}
+
+		return i, nil
+	}
+	c, w := batchWorker(t, handler)
+	n := c.nodes[0]
+	key := Key{"tenant", "pages"}
+	r, err := Start(ctx, n, w, key, items)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	parent := w.Definition().Result
+	last := itemID(parent, len(items)-1)
+	signal := func(v int) error { return n.Signal(ctx, r.Tenant, r.ID, last, "result", "callback", v) }
+
+	if err := signal(len(items) - 1); err != nil {
+		t.Fatal(err)
+	}
+
+	c.pump(t, len(items))
+	row, err := n.cfg.Store.Get(ctx, n.key(r.Tenant, r.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	s, err := n.decodeState(row)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(s.Tasks) != eachWindow+1 || s.Tasks[parent].Pages.Progress.Done != eachWindow || row.PageCount != 3 ||
+		s.Input != nil {
+		t.Fatalf("live=%d pages=%d", len(s.Tasks), row.PageCount)
+	}
+
+	view, err := n.Inspect(ctx, r.Tenant, r.ID)
+
+	if err != nil || view.Snapshot.State != RequiresAttention || view.Snapshot.Code != "paused" ||
+		view.Steps[itemID(parent, 0)].State != string(
+			success,
+		) || view.Steps[last].State != string(waiting) || calls[len(items)-1] != 0 {
+		t.Fatalf("snapshot=%s err=%v calls=%v", view.Snapshot.State, err, calls)
+	}
+
+	restarted, _ := batchWorker(t, handler)
+	worker := restarted.nodes[0]
+	worker.cfg.Store = n.cfg.Store
+	replay, err := Start(ctx, worker, w, key, items)
+
+	if err != nil || replay.ID != r.ID {
+		t.Fatal("changed identity", err)
+	}
+
+	if err = worker.Resume(ctx, r.Tenant, r.ID, itemID(parent, eachWindow)); err != nil {
+		t.Fatal(err)
+	}
+
+	restarted.pump(t, len(items))
+	snap, err := r.Snapshot(ctx)
+
+	if err != nil || snap.State != Succeeded || len(snap.Steps) != len(items)+1 ||
+		snap.Steps[itemID(parent, eachWindow)].Attempt != 2 {
+		t.Fatalf("snapshot=%s steps=%d err=%v", snap.State, len(snap.Steps), err)
+	}
+
+	got, err := replay.Wait(ctx)
+
+	if err != nil || !slices.Equal(got, items) {
+		t.Fatalf("got=%v err=%v", got, err)
+	}
+
+	for i, count := range calls {
+		if count != 1 && i != eachWindow || i == eachWindow && count != 2 {
+			t.Fatalf("calls=%v", calls)
+		}
+	}
+
+	if err = signal(len(items) - 1); err != nil {
+		t.Fatal(err)
+	}
+
+	if err = signal(999); !errors.Is(err, ErrConflict) {
+		t.Fatal("conflicting replay", err)
+	}
+
+	if err = n.Signal(ctx, r.Tenant, r.ID, itemID(parent, 0), "other", "late", 1); !errors.Is(err, ErrTooLate) {
+		t.Fatal(err)
+	}
+}
+
+func TestEachPagesCancelSkipsFutureAndReversesCommitted(t *testing.T) {
+	ctx := context.Background()
+	op := Op[int, int]("worker", "reserve", "v1", Reversible())
+	w := MustDefine("paged", "v1", func(b *Builder, in Ref[[]int]) Plan[[]int] {
+		return Plan[[]int]{Result: Each(b, op, in), OnFailure: Compensate}
+	})
+	var calls, undo []int
+	binding := WithCompensation(Bind(op, func(_ Call, i int) (int, error) {
+		calls = append(calls, i)
+
+		return i + 1, nil
+	}), func(_ Call, u Compensation[int, int]) (Unit, error) {
+		if u.Output != u.Input+1 || u.OriginalStep != itemID(w.Definition().Result, u.Input) {
+			t.Fatal("wrong archived step", u)
+		}
+
+		undo = append(undo, u.Input)
+
+		return Unit{}, nil
+	})
+	c := newCluster(t, []Definition{w}, Provide("worker", binding))
+	r, err := Start(ctx, c.nodes[0], w, Key{"t", "stop"}, numberedItems(3*eachWindow))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	c.pump(t, eachWindow+2)
+
+	if err = r.Cancel(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	c.pump(t, eachWindow+5)
+	snap, err := r.Snapshot(ctx)
+
+	if err != nil || snap.State != Compensated || len(calls) != eachWindow+2 ||
+		snap.Steps[itemID(w.Definition().Result, 2*eachWindow)].State != string(skipped) {
+		t.Fatalf("snapshot=%s calls=%v undo=%v err=%v", snap.State, calls, undo, err)
+	}
+
+	slices.Reverse(calls)
+
+	if !slices.Equal(calls, undo) {
+		t.Fatalf("undo=%v want=%v", undo, calls)
+	}
+}
+
+func TestEachPagesRemoteRejectionAndRecovery(t *testing.T) {
+	ctx := context.Background()
+	item := Op[int, int]("worker", "reserve", "v1", Reversible())
+	join := Op[[]int, int]("owner", "join", "v1", ReadOnly())
+	w := MustDefine("paged", "v1", func(b *Builder, in Ref[[]int]) Plan[int] {
+		return Plan[int]{Result: CallTask(b, join, Each(b, item, in)), OnFailure: Compensate}
+	})
+	var undo []int
+	binding := WithCompensation(Bind(item, func(_ Call, i int) (int, error) {
+		if i == 1 {
+			return 0, Reject("refused")
+		}
+
+		return i + 1, nil
+	}), func(_ Call, u Compensation[int, int]) (Unit, error) {
+		if u.Output != u.Input+1 {
+			t.Fatal(u)
+		}
+
+		undo = append(undo, u.Input)
+
+		return Unit{}, nil
+	})
+	c := newCluster(
+		t,
+		[]Definition{w},
+		Provide("worker", binding),
+		Provide("owner", Bind(join, func(Call, []int) (int, error) {
+			t.Fatal("joined a failed collection")
+
+			return 0, nil
+		})),
+	)
+	input := numberedItems(eachWindow + 2)
+	r, err := Start(ctx, c.nodes[0], w, Key{"t", "remote"}, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	c.pump(t, 8*len(input))
+	snap, err := r.Snapshot(ctx)
+	parent := w.Definition().Nodes[0].ID
+
+	if err != nil || snap.State != Compensated || snap.Steps[itemID(parent, 1)].Code != "refused" ||
+		snap.Steps[itemID(parent, eachWindow)].State != string(success) {
+		t.Fatalf("state=%v steps=%v err=%v", snap.State, snap.Steps, err)
+	}
+
+	want := slices.Delete(input, 1, 2)
+	slices.Reverse(want)
+
+	if !slices.Equal(undo, want) {
+		t.Fatalf("undo=%v want=%v", undo, want)
+	}
+}
+
+func TestEachPagesResultLimitAndCorruptHistory(t *testing.T) {
+	ctx := context.Background()
+	op := Op[int, string]("worker", "text", "v1", ReadOnly())
+	w := MustDefine("paged", "v1", func(b *Builder, in Ref[[]int]) Plan[[]string] {
+		return Plan[[]string]{Result: Each(b, op, in)}
+	})
+	c := newCluster(
+		t,
+		[]Definition{w},
+		Provide("worker", Bind(op, func(Call, int) (string, error) { return strings.Repeat("x", 92), nil })),
+	)
+	n := c.nodes[0]
+	n.cfg.MaxMessageBytes = 4096
+	r, err := Start(ctx, n, w, Key{"t", "limit"}, numberedItems(eachWindow+1))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	c.pump(t, eachWindow+2)
+	snap, err := r.Snapshot(ctx)
+
+	if err != nil || snap.State != RequiresAttention || snap.Code != "fanout_result_limit" {
+		t.Fatalf("%s %s %v", snap.State, snap.Code, err)
+	}
+
+	n.cfg.MaxMessageBytes = 8192
+
+	if err = n.Resume(ctx, r.Tenant, r.ID, itemID(w.Definition().Result, eachWindow)); err != nil {
+		t.Fatal(err)
+	}
+
+	c.pump(t, 1)
+
+	if snap, err = r.Snapshot(ctx); err != nil || snap.State != Succeeded {
+		t.Fatal(snap.State, err)
+	}
+
+	row, err := n.cfg.Store.Get(ctx, n.key(r.Tenant, r.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	s, err := n.decodeState(row)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	s.Tasks[w.Definition().Result].Pages.History[0].First = row.PageCount + 1
+	row.Data, err = n.encodeState(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err = n.decodeState(row); !errors.Is(err, ErrCorruptState) {
+		t.Fatal("accepted invalid page reference", err)
+	}
+}
+
+func TestEachPagesCommitFailureKeepsPreviousWindow(t *testing.T) {
+	ctx := context.Background()
+	c, w := batchWorker(t, func(_ Call, i int) (int, error) { return i, nil })
+	n := c.nodes[0]
+	r, err := Start(ctx, n, w, Key{"t", "rollback"}, numberedItems(eachWindow+1))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	key := n.key(r.Tenant, r.ID)
+	abort := errors.New("abort")
+	err = n.cfg.Store.Update(ctx, key, func(tx store.Transaction) error {
+		s, err := n.decodeState(*tx.Record())
+		if err != nil {
+			return err
+		}
+
+		s.tx = tx
+		group := s.Tasks[w.Definition().Result]
+
+		for _, id := range group.Children {
+			n.finish(s, s.Tasks[id], success, []byte("1"), nil, tx.Now().UnixMilli())
+		}
+
+		if err = n.advance(s, tx.Now().UnixMilli()); err != nil {
+			return err
+		}
+
+		if group.Pages.Progress.Done != eachWindow {
+			t.Fatal("window did not advance")
+		}
+
+		tx.Record().Data, err = n.encodeState(s)
+		if err != nil {
+			return err
+		}
+
+		return abort
+	})
+
+	if !errors.Is(err, abort) {
+		t.Fatal(err)
+	}
+
+	row, err := n.cfg.Store.Get(ctx, key)
+
+	if err != nil || row.PageCount != 2 || row.Revision != 1 {
+		t.Fatalf("partial commit %+v %v", row, err)
+	}
+
+	c.pump(t, eachWindow+2)
+	snap, err := r.Snapshot(ctx)
+
+	if err != nil || snap.State != Succeeded {
+		t.Fatal(snap.State, err)
+	}
+}
+
+func TestEachPagesCrossInputBlocksAndClientLimit(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	c, w := batchWorker(t, func(_ Call, i int) (int, error) { return i, nil })
+	n := c.nodes[0]
+	items := numberedItems(inputBlock + 3)
+	n.cfg.MaxFanout = len(items)
+	r, err := Start(ctx, n, w, Key{"t", "blocks"}, items)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := n.cfg
+	cfg.MaxFanout = 0
+	reader, err := NewClient(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	run := Get[[]int](reader, r.Tenant, r.ID)
+
+	for {
+		view, err := run.Snapshot(ctx)
+
+		if err != nil || len(view.Steps) != len(items)+1 {
+			t.Fatal(view.State, len(view.Steps), err)
+		}
+
+		if view.State == Succeeded {
+			break
+		}
+
+		if err = n.process(ctx, n.key(r.Tenant, r.ID), 8, make(chan int, 8)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	out, err := run.Wait(ctx)
+
+	if err != nil || !slices.Equal(out, items) {
+		t.Fatal("wrong input block", err)
+	}
+}
+
+func TestEachInterleavedHistory(t *testing.T) {
+	p := &eachPages{
+		First:    1,
+		Progress: itemProgress{Done: 3 * eachWindow, Total: 4 * eachWindow},
+		History:  []pageRun{{0, 3}, {2, 8}},
+	}
+	group := &taskState{Pages: p, Phase: grouping, Children: make([]string, eachWindow)}
+
+	if !group.validPages(8, 256) || p.pageID(0) != 3 || p.pageID(1) != 4 || p.pageID(2) != 8 {
+		t.Fatal("interleaved pages")
+	}
+
+	p.History[1].First = 4
+
+	if group.validPages(8, 256) {
+		t.Fatal("overlapping ranges")
+	}
+}

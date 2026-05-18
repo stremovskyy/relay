@@ -15,25 +15,26 @@ import (
 )
 
 type message struct {
-	Trace     map[string]string `json:"trace,omitempty"`
-	Protocol  int               `json:"protocol"`
-	ID        string            `json:"id"`
-	Kind      string            `json:"kind"`
-	Namespace string            `json:"namespace"`
-	Source    string            `json:"source"`
-	Target    string            `json:"target"`
-	Tenant    string            `json:"tenant"`
-	Run       string            `json:"run"`
-	Origin    string            `json:"origin"`
-	PlanHash  string            `json:"plan_hash"`
-	InputHash string            `json:"input_hash"`
-	Input     json.RawMessage   `json:"input,omitempty"`
-	Ack       string            `json:"ack,omitempty"`
-	Outcome   *outcome          `json:"outcome,omitempty"`
-	Outcomes  []outcome         `json:"outcomes,omitempty"`
-	Undo      *undoCommand      `json:"undo,omitempty"`
-	Status    *Snapshot         `json:"status,omitempty"`
-	Reason    string            `json:"reason,omitempty"`
+	Trace     map[string]string       `json:"trace,omitempty"`
+	Protocol  int                     `json:"protocol"`
+	ID        string                  `json:"id"`
+	Kind      string                  `json:"kind"`
+	Namespace string                  `json:"namespace"`
+	Source    string                  `json:"source"`
+	Target    string                  `json:"target"`
+	Tenant    string                  `json:"tenant"`
+	Run       string                  `json:"run"`
+	Origin    string                  `json:"origin"`
+	PlanHash  string                  `json:"plan_hash"`
+	InputHash string                  `json:"input_hash"`
+	Input     json.RawMessage         `json:"input,omitempty"`
+	Ack       string                  `json:"ack,omitempty"`
+	Outcome   *outcome                `json:"outcome,omitempty"`
+	Outcomes  []outcome               `json:"outcomes,omitempty"`
+	Undo      *undoCommand            `json:"undo,omitempty"`
+	Groups    map[string]itemProgress `json:"groups,omitempty"`
+	Status    *Snapshot               `json:"status,omitempty"`
+	Reason    string                  `json:"reason,omitempty"`
 }
 type frame struct {
 	Body json.RawMessage `json:"body"`
@@ -271,6 +272,10 @@ func (n *Node) authorize(m message, p Manifest) error {
 			return ErrUnauthorized
 		}
 
+		if m.Outcome.Items != nil && (!spec.Each || !m.Outcome.Items.valid(n.progressLimit())) {
+			return ErrUnauthorized
+		}
+
 		if m.Kind == "report" {
 			if m.Target != authority {
 				return ErrUnauthorized
@@ -299,7 +304,7 @@ func (n *Node) authorize(m message, p Manifest) error {
 		}
 
 		if m.Kind == "status" &&
-			(m.Target != m.Origin || m.Status == nil || m.Status.Authority != authority || m.Status.ID != m.Run || m.Status.Tenant != m.Tenant) {
+			(!validGroups(m.Groups, n.progressLimit()) || m.Target != m.Origin || m.Status == nil || m.Status.Authority != authority || m.Status.ID != m.Run || m.Status.Tenant != m.Tenant) {
 			return ErrUnauthorized
 		}
 
@@ -338,7 +343,7 @@ func (n *Node) authorize(m message, p Manifest) error {
 			spec, ok := p.node(o.Node)
 
 			if !ok || spec.Operation.Service != m.Source || spec.After || o.Step != o.Node || !o.Phase.terminal() ||
-				seen[o.Node] {
+				seen[o.Node] || (o.Items != nil && (!spec.Each || !o.Items.valid(n.progressLimit()))) {
 				return ErrUnauthorized
 			}
 
@@ -391,7 +396,9 @@ func (n *Node) accept(s *runState, m message, now int64) error {
 				return ErrConflict
 			}
 
-			s.Input = append(json.RawMessage(nil), m.Input...)
+			if s.InputPage == 0 {
+				s.Input = append(json.RawMessage(nil), m.Input...)
+			}
 		}
 
 	case "dependency":
@@ -402,6 +409,7 @@ func (n *Node) accept(s *runState, m message, now int64) error {
 	case "status":
 		if m.Status.Sequence > s.Snapshot.Sequence {
 			s.Snapshot = *m.Status
+			s.Groups = m.Groups
 		}
 
 	case "cancel":

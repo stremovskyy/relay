@@ -22,11 +22,16 @@ func (n *Node) encodeState(s *runState) ([]byte, error) {
 		s.Snapshot.Steps = nil
 
 		for id, o := range c.Global {
-			if t := s.Tasks[id]; t != nil && len(t.Children) > 0 {
+			if t := s.Tasks[id]; t != nil && (len(t.Children) > 0 || t.Pages != nil) {
+				o.Items = nil
 				o.Children = nil
 				c.Global[id] = o
 			}
 		}
+	}
+
+	if s.InputPage != 0 {
+		s.Input = nil
 	}
 
 	raw, err := json.Marshal(s)

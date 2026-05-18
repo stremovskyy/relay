@@ -116,7 +116,7 @@ func start[I, O any](
 			return fmt.Errorf("%w: existing run uses another result schema", ErrConflict)
 		}
 
-		if len(s.Input) > 0 {
+		if len(s.Input) > 0 || s.InputPage != 0 {
 			return errUnchanged
 		}
 

@@ -34,11 +34,13 @@ func (n *Node) checkResultSize(s *runState, t *taskState, out json.RawMessage) e
 	// Check under the same lock as the child commit. Reserve a quarter of
 	// the envelope for identifiers, progress, reversible inputs and signing.
 	group := s.Tasks[t.Parent]
-	size := len(out) + len(group.Children) + 1 // JSON array and separators
+	count := len(group.Children)
 
-	for _, id := range group.Children {
-		size += len(s.Tasks[id].Output)
+	if group.Pages != nil {
+		count = group.Pages.Progress.Total
 	}
+
+	size := len(out) + count + 1 + group.ResultBytes // JSON array and separators
 
 	if size > n.cfg.MaxMessageBytes-n.cfg.MaxMessageBytes/4 {
 		return Attention("fanout_result_limit")
