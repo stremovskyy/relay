@@ -10,7 +10,7 @@ import (
 	"github.com/stremovskyy/relay/store"
 )
 
-// A window holds four claims at the default concurrency. Larger input blocks
+// A window holds four waves at the default concurrency. Larger input blocks
 // amortize reads and inserts while keeping the live task set small.
 const (
 	eachWindow = 32

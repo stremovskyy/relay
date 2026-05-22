@@ -152,13 +152,9 @@ func (n *Node) claimFrom(s *runState, now int64, limit int, ids []string) ([]att
 			}
 		}
 
-		t.Started = true
-		t.Phase = executing
-		t.Attempt++
 		t.Token++
-		t.Revision++
 		t.LeaseUntil = now + n.cfg.Lease.Milliseconds()
-		t.Problem = nil
+		t.startAttempt()
 		n.progress(s, t, now)
 		tasks = append(tasks, attempt{t, spec, s.Manifest.Name, s.Manifest.Version, s.Trace})
 	}
@@ -170,6 +166,7 @@ func (n *Node) claimFrom(s *runState, now int64, limit int, ids []string) ([]att
 func (n *Node) process(ctx context.Context, key store.Key, slots int, released chan<- int) error {
 	var tasks []attempt
 	var messages []message
+	claimStart := time.Now()
 	err := n.update(ctx, key, nil, func(s *runState, tx store.Transaction) error {
 		now := tx.Now().UnixMilli()
 
@@ -186,6 +183,10 @@ func (n *Node) process(ctx context.Context, key store.Key, slots int, released c
 
 		var err error
 		tasks, err = n.claimTasks(s, now, limit)
+
+		if err == nil && released != nil && len(messages) == 0 {
+			tasks = reserveItems(s, now, limit, tasks)
+		}
 
 		return err
 	})
@@ -234,14 +235,15 @@ func (n *Node) process(ctx context.Context, key store.Key, slots int, released c
 		}()
 	}
 
-	release(slots - len(tasks))
+	slotsUsed := min(slots, len(tasks))
+	release(slots - slotsUsed)
 	if len(tasks) == 1 {
 		defer release(1)
 
 		r := n.execute(ctx, key, tasks[0])
 		_, err = n.complete(ctx, key, []*taskResult{r}, false)
 	} else {
-		err = n.runTasks(ctx, key, tasks, released)
+		err = n.runTasks(ctx, key, tasks, slotsUsed, released, claimStart)
 	}
 
 	if published != nil {
@@ -259,64 +261,189 @@ type taskResult struct {
 	end func(error)
 }
 
-func (n *Node) runTasks(ctx context.Context, key store.Key, tasks []attempt, released chan<- int) error {
-	// Bound consecutive groups so the scheduler can share capacity with
-	// other runs. A partial group releases slots as soon as it commits.
-	const maxGroups = 4
-	var errs []error
-	done := make(chan *taskResult, len(tasks))
+func (t *taskState) startAttempt() {
+	t.Started = true
+	t.Phase = executing
+	t.Attempt++
+	t.Revision++
+	t.NextAt = 0
+	t.Problem = nil
+}
 
-	for round := 1; len(tasks) > 0; round++ {
-		var next []attempt
+// A reservation fences a fresh read-only child but keeps it ready, with
+// its next claim deferred until lease expiry. A crash or a slow sibling
+// cannot charge the retry budget of work that has not been dispatched.
+func reserveItems(s *runState, now int64, slots int, tasks []attempt) []attempt {
+	if slots < 1 || slots >= eachWindow || len(tasks) != slots || s.Stopping || len(s.Outbox) != 0 {
+		return tasks
+	}
 
-		for _, a := range tasks {
-			go func() { done <- n.execute(ctx, key, a) }()
+	first := tasks[0]
+	parent := first.task.Parent
+
+	if parent == "" || !first.spec.Operation.ReadOnly || first.spec.Operation.Atomic {
+		return tasks
+	}
+
+	children := s.Tasks[parent].Children
+
+	if len(children) <= slots {
+		return tasks
+	}
+
+	for i, a := range tasks {
+		if a.task.ID != children[i] || a.task.Attempt != 1 {
+			return tasks
+		}
+	}
+
+	for _, id := range children[slots:min(len(children), 4*slots)] {
+		t := s.Tasks[id]
+
+		if t.Phase != ready || t.Token != 0 || t.NextAt > now {
+			break
 		}
 
-		// Coalesce results that finish together, but never wait for a slow
-		// sibling before committing progress and releasing the other slots.
-		for remaining := len(tasks); remaining > 0; {
-			group := make([]*taskResult, 0, min(remaining, 8))
-			group = append(group, <-done)
+		t.Token++
+		t.LeaseUntil = first.task.LeaseUntil
+		t.NextAt = t.LeaseUntil
+		// The worker sees the same attempt number that the first managed
+		// action or the final result will persist under this token.
+		local := *t
+		local.startAttempt()
+		a := first
+		a.task = &local
+		tasks = append(tasks, a)
+	}
 
-			if remaining > 1 {
-				timer := time.NewTimer(250 * time.Microsecond)
-			collect:
-				for len(group) < remaining {
-					select {
-					case result := <-done:
-						group = append(group, result)
-					case <-timer.C:
-						// A scheduler pause can make the timer and queued
-						// results ready together. Drain without waiting.
-						for len(done) > 0 {
-							group = append(group, <-done)
-						}
+	return tasks
+}
 
-						break collect
-					}
-				}
-				timer.Stop()
-			}
+func (n *Node) runTasks(
+	ctx context.Context,
+	key store.Key,
+	tasks []attempt,
+	slots int,
+	released chan<- int,
+	claimStart time.Time,
+) error {
+	// Return to the scheduler after at most four consecutive commits.
+	const maxGroups = 4
+	var errs []error
+	done := make(chan *taskResult, slots)
+	launch := func(a attempt) { go func() { done <- n.execute(ctx, key, a) }() }
 
-			refill := round < maxGroups && len(group) == len(tasks) && len(group) > 1
+	for round := 1; len(tasks) > 0; round++ {
+		for _, a := range tasks[:slots] {
+			launch(a)
+		}
+
+		queued := tasks[slots:]
+		active := slots
+		var next []attempt
+
+		for active > 0 {
+			// Never extend a speculative dispatch past the heartbeat boundary.
+			budget := time.Until(claimStart.Add(n.cfg.Lease / 3))
+			group, unused, running := collectResults(ctx, done, active, queued, launch, budget)
+			refill := round < maxGroups && len(group)+len(unused) == len(tasks) && slots > 1
+			claimStart = time.Now()
 			var err error
-			next, err = n.complete(ctx, key, group, refill)
+			next, err = n.commitGroup(ctx, key, group, refill, slots, unused)
 			if err != nil {
 				errs = append(errs, err)
 			}
 
-			if free := len(group) - len(next); free > 0 {
+			// Completed attempts release capacity only after their commit.
+			// The first partial commit has returned all unused reservations.
+			queued = nil
+			active = running
+			keep := active + min(slots, len(next))
+
+			if free := slots - keep; free > 0 {
 				released <- free
 			}
 
-			remaining -= len(group)
+			slots = keep
 		}
 
 		tasks = next
 	}
 
 	return errors.Join(errs...)
+}
+
+// Fill a free slot from the same committed reservation while handlers are
+// finishing quickly. On a stall or an error, flush completed results and
+// give undispatched items back to the scheduler in the same transaction.
+func collectResults(
+	ctx context.Context,
+	done <-chan *taskResult,
+	active int,
+	queued []attempt,
+	launch func(attempt),
+	budget time.Duration,
+) ([]*taskResult, []attempt, int) {
+	group := make([]*taskResult, 0, active+len(queued))
+
+	// A slow first wave can still commit and claim the next wave together.
+	// Wait for its first result before starting the short coalescing timer.
+	// If all slots stall, let another worker take the untouched siblings.
+	until := time.Now().Add(min(time.Millisecond, budget))
+	var first *taskResult
+	if len(queued) == 0 {
+		first = <-done
+	} else {
+		timer := time.NewTimer(min(100*time.Millisecond, budget))
+
+		select {
+		case first = <-done:
+			timer.Stop()
+		case <-timer.C:
+			return nil, queued, active
+		}
+	}
+
+	dispatch := len(queued) != 0 && time.Now().Before(until)
+
+	if !dispatch {
+		until = time.Now().Add(250 * time.Microsecond)
+	}
+
+	timer := time.NewTimer(time.Until(until))
+	defer timer.Stop()
+
+	for result := first; ; {
+		group = append(group, result)
+		active--
+
+		if dispatch && len(queued) > 0 {
+			if result == nil || result.err != nil || ctx.Err() != nil || !time.Now().Before(until) {
+				return group, queued, active
+			}
+
+			launch(queued[0])
+			queued = queued[1:]
+			active++
+		}
+
+		if active == 0 {
+			return group, queued, 0
+		}
+
+		select {
+		case result = <-done:
+		case <-timer.C:
+			// A scheduler pause can make the timer and queued results
+			// ready together. Drain what is already available.
+			for len(done) > 0 {
+				group = append(group, <-done)
+				active--
+			}
+
+			return group, queued, active
+		}
+	}
 }
 
 func (n *Node) execute(parent context.Context, key store.Key, a attempt) *taskResult {
@@ -442,6 +569,17 @@ func (n *Node) execute(parent context.Context, key store.Key, a attempt) *taskRe
 }
 
 func (n *Node) complete(ctx context.Context, key store.Key, group []*taskResult, refill bool) ([]attempt, error) {
+	return n.commitGroup(ctx, key, group, refill, len(group), nil)
+}
+
+func (n *Node) commitGroup(
+	ctx context.Context,
+	key store.Key,
+	group []*taskResult,
+	refill bool,
+	slots int,
+	unused []attempt,
+) ([]attempt, error) {
 	// Successful atomic handlers already committed their own result.
 	results := group[:0]
 
@@ -451,12 +589,17 @@ func (n *Node) complete(ctx context.Context, key store.Key, group []*taskResult,
 		}
 	}
 
-	if len(results) == 0 {
+	if len(results) == 0 && len(unused) == 0 {
 		return nil, nil
 	}
 
 	var next []attempt
-	parent := results[0].task.Parent
+	parent := ""
+
+	if len(results) > 0 {
+		parent = results[0].task.Parent
+	}
+
 	refill = refill && parent != "" && len(results) == len(group)
 	finishCtx, cancel := detached(ctx)
 	defer cancel()
@@ -464,6 +607,18 @@ func (n *Node) complete(ctx context.Context, key store.Key, group []*taskResult,
 	err := n.update(finishCtx, key, nil, func(s *runState, tx store.Transaction) error {
 		now := tx.Now().UnixMilli()
 		changed := false
+
+		for _, a := range unused {
+			t := s.Tasks[a.task.ID]
+
+			if !t.ownsLease(a.task.Token, now) || t.Phase != ready {
+				continue
+			}
+
+			t.NextAt = now
+			t.LeaseUntil = 0
+			changed = true
+		}
 
 		for _, r := range results {
 			current := s.Tasks[r.task.ID]
@@ -480,6 +635,10 @@ func (n *Node) complete(ctx context.Context, key store.Key, group []*taskResult,
 				continue
 			}
 
+			if current.Phase == ready {
+				current.startAttempt()
+			}
+
 			n.applyResult(s, current, r, now)
 			refill = refill && current.Phase == success && current.Parent == parent
 			changed = true
@@ -493,8 +652,23 @@ func (n *Node) complete(ctx context.Context, key store.Key, group []*taskResult,
 		// dependencies, deliveries and recovery go through the normal scan.
 		if refill && !s.Stopping && s.Control != nil && s.Origin == n.cfg.Service && len(s.Outbox) == 0 &&
 			ctx.Err() == nil {
+			collection := s.Tasks[parent]
+
+			// Seal a fully successful window before selecting the next
+			// children. Never claim a new graph dependency here.
+			if p := collection.Pages; p != nil && p.Failure == nil && len(results) == len(collection.Children) &&
+				p.Progress.Done+len(results) < p.Progress.Total {
+				if _, err := n.advanceEach(s, collection, now); err != nil {
+					return err
+				}
+			}
+
 			var err error
-			next, err = n.claimFrom(s, now, len(results), s.Tasks[parent].Children)
+			next, err = n.claimFrom(s, now, slots, collection.Children)
+
+			if err == nil && len(results) > slots {
+				next = reserveItems(s, now, slots, next)
+			}
 
 			return err
 		}

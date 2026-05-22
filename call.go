@@ -157,7 +157,11 @@ func (c Call) closeHandler(err error) error {
 }
 
 func (t *taskState) ownsLease(token uint64, now int64) bool {
-	return t != nil && t.Token == token && t.Phase == executing && t.LeaseUntil > now
+	if t == nil || token == 0 || t.Token != token || t.LeaseUntil <= now {
+		return false
+	}
+
+	return t.Phase == executing || (t.Phase == ready && !t.Started && t.NextAt == t.LeaseUntil)
 }
 
 func checkTask(s *runState, c Call, now int64) (*taskState, error) {
@@ -169,6 +173,13 @@ func checkTask(s *runState, c Call, now int64) (*taskState, error) {
 
 	if !t.ownsLease(c.scope.token, now) {
 		return nil, ErrFenced
+	}
+
+	// A reserved item must participate in recovery as soon as a managed
+	// action becomes durable, even if the handler never returns.
+	if t.Phase == ready {
+		t.startAttempt()
+		c.scope.node.progress(s, t, now)
 	}
 
 	return t, nil

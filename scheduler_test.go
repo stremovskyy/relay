@@ -44,6 +44,7 @@ func TestServeUsesFreeSlotsWithoutWaitingForPollOrSlowSibling(t *testing.T) {
 
 	started := make(chan int, 8)
 	release := make(chan struct{})
+	var first atomic.Bool
 	var active, peak atomic.Int32
 	c, w := batchWorker(t, func(call Call, i int) (int, error) {
 		count := active.Add(1)
@@ -52,9 +53,12 @@ func TestServeUsesFreeSlotsWithoutWaitingForPollOrSlowSibling(t *testing.T) {
 		for p := peak.Load(); count > p && !peak.CompareAndSwap(p, count); p = peak.Load() {
 		}
 
+		// Goroutines can start out of input order. Hold the first actual
+		// handler so a second slot must drain all other siblings.
+		slow := first.CompareAndSwap(false, true)
 		started <- i
 
-		if i == 0 {
+		if slow {
 			select {
 			case <-release:
 			case <-call.Context().Done():
@@ -488,5 +492,376 @@ func TestSiblingClaimsCommitWithResultsAndRecoverAfterRestart(t *testing.T) {
 				t.Fatalf("calls=%d snapshot=%+v err=%v", calls.Load(), snap, err)
 			}
 		})
+	}
+}
+
+func claimWindow(t *testing.T, n *Node, key store.Key, slots int) []attempt {
+	t.Helper()
+	var tasks []attempt
+	err := n.update(context.Background(), key, nil, func(s *runState, tx store.Transaction) error {
+		now := tx.Now().UnixMilli()
+		var err error
+		tasks, err = n.claimTasks(s, now, slots)
+		if err != nil {
+			return err
+		}
+
+		tasks = reserveItems(s, now, slots, tasks)
+
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return tasks
+}
+
+func TestReadOnlyWindowSealAndNextClaimAreAtomic(t *testing.T) {
+	ctx := context.Background()
+	c, w := batchWorker(t, func(_ Call, i int) (int, error) { return i, nil })
+	n := c.nodes[0]
+	input := numberedItems(2 * eachWindow)
+	r, err := Start(ctx, n, w, Key{"t", "seal"}, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	key := n.key(r.Tenant, r.ID)
+	tasks := claimWindow(t, n, key, 8)
+	finish := func(tasks []attempt) ([]attempt, error) {
+		if len(tasks) != eachWindow {
+			t.Fatalf("claimed %d items", len(tasks))
+		}
+
+		results := make([]*taskResult, 0, len(tasks))
+
+		for _, a := range tasks {
+			results = append(results, n.execute(ctx, key, a))
+		}
+
+		return n.commitGroup(ctx, key, results, true, 8, nil)
+	}
+
+	// Simulate a failed write after both sealing and selecting the next window.
+	journal := n.cfg.Store
+	abort := errors.New("abort")
+	n.cfg.Store = rollbackStore{journal, abort}
+	next, err := finish(tasks)
+	n.cfg.Store = journal
+
+	if !errors.Is(err, abort) || len(next) != 0 {
+		t.Fatal("claims escaped rollback", len(next), err)
+	}
+
+	row, err := journal.Get(ctx, key)
+
+	if err != nil || row.Revision != 2 || row.PageCount != 2 {
+		t.Fatal(row.Revision, row.PageCount, err)
+	}
+
+	c.clock.Advance(2 * time.Second)
+	c.pump(t, len(input))
+	view, err := r.Snapshot(ctx)
+
+	if err != nil || view.State != Succeeded || view.Steps[itemID(w.Definition().Result, 0)].Attempt != 2 ||
+		view.Steps[itemID(w.Definition().Result, eachWindow-1)].Attempt != 1 {
+		t.Fatal(view.State, err)
+	}
+
+	// Two fresh windows require Start, one claim and two result commits.
+	r, err = Start(ctx, n, w, Key{"t", "success"}, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	key = n.key(r.Tenant, r.ID)
+	next, err = finish(claimWindow(t, n, key, 8))
+
+	if err != nil || len(next) != eachWindow || next[0].task.ID != itemID(w.Definition().Result, eachWindow) {
+		t.Fatal("wrong refill", len(next), err)
+	}
+
+	if next, err = finish(next); err != nil || len(next) != 0 {
+		t.Fatal(len(next), err)
+	}
+
+	row, err = journal.Get(ctx, key)
+
+	if err != nil || row.Revision != 4 || row.PageCount != 4 || row.WakeAt != store.Idle {
+		t.Fatal(row.Revision, row.PageCount, err)
+	}
+
+	got, err := r.Wait(ctx)
+
+	if err != nil || !slices.Equal(got, input) {
+		t.Fatal(got, err)
+	}
+}
+
+func TestReservationExpiryPreservesBudgetAndFencesOldResult(t *testing.T) {
+	ctx := context.Background()
+	c, w := batchWorker(t, func(call Call, i int) (int, error) {
+		if call.Attempt() != 1 {
+			t.Errorf("item %d attempt %d", i, call.Attempt())
+		}
+
+		return i, nil
+	})
+	n := c.nodes[0]
+	n.cfg.MaxAttempts = 1
+	r, err := Start(ctx, n, w, Key{"t", "expiry"}, []int{1, 2, 3, 4})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	key := n.key(r.Tenant, r.ID)
+	tasks := claimWindow(t, n, key, 2)
+
+	if len(tasks) != 4 {
+		t.Fatal(len(tasks))
+	}
+
+	first := []*taskResult{n.execute(ctx, key, tasks[0]), n.execute(ctx, key, tasks[1])}
+
+	if _, err = n.complete(ctx, key, first, false); err != nil {
+		t.Fatal(err)
+	}
+
+	if other := claimWindow(t, n, key, 2); len(other) != 0 {
+		t.Fatal("concurrent claim", len(other))
+	}
+
+	c.clock.Advance(2 * time.Second)
+	newer := claimWindow(t, n, key, 2)
+
+	if len(newer) != 2 || newer[0].task.Token <= tasks[2].task.Token {
+		t.Fatal("reservation not reclaimed")
+	}
+
+	late := &taskResult{task: tasks[2].task, output: []byte("999"), end: func(err error) {
+		if !errors.Is(err, ErrFenced) {
+			t.Fatal("stale completion", err)
+		}
+	}}
+
+	if _, err = n.complete(ctx, key, []*taskResult{late}, false); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err = n.complete(ctx, key, []*taskResult{n.execute(ctx, key, newer[0]), n.execute(ctx, key, newer[1])}, false); err != nil {
+		t.Fatal(err)
+	}
+
+	s, err := r.Snapshot(ctx)
+
+	if err != nil || s.State != Succeeded || string(s.Result) != "[1,2,3,4]" {
+		t.Fatal(s, err)
+	}
+}
+
+func TestSlowWaveReclaimsUnusedItemsInResultCommit(t *testing.T) {
+	ctx := context.Background()
+	c, w := batchWorker(t, func(_ Call, i int) (int, error) { return i, nil })
+	n := c.nodes[0]
+	r, err := Start(ctx, n, w, Key{"t", "wave"}, numberedItems(4))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	key := n.key(r.Tenant, r.ID)
+	tasks := claimWindow(t, n, key, 2)
+
+	if len(tasks) != 4 {
+		t.Fatal(len(tasks))
+	}
+
+	group := []*taskResult{n.execute(ctx, key, tasks[0]), n.execute(ctx, key, tasks[1])}
+	next, err := n.commitGroup(ctx, key, group, true, 2, tasks[2:])
+
+	if err != nil || len(next) != 2 {
+		t.Fatal(len(next), err)
+	}
+
+	for i, a := range next {
+		old := tasks[i+2].task
+
+		if a.task.ID != old.ID || a.task.Token <= old.Token || a.task.Attempt != 1 {
+			t.Fatal(a.task.ID, a.task.Token, a.task.Attempt)
+		}
+	}
+
+	if _, err = n.complete(ctx, key, []*taskResult{n.execute(ctx, key, next[0]), n.execute(ctx, key, next[1])}, false); err != nil {
+		t.Fatal(err)
+	}
+
+	row, err := n.cfg.Store.Get(ctx, key)
+
+	if err != nil || row.Revision != 4 || row.WakeAt != store.Idle {
+		t.Fatal(row.Revision, row.WakeAt, err)
+	}
+}
+
+func TestReservationTimeoutReturnsUnstartedSiblings(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	block := make(chan struct{})
+	var calls atomic.Int32
+	c, w := batchWorker(t, func(call Call, i int) (int, error) {
+		calls.Add(1)
+
+		if i < 2 {
+			select {
+			case <-block:
+			case <-ctx.Done():
+				return 0, ctx.Err()
+			}
+		}
+
+		if call.Attempt() != 1 {
+			t.Errorf("unexpected attempt %d", call.Attempt())
+		}
+
+		return i, nil
+	})
+	n := c.nodes[0]
+	n.cfg.MaxAttempts = 1
+	input := numberedItems(8)
+	r, err := Start(ctx, n, w, Key{"t", "slow"}, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	key := n.key(r.Tenant, r.ID)
+	released := make(chan int, 2)
+	done := make(chan error, 1)
+	go func() { done <- n.process(ctx, key, 2, released) }()
+
+	for {
+		row, err := n.cfg.Store.Get(ctx, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if row.Revision >= 3 {
+			break
+		}
+
+		time.Sleep(time.Millisecond)
+	}
+
+	// Another worker can process all the returned reservations immediately.
+	c.pump(t, 6)
+	s, err := r.Snapshot(ctx)
+
+	if err != nil || s.Steps[itemID(w.Definition().Result, 7)].State != string(success) {
+		t.Fatal(s, err)
+	}
+
+	close(block)
+
+	select {
+	case err = <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+
+	got, err := r.Wait(ctx)
+
+	if err != nil || !slices.Equal(got, input) || calls.Load() != 8 {
+		t.Fatal(got, calls.Load(), err)
+	}
+}
+
+func TestStopFencesReservedItems(t *testing.T) {
+	ctx := context.Background()
+	c, w := batchWorker(t, func(_ Call, i int) (int, error) { return i, nil })
+	n := c.nodes[0]
+	r, err := Start(ctx, n, w, Key{"t", "stop-reserved"}, numberedItems(6))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	key := n.key(r.Tenant, r.ID)
+	tasks := claimWindow(t, n, key, 2)
+
+	if len(tasks) != 6 {
+		t.Fatal(len(tasks))
+	}
+
+	if err = r.Cancel(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err = n.commitGroup(ctx, key, []*taskResult{n.execute(ctx, key, tasks[0]), n.execute(ctx, key, tasks[1])}, false, 2, tasks[2:]); err != nil {
+		t.Fatal(err)
+	}
+
+	s, err := r.Snapshot(ctx)
+
+	if err != nil || s.State != Cancelled {
+		t.Fatal(s, err)
+	}
+
+	for _, a := range tasks[2:] {
+		st := s.Steps[a.task.ID]
+
+		if st.State != string(skipped) || st.Attempt != 0 {
+			t.Fatal(st)
+		}
+	}
+}
+
+func TestReservedAwaitPersistsBeforeCompletion(t *testing.T) {
+	ctx := context.Background()
+	c, w := batchWorker(t, func(call Call, i int) (int, error) {
+		if i == 3 {
+			return Await[int](call, "done", time.Minute)
+		}
+
+		return i, nil
+	})
+	n := c.nodes[0]
+	r, err := Start(ctx, n, w, Key{"t", "await"}, []int{1, 2, 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	key := n.key(r.Tenant, r.ID)
+	tasks := claimWindow(t, n, key, 2)
+
+	if len(tasks) != 3 {
+		t.Fatal(len(tasks))
+	}
+
+	waiting := n.execute(ctx, key, tasks[2])
+
+	if err = r.Cancel(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err = n.complete(ctx, key, []*taskResult{n.execute(ctx, key, tasks[0]), n.execute(ctx, key, tasks[1]), waiting}, false); err != nil {
+		t.Fatal(err)
+	}
+
+	step := tasks[2].task.ID
+	s, err := r.Snapshot(ctx)
+
+	if err != nil || s.State.Terminal() || s.Steps[step].Attempt != 1 || s.Steps[step].State != string(retrying) {
+		t.Fatal(s, err)
+	}
+
+	if err = n.Signal(ctx, r.Tenant, r.ID, step, "done", "callback", 3); err != nil {
+		t.Fatal(err)
+	}
+
+	c.pump(t, 2)
+
+	if s, err = r.Snapshot(ctx); err != nil || s.State != Cancelled || s.Steps[step].Attempt != 2 {
+		t.Fatal(s, err)
 	}
 }
