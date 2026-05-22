@@ -71,7 +71,7 @@ type Config struct {
 
 type Node struct {
 	cfg         Config
-	bindings    map[string]Binding
+	bindings    map[string]*Binding
 	definitions map[string]Manifest
 	serving     atomic.Bool
 	wake        chan struct{}
@@ -183,7 +183,7 @@ func newNode(c Config, clientOnly bool, services ...Service) (*Node, error) {
 		cfg:         c,
 		clientOnly:  clientOnly,
 		wake:        make(chan struct{}, 1),
-		bindings:    map[string]Binding{},
+		bindings:    map[string]*Binding{},
 		definitions: map[string]Manifest{},
 	}
 
@@ -217,7 +217,7 @@ func newNode(c Config, clientOnly bool, services ...Service) (*Node, error) {
 				return nil, fmt.Errorf("relay: duplicate binding %s", b.spec.Key())
 			}
 
-			n.bindings[b.spec.Key()] = b
+			n.bindings[b.spec.Key()] = &b
 		}
 	}
 

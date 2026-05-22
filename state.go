@@ -2,8 +2,8 @@ package relay
 
 import (
 	"encoding/json"
-	"fmt"
 	"sort"
+	"strconv"
 
 	"github.com/stremovskyy/relay/store"
 )
@@ -170,7 +170,14 @@ type runState struct {
 	Snapshot        Snapshot              `json:"snapshot"`
 }
 
-func itemID(parent string, i int) string { return fmt.Sprintf("%s/item/%06d", parent, i) }
+func itemID(parent string, i int) string {
+	// Keep six digits for ordinary indices and the full decimal value above them.
+	var buf [20]byte
+	digits := strconv.AppendInt(buf[:0], int64(i), 10)
+	const zeros = "000000"
+
+	return parent + "/item/" + zeros[:max(0, len(zeros)-len(digits))] + string(digits)
+}
 
 func (s *runState) stopping(t *taskState) bool {
 	return s.Stopping && !t.After && !t.Undo
@@ -301,7 +308,20 @@ func controlOutcome(s *runState, t *taskState) outcome {
 	}
 
 	spec, _ := s.Manifest.node(t.Node)
-	o.Children = make([]outcome, 0, len(t.Children))
+
+	// Only a newer local projection can reuse its predecessor. Remote
+	// reports may still be referenced by the outbox until delivery.
+	if s.Control != nil {
+		old := s.Control.Global[t.ID]
+
+		if old.Revision < t.Revision && !old.Phase.terminal() {
+			o.Children = old.Children[:0]
+		}
+	}
+
+	if cap(o.Children) < len(t.Children) {
+		o.Children = make([]outcome, 0, len(t.Children))
+	}
 
 	for _, id := range t.Children {
 		if c := s.Tasks[id]; c != nil {
@@ -321,15 +341,10 @@ func controlOutcome(s *runState, t *taskState) outcome {
 // decodeState rejects structural corruption before any callback or transition
 // runs. Validate backups separately.
 func (n *Node) decodeState(row store.Record) (*runState, error) {
-	raw, err := unpackState(row.Data, n.cfg.MaxStateBytes)
-	if err != nil {
-		return nil, err
-	}
-
 	var s *runState
 
-	if err := json.Unmarshal(raw, &s); err != nil {
-		return nil, fmt.Errorf("%w: malformed JSON", ErrCorruptState)
+	if err := unmarshalState(row.Data, n.cfg.MaxStateBytes, &s); err != nil {
+		return nil, err
 	}
 
 	bad := func() (*runState, error) { return nil, ErrCorruptState }

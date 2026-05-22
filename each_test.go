@@ -2,8 +2,11 @@ package relay
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -405,5 +408,107 @@ func TestEachInterleavedHistory(t *testing.T) {
 
 	if group.validPages(8, 256) {
 		t.Fatal("overlapping ranges")
+	}
+}
+
+func TestEachHistoryRejectsMissingResultAfterReuse(t *testing.T) {
+	c, _ := batchWorker(t, func(_ Call, i int) (int, error) { return i, nil })
+	parent := newTask("items", "items", false)
+	parent.Pages = &eachPages{
+		History:  []pageRun{{Index: 0, First: 1}},
+		Progress: itemProgress{Total: eachWindow + 1, Done: eachWindow + 1},
+	}
+	read := func(page uint64) ([]byte, error) {
+		var archived []*taskState
+
+		for i := int(page-1) * eachWindow; i < min(int(page)*eachWindow, eachWindow+1); i++ {
+			task := newTask(itemID(parent.ID, i), parent.Node, false)
+			task.Parent = parent.ID
+			task.Phase = success
+
+			if page == 1 {
+				task.Output = []byte("42")
+			}
+
+			archived = append(archived, task)
+		}
+
+		return json.Marshal(archived)
+	}
+	n := c.nodes[0]
+	tasks, err := n.history(read, parent, 0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err = n.history(read, parent, 1, tasks); !errors.Is(err, ErrCorruptState) {
+		t.Fatalf("inherited output from previous window: %v", err)
+	}
+}
+
+func TestEachInputBuffersAcrossRuns(t *testing.T) {
+	c, _ := batchWorker(t, func(_ Call, i int) (int, error) { return i, nil })
+	n := c.nodes[0]
+	var retained []json.RawMessage
+	var want []string
+
+	// Hold each window while other transactions decode the same indices.
+	// The last one crosses a block boundary and has a partial window.
+	for i := range cap(inputBuffers) + 2 {
+		offset := eachWindow
+
+		if i == cap(inputBuffers)+1 {
+			offset = inputBlock
+		}
+
+		items := make([]json.RawMessage, inputBlock+3)
+
+		for j := range items {
+			items[j] = json.RawMessage(strconv.Itoa(1000*i + j))
+		}
+
+		key := n.key("tenant", strconv.Itoa(i))
+		err := n.cfg.Store.Update(context.Background(), key, func(tx store.Transaction) error {
+			s := &runState{tx: tx, Tasks: map[string]*taskState{}}
+			group := newTask("items", "items", false)
+
+			if err := n.startEach(s, group, items, 0); err != nil {
+				return err
+			}
+
+			group.Pages.Progress.Done = offset
+
+			if err := n.nextItems(s, group, 0); err != nil {
+				return err
+			}
+
+			for j, id := range group.Children {
+				retained = append(retained, s.Tasks[id].Input)
+				want = append(want, string(items[offset+j]))
+			}
+
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if len(retained) != (cap(inputBuffers)+1)*eachWindow+3 {
+		t.Fatal(len(retained))
+	}
+
+	for i, raw := range retained {
+		if string(raw) != want[i] {
+			t.Fatalf("item %d changed to %s, want %s", i, raw, want[i])
+		}
+	}
+}
+
+func TestEachItemIDsPreservePadding(t *testing.T) {
+	for _, i := range []int{0, 9, 10, 255, 256, 65535, 999999, 1000000} {
+		if got, want := itemID("items", i), fmt.Sprintf("items/item/%06d", i); got != want {
+			t.Fatalf("got %s want %s", got, want)
+		}
 	}
 }

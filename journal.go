@@ -5,14 +5,16 @@ import (
 	"compress/zlib"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 )
 
 // Small records stay plain JSON. A binary tag distinguishes compressed
 // records from JSON objects without relying on compressor internals.
 const (
-	compressAt      = 4 << 10
-	zlibState  byte = 1
+	compressAt            = 4 << 10
+	maxJournalBuffer      = 128 << 10
+	zlibState        byte = 1
 )
 
 func (n *Node) encodeState(s *runState) ([]byte, error) {
@@ -34,81 +36,150 @@ func (n *Node) encodeState(s *runState) ([]byte, error) {
 		s.Input = nil
 	}
 
-	raw, err := json.Marshal(s)
-	if err != nil {
-		return nil, err
-	}
-
-	if len(raw) > n.cfg.MaxStateBytes {
-		return nil, errors.New("relay: state limit exceeded; split the workflow")
-	}
-
-	return packState(raw), nil
+	return marshalState(s, n.cfg.MaxStateBytes, "relay: state limit exceeded; split the workflow")
 }
 
-// A fast deflate writer owns about a megabyte of scratch space. Keep a
-// small process-wide reserve across garbage collections. A busy worker
-// never waits for another writer and excess writers are released.
-var stateWriters = make(chan *zlib.Writer, 4)
+// Keep the JSON scratch buffer alongside the expensive deflate writer.
+// A busy worker never waits for another writer.
+type stateWriter struct {
+	buf bytes.Buffer
+	z   *zlib.Writer
+}
 
-func packState(raw []byte) []byte {
-	if len(raw) < compressAt {
-		return raw
-	}
+var stateWriters = make(chan *stateWriter, 4)
 
-	var buf bytes.Buffer
-	buf.WriteByte(zlibState)
-	var w *zlib.Writer
+func marshalState(value any, limit int, limitMessage string) ([]byte, error) {
+	var w *stateWriter
 
 	select {
 	case w = <-stateWriters:
-		w.Reset(&buf)
 	default:
-		w, _ = zlib.NewWriterLevel(&buf, zlib.BestSpeed)
+		w = new(stateWriter)
 	}
 
-	_, err := w.Write(raw)
-	closeErr := w.Close()
-	w.Reset(io.Discard)
+	defer w.release()
+
+	w.buf.Reset()
+
+	if err := json.NewEncoder(&w.buf).Encode(value); err != nil {
+		return nil, err
+	}
+
+	// Encode appends a newline. Keep the same bytes and limit as Marshal.
+	raw := w.buf.Bytes()[:w.buf.Len()-1]
+
+	if len(raw) > limit {
+		return nil, errors.New(limitMessage)
+	}
+
+	if len(raw) >= compressAt {
+		var packed bytes.Buffer
+		packed.WriteByte(zlibState)
+		if w.z == nil {
+			w.z, _ = zlib.NewWriterLevel(&packed, zlib.BestSpeed)
+		} else {
+			w.z.Reset(&packed)
+		}
+
+		_, err := w.z.Write(raw)
+		closeErr := w.z.Close()
+		w.z.Reset(io.Discard)
+
+		if err == nil && closeErr == nil && packed.Len() < len(raw) {
+			return packed.Bytes(), nil
+		}
+	}
+
+	// An uncompressed record must not alias the next encoding.
+	return bytes.Clone(raw), nil
+}
+
+func (w *stateWriter) release() {
+	if w.buf.Cap() > maxJournalBuffer {
+		w.buf = bytes.Buffer{}
+	}
 
 	select {
 	case stateWriters <- w:
 	default:
 	}
-
-	if err != nil || closeErr != nil || buf.Len() >= len(raw) {
-		return raw
-	}
-
-	return buf.Bytes()
 }
 
-func unpackState(data []byte, limit int) ([]byte, error) {
+// Keep the inflater and its output together. JSON decoding copies retained
+// values (including RawMessage) before another transaction can reuse them.
+type stateReader struct {
+	src bytes.Reader
+	buf bytes.Buffer
+	z   io.ReadCloser
+}
+
+var stateReaders = make(chan *stateReader, 4)
+
+func unmarshalState(data []byte, limit int, dst any) error {
 	if len(data) == 0 || len(data) > limit {
-		return nil, ErrCorruptState
+		return ErrCorruptState
 	}
 
-	if data[0] != zlibState {
-		return data, nil
+	if data[0] == zlibState {
+		var r *stateReader
+
+		select {
+		case r = <-stateReaders:
+		default:
+			r = new(stateReader)
+		}
+
+		if err := r.inflate(data[1:], limit); err != nil {
+			return err
+		}
+
+		defer r.release()
+
+		data = r.buf.Bytes()
 	}
 
-	src := bytes.NewReader(data[1:])
-	r, err := zlib.NewReader(src)
+	if err := json.Unmarshal(data, dst); err != nil {
+		return fmt.Errorf("%w: malformed JSON", ErrCorruptState)
+	}
+
+	return nil
+}
+
+func (r *stateReader) inflate(data []byte, limit int) error {
+	r.src.Reset(data)
+	var err error
+	if r.z == nil {
+		r.z, err = zlib.NewReader(&r.src)
+	} else {
+		err = r.z.(zlib.Resetter).Reset(&r.src, nil)
+	}
+
 	if err != nil {
-		return nil, ErrCorruptState
+		return ErrCorruptState
 	}
 
-	defer r.Close()
-
-	// Cap speculative growth for poorly compressible or damaged data.
-	var buf bytes.Buffer
-	buf.Grow(min(len(data)*20, 128<<10, limit))
 	// Read through the checksum even at the limit, and reject trailing data.
-	_, err = buf.ReadFrom(io.LimitReader(r, int64(limit)+1))
+	r.buf.Reset()
+	_, err = r.buf.ReadFrom(io.LimitReader(r.z, int64(limit)+1))
+	closeErr := r.z.Close()
 
-	if err != nil || buf.Len() > limit || src.Len() != 0 {
-		return nil, ErrCorruptState
+	if err != nil || closeErr != nil || r.buf.Len() > limit || r.src.Len() != 0 {
+		return ErrCorruptState
 	}
 
-	return buf.Bytes(), nil
+	return nil
+}
+
+func (r *stateReader) release() {
+	r.src.Reset(nil)
+
+	// Large results are rare. Keep only the working set of a normal window.
+	if r.buf.Cap() > maxJournalBuffer {
+		r.buf = bytes.Buffer{}
+	}
+
+	select {
+	case stateReaders <- r:
+	default:
+	}
 }

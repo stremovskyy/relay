@@ -149,16 +149,13 @@ func (n *Node) startEach(s *runState, t *taskState, items []json.RawMessage, now
 		}
 
 		for i := 0; i < len(items); i += inputBlock {
-			raw, err := json.Marshal(itemBlock{Parent: t.ID, Offset: i, Items: items[i:min(i+inputBlock, len(items))]})
+			page := itemBlock{Parent: t.ID, Offset: i, Items: items[i:min(i+inputBlock, len(items))]}
+			data, err := marshalState(page, n.cfg.MaxStateBytes, "relay: input page exceeds state limit")
 			if err != nil {
 				return err
 			}
 
-			if len(raw) > n.cfg.MaxStateBytes {
-				return errors.New("relay: input page exceeds state limit")
-			}
-
-			id := s.tx.AppendPage(packState(raw))
+			id := s.tx.AppendPage(data)
 
 			if i == 0 {
 				t.Pages.First = id
@@ -175,6 +172,8 @@ func (n *Node) startEach(s *runState, t *taskState, items []json.RawMessage, now
 }
 
 func (s *runState) openItems(t *taskState, offset int, items []json.RawMessage, now int64) {
+	t.Children = make([]string, 0, len(items))
+
 	for i, item := range items {
 		id := itemID(t.ID, offset+i)
 		child := newTask(id, t.Node, t.After)
@@ -204,20 +203,31 @@ func (n *Node) readPage(read func(uint64) ([]byte, error), id uint64, dest any) 
 		return err
 	}
 
-	raw, err := unpackState(data, n.cfg.MaxStateBytes)
-
-	if err != nil || json.Unmarshal(raw, dest) != nil {
+	if err := unmarshalState(data, n.cfg.MaxStateBytes, dest); err != nil {
 		return ErrCorruptState
 	}
 
 	return nil
 }
 
+// One input block feeds several windows. Reuse storage for values skipped
+// on this pass, transferring the active window's bytes to its tasks.
+var inputBuffers = make(chan *[inputBlock]json.RawMessage, 4)
+
 func (n *Node) nextItems(s *runState, t *taskState, now int64) error {
 	p := t.Pages
 	offset := p.Progress.Done
 	block := offset / inputBlock
-	var page itemBlock
+	count := min(inputBlock, p.Progress.Total-block*inputBlock)
+	var buf *[inputBlock]json.RawMessage
+
+	select {
+	case buf = <-inputBuffers:
+	default:
+		buf = new([inputBlock]json.RawMessage)
+	}
+
+	page := itemBlock{Items: buf[:0]}
 
 	if err := n.readPage(s.tx.ReadPage, p.First+uint64(block), &page); err != nil {
 		return err
@@ -226,12 +236,26 @@ func (n *Node) nextItems(s *runState, t *taskState, now int64) error {
 	items := page.Items
 
 	if page.Parent != t.ID || page.Offset != block*inputBlock ||
-		len(items) != min(inputBlock, p.Progress.Total-block*inputBlock) {
+		len(items) != count {
 		return ErrCorruptState
 	}
 
 	start := offset % inputBlock
-	s.openItems(t, offset, items[start:min(start+eachWindow, len(items))], now)
+	end := min(start+eachWindow, len(items))
+	s.openItems(t, offset, items[start:end], now)
+	clear(buf[start:end])
+
+	// Retain at most 64 KiB of raw values per block.
+	for i, item := range buf {
+		if cap(item) > 256 {
+			buf[i] = nil
+		}
+	}
+
+	select {
+	case inputBuffers <- buf:
+	default:
+	}
 
 	return nil
 }
@@ -262,16 +286,12 @@ func (n *Node) sealItems(s *runState, t *taskState) error {
 		delete(s.Tasks, id)
 	}
 
-	raw, err := json.Marshal(tasks)
+	data, err := marshalState(tasks, n.cfg.MaxStateBytes, "relay: result page exceeds state limit")
 	if err != nil {
 		return err
 	}
 
-	if len(raw) > n.cfg.MaxStateBytes {
-		return errors.New("relay: result page exceeds state limit")
-	}
-
-	id := s.tx.AppendPage(packState(raw))
+	id := s.tx.AppendPage(data)
 	index := p.pageCount() - 1
 
 	if index == 0 || p.pageID(index) != id {
@@ -283,12 +303,24 @@ func (n *Node) sealItems(s *runState, t *taskState) error {
 	return nil
 }
 
-func (n *Node) history(read func(uint64) ([]byte, error), t *taskState, index int) ([]*taskState, error) {
-	var tasks []*taskState
+func (n *Node) history(
+	read func(uint64) ([]byte, error),
+	t *taskState,
+	index int,
+	tasks []taskState,
+) ([]taskState, error) {
 	p := t.Pages
 
 	if index < 0 || index >= p.pageCount() {
 		return nil, ErrCorruptState
+	}
+
+	// A result scan needs just one window of task metadata. JSON leaves
+	// absent fields intact, so clear every slot before decoding the next page.
+	if tasks == nil {
+		tasks = make([]taskState, 0, eachWindow)
+	} else {
+		clear(tasks[:cap(tasks)])
 	}
 
 	if err := n.readPage(read, p.pageID(index), &tasks); err != nil {
@@ -301,8 +333,10 @@ func (n *Node) history(read func(uint64) ([]byte, error), t *taskState, index in
 		return nil, ErrCorruptState
 	}
 
-	for i, c := range tasks {
-		if c == nil || c.ID != itemID(t.ID, offset+i) || c.Parent != t.ID || c.Node != t.Node || c.After != t.After ||
+	for i := range tasks {
+		c := &tasks[i]
+
+		if c.ID != itemID(t.ID, offset+i) || c.Parent != t.ID || c.Node != t.Node || c.After != t.After ||
 			c.Undo || !c.Phase.terminal() || c.Signals == nil || c.Effects == nil || (c.Phase == success && len(c.Output) == 0) {
 			return nil, ErrCorruptState
 		}
@@ -385,17 +419,21 @@ func (n *Node) advanceEach(s *runState, t *taskState, now int64) (bool, error) {
 		return true, nil
 	}
 
-	outputs := make([]json.RawMessage, 0, len(t.Children))
+	var outputs []json.RawMessage
 	if p != nil {
 		outputs = make([]json.RawMessage, 0, p.Progress.Total)
+		var tasks []taskState
+		var err error
 
 		for i := range p.pageCount() {
-			tasks, err := n.history(s.tx.ReadPage, t, i)
+			tasks, err = n.history(s.tx.ReadPage, t, i, tasks)
 			if err != nil {
 				return false, err
 			}
 
-			for _, c := range tasks {
+			for j := range tasks {
+				c := &tasks[j]
+
 				if c.Phase != success {
 					return false, ErrCorruptState
 				}
@@ -404,6 +442,8 @@ func (n *Node) advanceEach(s *runState, t *taskState, now int64) (bool, error) {
 			}
 		}
 	} else {
+		outputs = make([]json.RawMessage, 0, len(t.Children))
+
 		for _, id := range t.Children {
 			outputs = append(outputs, s.Tasks[id].Output)
 		}
@@ -436,12 +476,12 @@ func (n *Node) findItem(s *runState, id string) (*taskState, error) {
 	p := t.Pages
 
 	if i < p.Progress.Done {
-		tasks, err := n.history(s.tx.ReadPage, t, i/eachWindow)
+		tasks, err := n.history(s.tx.ReadPage, t, i/eachWindow, nil)
 		if err != nil {
 			return nil, err
 		}
 
-		return tasks[i%eachWindow], nil
+		return &tasks[i%eachWindow], nil
 	}
 
 	child := newTask(id, parent, t.After)

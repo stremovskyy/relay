@@ -48,13 +48,14 @@ func (n *Node) Inspect(ctx context.Context, tenant, id string) (Inspection, erro
 				func(id uint64) ([]byte, error) { return n.cfg.Store.ReadPage(ctx, row.Key, id) },
 				t,
 				i,
+				nil,
 			)
 			if err != nil {
 				return Inspection{}, err
 			}
 
-			for _, c := range tasks {
-				s.Tasks[c.ID] = c
+			for j := range tasks {
+				s.Tasks[tasks[j].ID] = &tasks[j]
 			}
 		}
 

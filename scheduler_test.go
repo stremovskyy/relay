@@ -865,3 +865,77 @@ func TestReservedAwaitPersistsBeforeCompletion(t *testing.T) {
 		t.Fatal(s, err)
 	}
 }
+
+func TestReservedHeartbeatRenewsThroughResultCommit(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	release := make(chan struct{})
+	c, w := batchWorker(t, func(call Call, i int) (int, error) {
+		if i == 2 {
+			select {
+			case <-release:
+			case <-call.Context().Done():
+				return 0, call.Context().Err()
+			}
+		}
+
+		return i, nil
+	})
+	n := c.nodes[0]
+	n.cfg.Lease = 60 * time.Millisecond
+	n.cfg.AttemptTimeout = 5 * time.Second
+	run, err := Start(ctx, n, w, Key{"tenant", "heartbeat"}, []int{1, 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	key := n.key(run.Tenant, run.ID)
+	tasks := claimWindow(t, n, key, 1)
+
+	if len(tasks) != 2 {
+		t.Fatal(len(tasks))
+	}
+
+	// The first handler has returned. The reserved sibling is still running.
+	first := n.execute(ctx, key, tasks[0])
+	second := make(chan *taskResult, 1)
+	go func() { second <- n.execute(ctx, key, tasks[1]) }()
+
+	for range 2 {
+		c.clock.Advance(40 * time.Millisecond)
+		want := c.clock.Now().Add(n.cfg.Lease).UnixMilli()
+
+		for {
+			row, err := n.cfg.Store.Get(ctx, key)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			state, err := n.decodeState(row)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			a, b := state.Tasks[first.task.ID], state.Tasks[itemID(w.Definition().Result, 1)]
+
+			if a.LeaseUntil == want && b.LeaseUntil == want && b.Phase == executing && b.Attempt == 1 {
+				break
+			}
+
+			time.Sleep(time.Millisecond)
+		}
+	}
+
+	close(release)
+
+	if _, err = n.complete(ctx, key, []*taskResult{first, <-second}, false); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := run.Wait(ctx)
+
+	if err != nil || !slices.Equal(got, []int{1, 2}) {
+		t.Fatal(got, err)
+	}
+}

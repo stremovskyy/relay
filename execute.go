@@ -79,7 +79,7 @@ func (n *Node) backoff(attempt int, key string) time.Duration {
 
 type attempt struct {
 	task              *taskState
-	spec              NodeSpec
+	binding           *Binding
 	workflow, version string
 	trace             map[string]string
 }
@@ -131,7 +131,9 @@ func (n *Node) claimFrom(s *runState, now int64, limit int, ids []string) ([]att
 			return nil, errors.New("relay: task operation not in plan")
 		}
 
-		if binding, ok := n.bindings[spec.Operation.Key()]; !ok || binding.spec != spec.Operation {
+		binding := n.bindings[spec.Operation.Key()]
+
+		if binding == nil || binding.spec != spec.Operation {
 			t.Phase = attention
 			t.Problem = &Failure{Kind: NeedsAttention, Code: "handler_version_missing"}
 			t.Revision++
@@ -156,7 +158,18 @@ func (n *Node) claimFrom(s *runState, now int64, limit int, ids []string) ([]att
 		t.LeaseUntil = now + n.cfg.Lease.Milliseconds()
 		t.startAttempt()
 		n.progress(s, t, now)
-		tasks = append(tasks, attempt{t, spec, s.Manifest.Name, s.Manifest.Version, s.Trace})
+
+		if tasks == nil {
+			capacity := min(limit, len(ids))
+
+			if t.Parent != "" && binding.spec.ReadOnly && !binding.spec.Atomic && limit < eachWindow {
+				capacity = min(reservationWaves*limit, eachWindow, len(ids))
+			}
+
+			tasks = make([]attempt, 0, capacity)
+		}
+
+		tasks = append(tasks, attempt{t, binding, s.Manifest.Name, s.Manifest.Version, s.Trace})
 	}
 
 	return tasks, nil
@@ -270,6 +283,8 @@ func (t *taskState) startAttempt() {
 	t.Problem = nil
 }
 
+const reservationWaves = 4
+
 // A reservation fences a fresh read-only child but keeps it ready, with
 // its next claim deferred until lease expiry. A crash or a slow sibling
 // cannot charge the retry budget of work that has not been dispatched.
@@ -281,7 +296,7 @@ func reserveItems(s *runState, now int64, slots int, tasks []attempt) []attempt 
 	first := tasks[0]
 	parent := first.task.Parent
 
-	if parent == "" || !first.spec.Operation.ReadOnly || first.spec.Operation.Atomic {
+	if parent == "" || !first.binding.spec.ReadOnly || first.binding.spec.Atomic {
 		return tasks
 	}
 
@@ -297,7 +312,7 @@ func reserveItems(s *runState, now int64, slots int, tasks []attempt) []attempt 
 		}
 	}
 
-	for _, id := range children[slots:min(len(children), 4*slots)] {
+	for _, id := range children[slots:min(len(children), reservationWaves*slots)] {
 		t := s.Tasks[id]
 
 		if t.Phase != ready || t.Token != 0 || t.NextAt > now {
@@ -307,12 +322,8 @@ func reserveItems(s *runState, now int64, slots int, tasks []attempt) []attempt 
 		t.Token++
 		t.LeaseUntil = first.task.LeaseUntil
 		t.NextAt = t.LeaseUntil
-		// The worker sees the same attempt number that the first managed
-		// action or the final result will persist under this token.
-		local := *t
-		local.startAttempt()
 		a := first
-		a.task = &local
+		a.task = t
 		tasks = append(tasks, a)
 	}
 
@@ -447,7 +458,14 @@ func collectResults(
 }
 
 func (n *Node) execute(parent context.Context, key store.Key, a attempt) *taskResult {
-	t, spec := a.task, a.spec
+	t, binding := a.task, a.binding
+
+	// The journal has committed the reservation. Only this worker owns
+	// the decoded task now, so it can prepare the attempt in place.
+	if t.Phase == ready {
+		t.startAttempt()
+	}
+
 	ctx, cancel := context.WithTimeout(parent, n.cfg.AttemptTimeout)
 	info := AttemptInfo{
 		Namespace:    n.cfg.Namespace,
@@ -478,53 +496,59 @@ func (n *Node) execute(parent context.Context, key store.Key, a attempt) *taskRe
 	c := Call{scope}
 	heartbeatStop := make(chan struct{})
 	heartbeatDone := make(chan struct{})
-	go func() {
+	// Most handlers finish before their first renewal. Only start a
+	// heartbeat goroutine when the first lease interval actually elapses.
+	interval := n.cfg.Lease / 3
+	heartbeat := time.AfterFunc(interval, func() {
 		defer close(heartbeatDone)
 
-		ticker := time.NewTicker(n.cfg.Lease / 3)
+		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
 
-		for {
+		for ctx.Err() == nil {
+			beatCtx, beatCancel := detached(ctx)
+			err := n.update(beatCtx, key, nil, func(s *runState, tx store.Transaction) error {
+				current, err := checkTask(s, c, tx.Now().UnixMilli())
+				if err != nil {
+					return err
+				}
+
+				current.LeaseUntil = tx.Now().UnixMilli() + n.cfg.Lease.Milliseconds()
+
+				return nil
+			})
+			beatCancel()
+
+			if err != nil {
+				cancel()
+
+				return
+			}
+
 			select {
 			case <-heartbeatStop:
 				return
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				beatCtx, beatCancel := detached(ctx)
-				err := n.update(beatCtx, key, nil, func(s *runState, tx store.Transaction) error {
-					current, err := checkTask(s, c, tx.Now().UnixMilli())
-					if err != nil {
-						return err
-					}
-
-					current.LeaseUntil = tx.Now().UnixMilli() + n.cfg.Lease.Milliseconds()
-
-					return nil
-				})
-				beatCancel()
-
-				if err != nil {
-					cancel()
-
-					return
-				}
 			}
 		}
-	}()
+	})
 	// A completed handler may wait behind a sibling's SQL transaction.
 	// Keep renewing until the journal has accepted or fenced its result.
 	finish := func(err error) {
-		close(heartbeatStop)
-		<-heartbeatDone
+		if !heartbeat.Stop() {
+			close(heartbeatStop)
+			<-heartbeatDone
+		}
+
 		scope.active.Store(false)
 		end(err)
 		cancel()
 	}
-	binding := n.bindings[spec.Operation.Key()]
 	var result json.RawMessage
 	var runErr error
-	if spec.Operation.Atomic && !t.Undo {
+	if binding.spec.Atomic && !t.Undo {
 		scope.atomicHandler = true
 		runErr = n.update(ctx, key, nil, func(s *runState, tx store.Transaction) error {
 			current, err := checkTask(s, c, tx.Now().UnixMilli())
@@ -753,7 +777,7 @@ func (n *Node) applyResult(s *runState, current *taskState, r *taskResult, now i
 	}
 }
 
-func safeInvoke(b Binding, c Call, input json.RawMessage, undo bool) (out json.RawMessage, err error) {
+func safeInvoke(b *Binding, c Call, input json.RawMessage, undo bool) (out json.RawMessage, err error) {
 	defer func() {
 		if recover() != nil {
 			out = nil
@@ -776,7 +800,7 @@ func safeInvoke(b Binding, c Call, input json.RawMessage, undo bool) (out json.R
 	return b.execute(c, input)
 }
 
-func safeAtomic(b Binding, tx Transaction, input json.RawMessage) (out json.RawMessage, err error) {
+func safeAtomic(b *Binding, tx Transaction, input json.RawMessage) (out json.RawMessage, err error) {
 	defer func() {
 		if recover() != nil {
 			out = nil

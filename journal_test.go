@@ -3,26 +3,38 @@ package relay
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 )
 
 func TestJournalCompressionLimitsAndIntegrity(t *testing.T) {
 	small := []byte(`{"a":1}`)
 
-	if !bytes.Equal(packState(small), small) {
+	plain, err := marshalState(json.RawMessage(small), len(small), "limit")
+
+	if err != nil || !bytes.Equal(plain, small) {
 		t.Fatal("compressed a small record")
 	}
 
-	raw := bytes.Repeat([]byte("test"), compressAt)
-	packed := packState(raw)
+	raw, err := json.Marshal(strings.Repeat("test", compressAt))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	packed, err := marshalState(json.RawMessage(raw), len(raw), "limit")
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	if packed[0] != zlibState || len(packed) >= len(raw) {
 		t.Fatal("expected compressed record")
 	}
 
-	got, err := unpackState(packed, len(raw))
+	var got json.RawMessage
+	err = unmarshalState(packed, len(raw), &got)
 
 	if err != nil || !bytes.Equal(got, raw) {
 		t.Fatalf("failed round trip at exact limit: %v", err)
@@ -32,13 +44,13 @@ func TestJournalCompressionLimitsAndIntegrity(t *testing.T) {
 	corrupt[len(corrupt)-1] ^= 1
 
 	for _, data := range [][]byte{nil, packed[:1], packed[:len(packed)-1], corrupt, append(bytes.Clone(packed), 0)} {
-		if _, err := unpackState(data, len(raw)); !errors.Is(err, ErrCorruptState) {
+		if err := unmarshalState(data, len(raw), &got); !errors.Is(err, ErrCorruptState) {
 			t.Fatalf("accepted damaged journal, length %d: %v", len(data), err)
 		}
 	}
 
 	for _, data := range [][]byte{raw, packed} {
-		if _, err := unpackState(data, len(raw)-1); !errors.Is(err, ErrCorruptState) {
+		if err := unmarshalState(data, len(raw)-1, &got); !errors.Is(err, ErrCorruptState) {
 			t.Fatalf("exceeded logical state limit: %v", err)
 		}
 	}
@@ -117,5 +129,43 @@ func TestCompressionDoesNotBypassWriteLimit(t *testing.T) {
 
 	if err != nil || len(keys) != 0 {
 		t.Fatalf("rejected run became due: %v %v", keys, err)
+	}
+}
+
+func TestJournalBuffersDoNotAliasDecodedValues(t *testing.T) {
+	for _, size := range []int{64, compressAt, maxJournalBuffer + 1} {
+		raw, err := json.Marshal(strings.Repeat("a", size))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		data, err := marshalState(json.RawMessage(raw), len(raw), "limit")
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		saved := bytes.Clone(data)
+		var got json.RawMessage
+
+		if err := unmarshalState(data, len(raw), &got); err != nil {
+			t.Fatal(err)
+		}
+
+		for i := 0; i <= cap(stateReaders)+cap(stateWriters); i++ {
+			other, err := marshalState(strings.Repeat("b", size), len(raw), "limit")
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			var msg json.RawMessage
+
+			if err := unmarshalState(other, len(raw), &msg); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		if !bytes.Equal(data, saved) || !bytes.Equal(got, raw) {
+			t.Fatalf("journal data changed on reuse, size %d", size)
+		}
 	}
 }
