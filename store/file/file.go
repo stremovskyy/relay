@@ -27,12 +27,22 @@ type Store struct {
 	mu       sync.Mutex
 	path     string
 	lock     *os.File
+	dir      *os.File
 	records  map[store.Key]store.Record
 	schedule schedule.Index
 	closed   bool
 }
 
 func Open(path string) (*Store, error) {
+	if path == "" {
+		return nil, errors.New("relay/file: directory required")
+	}
+
+	path, err := filepath.Abs(path)
+	if err != nil {
+		return nil, err
+	}
+
 	if err := os.MkdirAll(path, 0700); err != nil {
 		return nil, err
 	}
@@ -84,6 +94,14 @@ func Open(path string) (*Store, error) {
 
 		s.records[r.Key] = r
 		s.schedule.Set(r.Key, r.WakeAt)
+	}
+
+	// Sync the locked directory without reopening it for every page batch.
+	s.dir, err = os.Open(path)
+	if err != nil {
+		_ = unlockDirectory(lock)
+
+		return nil, err
 	}
 
 	return s, nil
@@ -208,14 +226,14 @@ func (s *Store) Update(ctx context.Context, key store.Key, fn func(store.Transac
 	}
 
 	for i, data := range batch.Pending {
-		if err := s.write(pageName(key, batch.Count+uint64(i)+1), data); err != nil {
+		if err := s.writePage(pageName(key, batch.Count+uint64(i)+1), data); err != nil {
 			return err
 		}
 	}
 
 	// A crash before publishing PageCount leaves only unreachable files.
 	if len(batch.Pending) > 0 {
-		if err := s.syncDir(); err != nil {
+		if err := s.dir.Sync(); err != nil {
 			return err
 		}
 	}
@@ -238,7 +256,24 @@ func (s *Store) Update(ctx context.Context, key store.Key, fn func(store.Transac
 	s.records[key] = clone(r) // rename may be visible even if directory fsync fails
 	s.schedule.Set(key, r.WakeAt)
 
-	return s.syncDir()
+	return s.dir.Sync()
+}
+
+// The root's PageCount publishes new pages only after the files and
+// directory are synced. A previously interrupted write can leave an
+// unreachable page at this ID. Replace it atomically, never truncate it.
+func (s *Store) writePage(filename string, data []byte) error {
+	f, err := os.OpenFile(filepath.Join(s.path, filename), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+
+	if errors.Is(err, os.ErrExist) {
+		return s.write(filename, data)
+	}
+
+	if err != nil {
+		return err
+	}
+
+	return writeSynced(f, data)
 }
 
 func (s *Store) write(filename string, raw []byte) error {
@@ -247,40 +282,35 @@ func (s *Store) write(filename string, raw []byte) error {
 		return err
 	}
 
-	name := tmp.Name()
-	defer os.Remove(name)
-
-	if err = tmp.Chmod(0600); err == nil {
-		_, err = tmp.Write(raw)
-	}
-
-	if err == nil {
-		err = tmp.Sync()
-	}
-
-	closeErr := tmp.Close()
-
-	if err == nil {
-		err = closeErr
+	if err = writeSynced(tmp, raw); err == nil {
+		err = os.Rename(tmp.Name(), filepath.Join(s.path, filename))
 	}
 
 	if err != nil {
-		return err
+		_ = os.Remove(tmp.Name())
 	}
-
-	return os.Rename(name, filepath.Join(s.path, filename))
-}
-
-func (s *Store) syncDir() error {
-	dir, err := os.Open(s.path)
-	if err != nil {
-		return err
-	}
-
-	err = dir.Sync()
-	_ = dir.Close()
 
 	return err
+}
+
+func writeSynced(f *os.File, data []byte) error {
+	// The process umask may have removed owner permissions at creation.
+	err := f.Chmod(0600)
+	if err == nil {
+		_, err = f.Write(data)
+	}
+
+	if err == nil {
+		err = f.Sync()
+	}
+
+	closeErr := f.Close()
+
+	if err != nil {
+		return err
+	}
+
+	return closeErr
 }
 
 func (s *Store) Due(ctx context.Context, ns, service string, limit int) ([]store.Key, error) {
@@ -312,7 +342,7 @@ func (s *Store) Close() error {
 
 	s.closed = true
 
-	return unlockDirectory(s.lock)
+	return errors.Join(s.dir.Close(), unlockDirectory(s.lock))
 }
 
 var _ store.Store = (*Store)(nil)

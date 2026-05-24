@@ -143,3 +143,73 @@ func TestRestartRebuildsDeadlines(t *testing.T) {
 		t.Fatalf("missing after restart: %v, %v", keys, err)
 	}
 }
+
+func TestUnpublishedPageIsInvisibleAndReplacedOnRetry(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	defer s.Close()
+
+	key := store.Key{Namespace: "test", Service: "worker", Tenant: "t", Run: "retry"}
+	commit := func(data string) error {
+		return s.Update(ctx, key, func(tx store.Transaction) error {
+			if id := tx.AppendPage([]byte(data)); id != 1 {
+				t.Fatalf("expected first page, got %d", id)
+			}
+
+			tx.Record().Data = []byte(data)
+
+			return nil
+		})
+	}
+
+	// Fail publication after the page reaches disk.
+	block := filepath.Join(dir, recordName(key))
+
+	if err = os.Mkdir(block, 0700); err != nil {
+		t.Fatal(err)
+	}
+
+	if err = commit("aborted"); err == nil {
+		t.Fatal("published a blocked record")
+	}
+
+	if err = os.Remove(block); err != nil {
+		t.Fatal(err)
+	}
+
+	if err = s.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	s, err = Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	defer s.Close()
+
+	if _, err = s.ReadPage(ctx, key, 1); !errors.Is(err, store.ErrNotFound) {
+		t.Fatal("unpublished page visible after restart", err)
+	}
+
+	if err = commit("retry"); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := s.ReadPage(ctx, key, 1)
+
+	if err != nil || string(got) != "retry" {
+		t.Fatalf("page=%q err=%v", got, err)
+	}
+
+	entries, err := os.ReadDir(dir)
+
+	if err != nil || len(entries) != 3 {
+		t.Fatalf("expected only lock, page and record: %v %v", entries, err)
+	}
+}
