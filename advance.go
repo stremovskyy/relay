@@ -305,7 +305,10 @@ func (n *Node) advance(s *runState, now int64) error {
 
 			t.Input = input
 			if spec.Each {
-				var items []json.RawMessage
+				// Estimate space for flat arrays. Nested commas can overestimate
+				// the count, so bound the hint by both payload size and policy.
+				hint := min(bytes.Count(input, []byte(","))+1, len(input)/4+1, n.cfg.MaxFanout)
+				items := make([]json.RawMessage, 0, hint)
 
 				if err := json.Unmarshal(input, &items); err != nil {
 					n.finish(s, t, rejected, nil, &Failure{Kind: Rejected, Code: "invalid_fanout_input"}, now)
@@ -328,6 +331,10 @@ func (n *Node) advance(s *runState, now int64) error {
 
 				if err := n.startEach(s, t, items, now); err != nil {
 					return err
+				}
+
+				if t.Pages != nil && len(spec.Input.Path) == 0 {
+					s.releaseEachInput(spec.Input.Node)
 				}
 
 				n.progress(s, t, now)
@@ -413,12 +420,16 @@ func (n *Node) advance(s *runState, now int64) error {
 	return nil
 }
 
-func (s *runState) projection() Snapshot {
+func (s *runState) projection(expand bool) Snapshot {
 	c := s.Control
 	steps := len(s.Manifest.Nodes)
 
 	for _, o := range c.Global {
-		steps += len(o.Children)
+		if expand && o.Items != nil {
+			steps += o.Items.Total
+		} else {
+			steps += len(o.Children)
+		}
 	}
 
 	view := Snapshot{
@@ -502,7 +513,7 @@ func (s *runState) snapshot() Snapshot {
 	view := s.Snapshot
 
 	if s.Control != nil {
-		view.Steps = s.projection().Steps
+		view.Steps = s.projection(true).Steps
 	}
 
 	if view.Steps == nil {
@@ -543,7 +554,7 @@ func (s *runState) snapshot() Snapshot {
 
 func (n *Node) project(s *runState, now int64) {
 	c := s.Control
-	view := s.projection()
+	view := s.projection(false)
 	raw, _ := json.Marshal(view)
 	hash := digest(raw)
 

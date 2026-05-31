@@ -171,6 +171,28 @@ func (n *Node) startEach(s *runState, t *taskState, items []json.RawMessage, now
 	return nil
 }
 
+// A direct dependency's array now lives in immutable input blocks. Keep
+// its binding until all other local consumers have taken their inputs,
+// including parked steps that can return to waiting on Resume.
+func (s *runState) releaseEachInput(id string) {
+	o, ok := s.Outcomes[id]
+
+	if !ok || len(o.Output) == 0 {
+		return
+	}
+
+	for _, spec := range s.Manifest.Nodes {
+		t := s.Tasks[spec.ID]
+
+		if t != nil && !t.Started && !t.Phase.terminal() && contains(spec.Dependencies, id) {
+			return
+		}
+	}
+
+	o.Output = nil
+	s.Outcomes[id] = o
+}
+
 func (s *runState) openItems(t *taskState, offset int, items []json.RawMessage, now int64) {
 	t.Children = make([]string, 0, len(items))
 
@@ -260,6 +282,56 @@ func (n *Node) nextItems(s *runState, t *taskState, now int64) error {
 	return nil
 }
 
+// Regular first-attempt results share the same task metadata. Keep the
+// complete task array for retries, effects, signals and other exceptions.
+type resultBlock struct {
+	Parent  string
+	Offset  int
+	Inputs  []json.RawMessage
+	Outputs []json.RawMessage
+}
+
+func archivedWindow(parent string, offset int, tasks []*taskState) any {
+	for _, c := range tasks {
+		if c.Phase != success || !c.Started || len(c.Input) == 0 || len(c.Output) == 0 ||
+			c.Token != 1 || c.Attempt != 1 || c.Revision != 2 || c.RetryBase != 0 || c.Problem != nil ||
+			len(c.Effects)+len(c.Signals)+len(c.WaitDeadlines) != 0 {
+			return tasks
+		}
+	}
+
+	page := resultBlock{
+		Parent: parent, Offset: offset,
+		Inputs:  make([]json.RawMessage, len(tasks)),
+		Outputs: make([]json.RawMessage, len(tasks)),
+	}
+
+	for i, c := range tasks {
+		page.Inputs[i], page.Outputs[i] = c.Input, c.Output
+	}
+
+	return page
+}
+
+type archivedPage struct {
+	resultBlock
+
+	tasks []taskState
+}
+
+func (p *archivedPage) UnmarshalJSON(data []byte) error {
+	// Keep the slices for the next window but never inherit absent fields.
+	p.resultBlock = resultBlock{Offset: -1, Inputs: p.Inputs[:0], Outputs: p.Outputs[:0]}
+	clear(p.tasks)
+	p.tasks = p.tasks[:0]
+
+	if data[0] == '[' {
+		return json.Unmarshal(data, &p.tasks)
+	}
+
+	return json.Unmarshal(data, &p.resultBlock)
+}
+
 func (n *Node) sealItems(s *runState, t *taskState) error {
 	p := t.Pages
 	tasks := make([]*taskState, 0, len(t.Children))
@@ -286,7 +358,8 @@ func (n *Node) sealItems(s *runState, t *taskState) error {
 		delete(s.Tasks, id)
 	}
 
-	data, err := marshalState(tasks, n.cfg.MaxStateBytes, "relay: result page exceeds state limit")
+	window := archivedWindow(t.ID, p.Progress.Done-len(tasks), tasks)
+	data, err := marshalState(window, n.cfg.MaxStateBytes, "relay: result page exceeds state limit")
 	if err != nil {
 		return err
 	}
@@ -303,52 +376,61 @@ func (n *Node) sealItems(s *runState, t *taskState) error {
 	return nil
 }
 
-func (n *Node) history(
-	read func(uint64) ([]byte, error),
-	t *taskState,
-	index int,
-	tasks []taskState,
-) ([]taskState, error) {
+func (n *Node) readHistory(read func(uint64) ([]byte, error), t *taskState, index int, page *archivedPage) error {
 	p := t.Pages
 
 	if index < 0 || index >= p.pageCount() {
-		return nil, ErrCorruptState
+		return ErrCorruptState
 	}
 
-	// A result scan needs just one window of task metadata. JSON leaves
-	// absent fields intact, so clear every slot before decoding the next page.
-	if tasks == nil {
-		tasks = make([]taskState, 0, eachWindow)
-	} else {
-		clear(tasks[:cap(tasks)])
-	}
-
-	if err := n.readPage(read, p.pageID(index), &tasks); err != nil {
-		return nil, err
+	if err := n.readPage(read, p.pageID(index), page); err != nil {
+		return err
 	}
 
 	offset := index * eachWindow
+	count := min(eachWindow, p.Progress.Done-offset)
 
-	if len(tasks) != min(eachWindow, p.Progress.Done-offset) {
-		return nil, ErrCorruptState
+	if page.Parent != "" {
+		if page.Parent != t.ID || page.Offset != offset || len(page.Inputs) != count || len(page.Outputs) != count {
+			return ErrCorruptState
+		}
+
+		return nil
 	}
 
-	for i := range tasks {
-		c := &tasks[i]
+	if len(page.tasks) != count {
+		return ErrCorruptState
+	}
+
+	for i := range page.tasks {
+		c := &page.tasks[i]
 
 		if c.ID != itemID(t.ID, offset+i) || c.Parent != t.ID || c.Node != t.Node || c.After != t.After ||
 			c.Undo || !c.Phase.terminal() || c.Signals == nil || c.Effects == nil || (c.Phase == success && len(c.Output) == 0) {
-			return nil, ErrCorruptState
+			return ErrCorruptState
 		}
 
 		for _, e := range c.Effects {
 			if e == nil {
-				return nil, ErrCorruptState
+				return ErrCorruptState
 			}
 		}
 	}
 
-	return tasks, nil
+	return nil
+}
+
+// Materialize only the item needed for inspection, signals or compensation.
+func (p *archivedPage) taskAt(parent *taskState, i int) *taskState {
+	if p.Parent == "" {
+		return &p.tasks[i]
+	}
+
+	return &taskState{
+		ID: itemID(p.Parent, p.Offset+i), Node: parent.Node, Parent: p.Parent, After: parent.After,
+		Phase: success, Started: true, Token: 1, Attempt: 1, Revision: 2,
+		Input: p.Inputs[i], Output: p.Outputs[i],
+	}
 }
 
 func (n *Node) advanceEach(s *runState, t *taskState, now int64) (bool, error) {
@@ -419,36 +501,7 @@ func (n *Node) advanceEach(s *runState, t *taskState, now int64) (bool, error) {
 		return true, nil
 	}
 
-	var outputs []json.RawMessage
-	if p != nil {
-		outputs = make([]json.RawMessage, 0, p.Progress.Total)
-		var tasks []taskState
-		var err error
-
-		for i := range p.pageCount() {
-			tasks, err = n.history(s.tx.ReadPage, t, i, tasks)
-			if err != nil {
-				return false, err
-			}
-
-			for j := range tasks {
-				c := &tasks[j]
-
-				if c.Phase != success {
-					return false, ErrCorruptState
-				}
-
-				outputs = append(outputs, c.Output)
-			}
-		}
-	} else {
-		outputs = make([]json.RawMessage, 0, len(t.Children))
-
-		for _, id := range t.Children {
-			outputs = append(outputs, s.Tasks[id].Output)
-		}
-	}
-	out, err := json.Marshal(outputs)
+	out, err := n.eachResult(s, t)
 	if err != nil {
 		return false, err
 	}
@@ -456,6 +509,77 @@ func (n *Node) advanceEach(s *runState, t *taskState, now int64) (bool, error) {
 	n.finish(s, t, success, out, nil, now)
 
 	return true, nil
+}
+
+// Each value is already JSON. Keep only the current page and the final
+// array live. Check the byte count recorded by finish before returning it.
+func (n *Node) eachResult(s *runState, t *taskState) (json.RawMessage, error) {
+	count := len(t.Children)
+
+	if t.Pages != nil {
+		count = t.Pages.Progress.Total
+	}
+
+	if count == 0 {
+		return json.RawMessage("[]"), nil
+	}
+
+	if t.ResultBytes < count || t.ResultBytes > n.cfg.MaxMessageBytes-count-1 {
+		return nil, ErrCorruptState
+	}
+
+	size := t.ResultBytes + count + 1
+	out := make(json.RawMessage, 1, size)
+	out[0] = '['
+	add := func(value json.RawMessage) {
+		if len(out) > 1 {
+			out = append(out, ',')
+		}
+
+		out = append(out, value...)
+	}
+
+	if p := t.Pages; p != nil {
+		var page archivedPage
+
+		for i := range p.pageCount() {
+			if err := n.readHistory(s.tx.ReadPage, t, i, &page); err != nil {
+				return nil, err
+			}
+
+			for _, output := range page.Outputs {
+				add(output)
+			}
+
+			for j := range page.tasks {
+				if page.tasks[j].Phase != success {
+					return nil, ErrCorruptState
+				}
+
+				add(page.tasks[j].Output)
+			}
+
+			if len(out) >= size {
+				return nil, ErrCorruptState
+			}
+		}
+	} else {
+		for _, id := range t.Children {
+			value := s.Tasks[id].Output
+
+			if len(value) == 0 {
+				return nil, ErrCorruptState
+			}
+
+			add(value)
+		}
+	}
+
+	if len(out) != size-1 {
+		return nil, ErrCorruptState
+	}
+
+	return append(out, ']'), nil
 }
 
 // A signal or compensation may address a child outside the active window.
@@ -476,12 +600,13 @@ func (n *Node) findItem(s *runState, id string) (*taskState, error) {
 	p := t.Pages
 
 	if i < p.Progress.Done {
-		tasks, err := n.history(s.tx.ReadPage, t, i/eachWindow, nil)
-		if err != nil {
+		var page archivedPage
+
+		if err := n.readHistory(s.tx.ReadPage, t, i/eachWindow, &page); err != nil {
 			return nil, err
 		}
 
-		return &tasks[i%eachWindow], nil
+		return page.taskAt(t, i%eachWindow), nil
 	}
 
 	child := newTask(id, parent, t.After)

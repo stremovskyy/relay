@@ -36,39 +36,11 @@ func (n *Node) Inspect(ctx context.Context, tenant, id string) (Inspection, erro
 		return Inspection{}, err
 	}
 
-	for _, spec := range s.Manifest.Nodes {
-		t := s.Tasks[spec.ID]
+	count := len(s.Tasks)
 
-		if t == nil || t.Pages == nil {
-			continue
-		}
-
-		for i := range t.Pages.pageCount() {
-			tasks, err := n.history(
-				func(id uint64) ([]byte, error) { return n.cfg.Store.ReadPage(ctx, row.Key, id) },
-				t,
-				i,
-				nil,
-			)
-			if err != nil {
-				return Inspection{}, err
-			}
-
-			for j := range tasks {
-				s.Tasks[tasks[j].ID] = &tasks[j]
-			}
-		}
-
-		for i := t.Pages.Progress.Done + len(t.Children); i < t.Pages.Progress.Total; i++ {
-			id := itemID(t.ID, i)
-			st := t.Pages.Progress.status(i, t.After, t.Phase.terminal())
-			child := &taskState{ID: id, Parent: t.ID, Node: t.Node, Phase: phase(st.State)}
-
-			if st.Code != "" {
-				child.Problem = &Failure{Code: st.Code}
-			}
-
-			s.Tasks[id] = child
+	for _, t := range s.Tasks {
+		if t.Pages != nil {
+			count += t.Pages.Progress.Total - len(t.Children)
 		}
 	}
 
@@ -77,33 +49,70 @@ func (n *Node) Inspect(ctx context.Context, tenant, id string) (Inspection, erro
 		Service:       n.cfg.Service,
 		OutboxPending: len(s.Outbox),
 		InboxRecords:  len(s.Inbox),
-		Steps:         map[string]LocalStep{},
+		Steps:         make(map[string]LocalStep, count),
 	}
 	// The result belongs to the business API, not diagnostics.
 	view.Snapshot.Result = nil
 
 	for id, t := range s.Tasks {
-		step := LocalStep{
-			Node:         t.Node,
-			Parent:       t.Parent,
-			State:        string(t.Phase),
-			Compensation: t.Undo,
-			Attempt:      t.Attempt,
-			FencingToken: t.Token,
-			LeaseUntil:   t.LeaseUntil,
-			Effects:      map[string]string{},
+		view.Steps[id] = inspectStep(t)
+	}
+
+	// Project diagnostics as we go. Archived inputs and outputs can be
+	// released after each page, even on very large collections.
+	read := func(id uint64) ([]byte, error) { return n.cfg.Store.ReadPage(ctx, row.Key, id) }
+
+	for _, spec := range s.Manifest.Nodes {
+		t := s.Tasks[spec.ID]
+
+		if t == nil || t.Pages == nil {
+			continue
 		}
 
-		if t.Problem != nil {
-			step.Code = t.Problem.Code
+		var page archivedPage
+
+		for i := range t.Pages.pageCount() {
+			if err := n.readHistory(read, t, i, &page); err != nil {
+				return Inspection{}, err
+			}
+
+			for j := range len(page.Outputs) + len(page.tasks) {
+				child := page.taskAt(t, j)
+				view.Steps[child.ID] = inspectStep(child)
+			}
 		}
 
-		for name, e := range t.Effects {
-			step.Effects[name] = e.Phase
+		for i := t.Pages.Progress.Done + len(t.Children); i < t.Pages.Progress.Total; i++ {
+			id := itemID(t.ID, i)
+			st := t.Pages.Progress.status(i, t.After, t.Phase.terminal())
+			view.Steps[id] = LocalStep{
+				Node: t.Node, Parent: t.ID, State: st.State, Code: st.Code, Effects: map[string]string{},
+			}
 		}
-
-		view.Steps[id] = step
 	}
 
 	return view, nil
+}
+
+func inspectStep(t *taskState) LocalStep {
+	step := LocalStep{
+		Node:         t.Node,
+		Parent:       t.Parent,
+		State:        string(t.Phase),
+		Compensation: t.Undo,
+		Attempt:      t.Attempt,
+		FencingToken: t.Token,
+		LeaseUntil:   t.LeaseUntil,
+		Effects:      map[string]string{},
+	}
+
+	if t.Problem != nil {
+		step.Code = t.Problem.Code
+	}
+
+	for name, e := range t.Effects {
+		step.Effects[name] = e.Phase
+	}
+
+	return step
 }

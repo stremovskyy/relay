@@ -298,6 +298,14 @@ func controlOutcome(s *runState, t *taskState) outcome {
 	if t.Pages != nil {
 		o.Items = &t.Pages.Progress
 	} else if len(t.Children) == 0 {
+		// A read-only intermediate result belongs to its dependents.
+		// The authority only needs its status for completion and recovery.
+		if t.ID != s.Manifest.Result && len(o.Output) > 0 {
+			if spec, ok := s.Manifest.node(t.Node); ok && spec.Operation.ReadOnly {
+				o.Output = nil
+			}
+		}
+
 		return o
 	}
 
@@ -428,6 +436,17 @@ func (n *Node) decodeState(row store.Record) (*runState, error) {
 				return bad()
 			}
 
+			if t.Phase == success {
+				o, ok := s.Outcomes[id]
+
+				if !ok || len(t.Output) == 0 || o.Phase != success {
+					return bad()
+				}
+
+				o.Output = t.Output
+				s.Outcomes[id] = o
+			}
+
 			offset = t.Pages.Progress.Done
 		}
 
@@ -461,6 +480,15 @@ func (n *Node) decodeState(row store.Record) (*runState, error) {
 			if t := s.Tasks[id]; t != nil && (len(t.Children) > 0 || t.Pages != nil) {
 				local := controlOutcome(s, t)
 				o.Children, o.Items = local.Children, local.Items
+
+				if t.Pages != nil && id == s.Manifest.Result && t.Phase == success {
+					o.Output = t.Output
+
+					if s.Snapshot.State == Succeeded {
+						s.Snapshot.Result = t.Output
+					}
+				}
+
 				c.Global[id] = o
 			}
 		}

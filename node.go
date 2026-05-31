@@ -313,13 +313,15 @@ func (n *Node) update(
 		}
 
 		s.UpdatedAt = tx.Now().UnixMilli()
+		// Capture the result before encoding removes duplicate projections.
+		result = s.Snapshot
+		result.Steps = nil
 		data, err := n.encodeState(s)
 		if err != nil {
 			return err
 		}
 
 		r.Data = data
-		result = s.Snapshot
 		r.WakeAt = s.wake()
 		due = r.WakeAt <= s.UpdatedAt
 

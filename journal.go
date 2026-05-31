@@ -27,8 +27,23 @@ func (n *Node) encodeState(s *runState) ([]byte, error) {
 			if t := s.Tasks[id]; t != nil && (len(t.Children) > 0 || t.Pages != nil) {
 				o.Items = nil
 				o.Children = nil
+
+				if t.Pages != nil && id == s.Manifest.Result && t.Phase == success {
+					o.Output = nil
+					s.Snapshot.Result = nil
+				}
+
 				c.Global[id] = o
 			}
+		}
+	}
+
+	// A completed local collection already owns its result in Tasks.
+	// Drop duplicate copies in projections, keeping outbound messages intact.
+	for id, o := range s.Outcomes {
+		if t := s.Tasks[id]; t != nil && t.Pages != nil && t.Phase == success {
+			o.Output = nil
+			s.Outcomes[id] = o
 		}
 	}
 

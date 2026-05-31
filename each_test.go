@@ -436,12 +436,13 @@ func TestEachHistoryRejectsMissingResultAfterReuse(t *testing.T) {
 		return json.Marshal(archived)
 	}
 	n := c.nodes[0]
-	tasks, err := n.history(read, parent, 0, nil)
+	var page archivedPage
+	err := n.readHistory(read, parent, 0, &page)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if _, err = n.history(read, parent, 1, tasks); !errors.Is(err, ErrCorruptState) {
+	if err = n.readHistory(read, parent, 1, &page); !errors.Is(err, ErrCorruptState) {
 		t.Fatalf("inherited output from previous window: %v", err)
 	}
 }
@@ -510,5 +511,241 @@ func TestEachItemIDsPreservePadding(t *testing.T) {
 		if got, want := itemID("items", i), fmt.Sprintf("items/item/%06d", i); got != want {
 			t.Fatalf("got %s want %s", got, want)
 		}
+	}
+}
+
+func TestEachCompactResultSurvivesRestart(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	items := numberedItems(eachWindow + 3)
+	calls := 0
+	handler := func(_ Call, i int) (int, error) {
+		calls++
+
+		return i, nil
+	}
+	c, w := batchWorker(t, handler)
+	n := c.nodes[0]
+	key := Key{"tenant", "compact"}
+	run, err := Start(ctx, n, w, key, items)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	c.pump(t, len(items)+1)
+
+	row, err := n.cfg.Store.Get(ctx, n.key(run.Tenant, run.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var raw runState
+
+	if err = unmarshalState(row.Data, n.cfg.MaxStateBytes, &raw); err != nil {
+		t.Fatal(err)
+	}
+
+	id := w.Definition().Result
+	group := raw.Tasks[id]
+
+	if len(group.Output) == 0 ||
+		len(raw.Snapshot.Result)+len(raw.Outcomes[id].Output)+len(raw.Control.Global[id].Output) != 0 {
+		t.Fatal("the root record must store the collection output once")
+	}
+
+	var page archivedPage
+	read := func(i uint64) ([]byte, error) { return n.cfg.Store.ReadPage(ctx, row.Key, i) }
+
+	for i := range group.Pages.pageCount() {
+		if err = n.readHistory(read, group, i, &page); err != nil || page.Parent != id || len(page.tasks) != 0 {
+			t.Fatalf("expected compact window %d, got %q: %v", i, page.Parent, err)
+		}
+	}
+
+	restarted, _ := batchWorker(t, handler)
+	owner := restarted.nodes[0]
+	owner.cfg.Store = n.cfg.Store
+	state, err := owner.decodeState(row)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, output := range []json.RawMessage{state.Snapshot.Result, state.Outcomes[id].Output, state.Control.Global[id].Output} {
+		if !slices.Equal(output, group.Output) {
+			t.Fatal("missing projection")
+		}
+	}
+
+	replay, err := Start(ctx, owner, w, key, items)
+
+	if err != nil || replay.ID != run.ID {
+		t.Fatal("replay", err)
+	}
+
+	got, err := replay.Wait(ctx)
+
+	if err != nil || !slices.Equal(got, items) || calls != len(items) {
+		t.Fatalf("result=%v calls=%d err=%v", got, calls, err)
+	}
+
+	view, err := owner.Inspect(ctx, run.Tenant, run.ID)
+
+	if err != nil || view.Snapshot.Result != nil || len(view.Steps) != len(items)+1 {
+		t.Fatal("inspection", err)
+	}
+
+	for i := range items {
+		step := view.Steps[itemID(id, i)]
+
+		if step.State != string(success) || step.Attempt != 1 || step.FencingToken != 1 || step.Parent != id {
+			t.Fatalf("item %d: %+v", i, step)
+		}
+	}
+}
+
+func TestEachHistoryValidatesCompactWindowAfterReuse(t *testing.T) {
+	c, _ := batchWorker(t, func(_ Call, i int) (int, error) { return i, nil })
+	n := c.nodes[0]
+	group := newTask("items", "items", false)
+	group.Pages = &eachPages{
+		Progress: itemProgress{Total: eachWindow + 1, Done: eachWindow + 1},
+		History:  []pageRun{{Index: 0, First: 1}},
+	}
+	var page archivedPage
+	load := func(data string) error {
+		return n.readHistory(func(uint64) ([]byte, error) { return []byte(data), nil }, group, 1, &page)
+	}
+
+	// A reservation can be reclaimed without starting a second attempt.
+	// Its real fencing token must survive a detailed page between compact ones.
+	task := newTask(itemID(group.ID, eachWindow), group.Node, false)
+	task.Parent, task.Input, task.Output = group.ID, json.RawMessage("1"), json.RawMessage("2")
+	task.Phase, task.Started, task.Token, task.Attempt, task.Revision = success, true, 2, 1, 2
+	data, err := json.Marshal(archivedWindow(group.ID, eachWindow, []*taskState{task}))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err = load(string(data)); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := page.taskAt(group, 0); got.Token != 2 || got.Attempt != 1 {
+		t.Fatal(got.Token, got.Attempt)
+	}
+
+	for _, bad := range []string{
+		`{"Offset":32,"Inputs":[1],"Outputs":[2]}`,
+		`{"Parent":"items","Inputs":[1],"Outputs":[2]}`,
+		`{"Parent":"other","Offset":32,"Inputs":[1],"Outputs":[2]}`,
+		`{"Parent":"items","Offset":32,"Inputs":[],"Outputs":[2]}`,
+		`{"Parent":"items","Offset":32,"Inputs":[1]}`,
+		`{"Parent":"items","Offset":32,"Inputs":[1],"Outputs":[2,3]}`,
+	} {
+		if err := load(`{"Parent":"items","Offset":32,"Inputs":[1],"Outputs":[null]}`); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := load(bad); !errors.Is(err, ErrCorruptState) {
+			t.Fatalf("accepted %s: %v", bad, err)
+		}
+	}
+}
+
+func TestEachPagedDependencyAcrossServices(t *testing.T) {
+	ctx := context.Background()
+	items := numberedItems(eachWindow + 3)
+	source := Op[[]int, []int]("source", "items", "v1", ReadOnly())
+	item := Op[int, int]("worker", "item", "v1", ReadOnly())
+	join := Op[[]int, int]("owner", "join", "v1", ReadOnly())
+	w := MustDefine("paged", "v1", func(b *Builder, in Ref[[]int]) Plan[int] {
+		return Plan[int]{Result: CallTask(b, join, Each(b, item, CallTask(b, source, in)))}
+	})
+	c := newCluster(
+		t, []Definition{w},
+		Provide("worker", Bind(item, func(_ Call, i int) (int, error) { return i, nil })),
+		Provide("source", Bind(source, func(_ Call, values []int) ([]int, error) { return values, nil })),
+		Provide("owner", Bind(join, func(_ Call, got []int) (int, error) {
+			if !slices.Equal(got, items) {
+				t.Fatal("missing or reordered dependency", got)
+			}
+
+			return len(got), nil
+		})),
+	)
+	run, err := Start(ctx, c.nodes[0], w, Key{"tenant", "dependency"}, items)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	c.pump(t, 8*len(items))
+	view, err := run.Snapshot(ctx)
+
+	if err != nil || view.State != Succeeded || string(view.Result) != strconv.Itoa(len(items)) {
+		t.Fatal(view.State, string(view.Result), err)
+	}
+
+	inputID := w.Definition().Nodes[0].ID
+	read := func(n *Node) *runState {
+		row, err := n.cfg.Store.Get(ctx, n.key(run.Tenant, run.ID))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		s, err := n.decodeState(row)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		return s
+	}
+	dep := read(c.nodes[0]).Outcomes[inputID]
+	report := read(c.nodes[2]).Control.Global[inputID]
+
+	if dep.Phase != success || report.Phase != success || len(dep.Output)+len(report.Output) != 0 {
+		t.Fatal("expected status only after the collection consumed the array")
+	}
+}
+
+func TestEachRetainsDependencyForUnboundConsumer(t *testing.T) {
+	input := json.RawMessage("[1,2]")
+	s := &runState{
+		Manifest: Manifest{Nodes: []NodeSpec{{ID: "other", Dependencies: []string{"source"}}}},
+		Tasks:    map[string]*taskState{"other": newTask("other", "other", false)},
+		Outcomes: map[string]outcome{"source": {Phase: success, Output: input}},
+	}
+
+	for _, p := range []phase{waiting, attention} {
+		s.Tasks["other"].Phase = p
+		s.releaseEachInput("source")
+		out, err := resolveExpr(s, Expr{Node: "source"})
+
+		if err != nil || !slices.Equal(out, input) {
+			t.Fatal(p, err)
+		}
+	}
+}
+
+func TestEachRejectsIncorrectResultSize(t *testing.T) {
+	c, _ := batchWorker(t, func(_ Call, i int) (int, error) { return i, nil })
+	group := &taskState{Children: []string{"first", "last"}}
+	s := &runState{Tasks: map[string]*taskState{
+		"first": {Output: json.RawMessage("null")},
+		"last":  {Output: json.RawMessage("[]")},
+	}}
+
+	for _, size := range []int{-1, 0, 5, 7, c.nodes[0].cfg.MaxMessageBytes} {
+		group.ResultBytes = size
+
+		if _, err := c.nodes[0].eachResult(s, group); !errors.Is(err, ErrCorruptState) {
+			t.Fatal(size, err)
+		}
+	}
+
+	group.ResultBytes = 6
+
+	if out, err := c.nodes[0].eachResult(s, group); err != nil || string(out) != "[null,[]]" {
+		t.Fatal(string(out), err)
 	}
 }
