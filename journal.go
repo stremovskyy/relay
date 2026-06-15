@@ -87,8 +87,20 @@ func marshalState(value any, limit int, limitMessage string) ([]byte, error) {
 		return nil, errors.New(limitMessage)
 	}
 
+	// Keep status reads bounded even for large, highly compressible results.
+	var header []byte
+
+	if s, ok := value.(*runState); ok && len(raw) >= statusReadLimit {
+		var err error
+		header, err = s.statusHeader()
+		if err != nil {
+			return nil, err
+		}
+	}
+
 	if len(raw) >= compressAt {
 		var packed bytes.Buffer
+		packed.Write(header)
 		packed.WriteByte(zlibState)
 		if w.z == nil {
 			w.z, _ = zlib.NewWriterLevel(&packed, zlib.BestSpeed)
@@ -100,13 +112,13 @@ func marshalState(value any, limit int, limitMessage string) ([]byte, error) {
 		closeErr := w.z.Close()
 		w.z.Reset(io.Discard)
 
-		if err == nil && closeErr == nil && packed.Len() < len(raw) {
+		if err == nil && closeErr == nil && packed.Len() < len(header)+len(raw) {
 			return packed.Bytes(), nil
 		}
 	}
 
 	// An uncompressed record must not alias the next encoding.
-	return bytes.Clone(raw), nil
+	return append(header, raw...), nil
 }
 
 func (w *stateWriter) release() {

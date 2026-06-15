@@ -179,17 +179,23 @@ func (r Run[O]) Snapshot(ctx context.Context) (Snapshot, error) {
 	return r.node.Snapshot(ctx, r.Tenant, r.ID)
 }
 
-func (n *Node) Snapshot(ctx context.Context, tenant, id string) (Snapshot, error) {
+func (n *Node) readRun(ctx context.Context, tenant, id string) (*runState, uint64, error) {
 	if tenant == "" || len(id) != 64 {
-		return Snapshot{}, store.ErrNotFound
+		return nil, 0, store.ErrNotFound
 	}
 
 	row, err := n.cfg.Store.Get(ctx, n.key(tenant, id))
 	if err != nil {
-		return Snapshot{}, err
+		return nil, 0, err
 	}
 
 	s, err := n.decodeState(row)
+
+	return s, row.Revision, err
+}
+
+func (n *Node) Snapshot(ctx context.Context, tenant, id string) (Snapshot, error) {
+	s, _, err := n.readRun(ctx, tenant, id)
 	if err != nil {
 		return Snapshot{}, err
 	}

@@ -168,6 +168,21 @@ func TestEachPagesCancelSkipsFutureAndReversesCommitted(t *testing.T) {
 		t.Fatalf("snapshot=%s calls=%v undo=%v err=%v", snap.State, calls, undo, err)
 	}
 
+	status, err := r.Status(ctx)
+
+	if err != nil || status.State != Compensated || status.ItemsTotal != 3*eachWindow ||
+		status.ItemsCompleted != status.ItemsTotal {
+		t.Fatal("settled collection", status, err)
+	}
+
+	raw, err := r.ExportDiagnostics(ctx)
+	var report diagnosticReport
+
+	if err != nil || json.Unmarshal(raw, &report) != nil || report.Compensation.States[success] != len(calls) ||
+		report.Main.States[skipped] != 3*eachWindow-len(calls) {
+		t.Fatalf("recovery report %s: %v", raw, err)
+	}
+
 	slices.Reverse(calls)
 
 	if !slices.Equal(calls, undo) {
@@ -221,6 +236,15 @@ func TestEachPagesRemoteRejectionAndRecovery(t *testing.T) {
 	if err != nil || snap.State != Compensated || snap.Steps[itemID(parent, 1)].Code != "refused" ||
 		snap.Steps[itemID(parent, eachWindow)].State != string(success) {
 		t.Fatalf("state=%v steps=%v err=%v", snap.State, snap.Steps, err)
+	}
+
+	for _, n := range c.nodes {
+		status, err := n.Status(ctx, r.Tenant, r.ID)
+
+		if err != nil || status.State != Compensated || status.ItemsTotal != len(input) ||
+			status.ItemsCompleted != len(input) {
+			t.Fatalf("%s: status=%+v err=%v", n.Service(), status, err)
+		}
 	}
 
 	want := slices.Delete(input, 1, 2)

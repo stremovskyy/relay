@@ -18,6 +18,12 @@ func CheckConditionalRead(t *testing.T, ctx context.Context, s store.ChangeReade
 		t.Fatalf("missing record: %v", err)
 	}
 
+	prefix := s.(store.PrefixReader)
+
+	if _, err := prefix.GetPrefix(ctx, key, 2); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("missing prefix: %v", err)
+	}
+
 	payload := []byte{1, 0, 0xff}
 
 	if err := s.Update(ctx, key, func(tx store.Transaction) error {
@@ -27,6 +33,19 @@ func CheckConditionalRead(t *testing.T, ctx context.Context, s store.ChangeReade
 		return nil
 	}); err != nil {
 		t.Fatal(err)
+	}
+
+	for _, size := range []int{0, 2, 16} {
+		row, err := prefix.GetPrefix(ctx, key, size)
+
+		if err != nil || row.Key != key || row.Revision != 1 ||
+			!bytes.Equal(row.Data, payload[:min(len(payload), size)]) {
+			t.Fatalf("prefix length %d: %+v %v", size, row, err)
+		}
+
+		if len(row.Data) > 0 {
+			row.Data[0] = 42
+		}
 	}
 
 	row, err := s.GetIfChanged(ctx, key, 1)

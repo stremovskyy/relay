@@ -351,14 +351,19 @@ func controlOutcome(s *runState, t *taskState) outcome {
 func (n *Node) decodeState(row store.Record) (*runState, error) {
 	var s *runState
 
-	if err := unmarshalState(row.Data, n.cfg.MaxStateBytes, &s); err != nil {
+	_, data, err := splitStatus(row.Data)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := unmarshalState(data, n.cfg.MaxStateBytes, &s); err != nil {
 		return nil, err
 	}
 
 	bad := func() (*runState, error) { return nil, ErrCorruptState }
 
 	if s == nil || s.Schema != 2 || s.ID != row.Key.Run || s.Tenant != row.Key.Tenant ||
-		s.Tasks == nil || s.Outcomes == nil || s.Inbox == nil || s.Outbox == nil ||
+		!s.Snapshot.State.valid() || s.Tasks == nil || s.Outcomes == nil || s.Inbox == nil || s.Outbox == nil ||
 		!identifier.MatchString(s.Origin) || !digestPattern.MatchString(s.Manifest.Hash) {
 		return bad()
 	}

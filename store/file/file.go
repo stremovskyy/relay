@@ -125,6 +125,15 @@ func (s *Store) Get(ctx context.Context, key store.Key) (store.Record, error) {
 
 // GetIfChanged skips the payload copy for an unchanged revision.
 func (s *Store) GetIfChanged(ctx context.Context, key store.Key, revision uint64) (store.Record, error) {
+	return s.get(ctx, key, revision, -1)
+}
+
+// GetPrefix copies only the requested prefix of the record.
+func (s *Store) GetPrefix(ctx context.Context, key store.Key, limit int) (store.Record, error) {
+	return s.get(ctx, key, 0, max(limit, 0))
+}
+
+func (s *Store) get(ctx context.Context, key store.Key, revision uint64, limit int) (store.Record, error) {
 	if err := ctx.Err(); err != nil {
 		return store.Record{}, err
 	}
@@ -146,6 +155,10 @@ func (s *Store) GetIfChanged(ctx context.Context, key store.Key, revision uint64
 		r.Data = nil
 
 		return r, nil
+	}
+
+	if limit >= 0 && limit < len(r.Data) {
+		r.Data = r.Data[:limit]
 	}
 
 	return clone(r), nil

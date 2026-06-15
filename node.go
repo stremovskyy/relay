@@ -86,7 +86,7 @@ func New(c Config, services ...Service) (*Node, error) {
 }
 
 // NewClient creates a journal-backed client without business handlers or a broker
-// connection. Start/StartAtomic, Wait, Snapshot, Inspect, Signal and recovery
+// connection. Start/StartAtomic, Wait, Status, inspection, diagnostics, Signal and recovery
 // requests use the same writer database as the service runtime. A separate
 // Node created with New must serve that namespace/service to execute work and
 // deliver its outbox. Serve, Tick and Receive are deliberately disabled here.

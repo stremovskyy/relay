@@ -80,6 +80,13 @@ func (s *Store) Get(ctx context.Context, k store.Key) (store.Record, error) {
 	return s.get(ctx, k, selectRecord, keyArgs(k))
 }
 
+// GetPrefix keeps large result payloads out of status queries.
+func (s *Store) GetPrefix(ctx context.Context, k store.Key, limit int) (store.Record, error) {
+	const q = "SELECT revision, page_count, wake_at, SUBSTR(data,1,?)" + recordKey
+
+	return s.get(ctx, k, q, append([]any{max(limit, 0)}, keyArgs(k)...))
+}
+
 // GetIfChanged returns the current revision and omits Data when it matches
 // the caller's revision. A missing run still returns store.ErrNotFound.
 func (s *Store) GetIfChanged(ctx context.Context, k store.Key, revision uint64) (store.Record, error) {

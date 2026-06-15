@@ -2,6 +2,7 @@ package relay
 
 import (
 	"context"
+	"errors"
 )
 
 // Inspection exposes local execution diagnostics without business payloads,
@@ -25,17 +26,110 @@ type LocalStep struct {
 	Effects      map[string]string `json:"effects"`
 }
 
+// InspectOptions selects a zero-based range of local steps. Limit defaults
+// to 32 and cannot exceed 256. Set Revision from the previous page to
+// detect intervening commits. A zero revision accepts the latest record.
+type InspectOptions struct {
+	Offset   int
+	Limit    int
+	Revision uint64
+}
+
+var ErrInspectionChanged = errors.New("relay: journal changed during inspection")
+
+type InspectedStep struct {
+	ID string `json:"id"`
+
+	LocalStep
+}
+
+// InspectionPage contains local execution details in stable order.
+// NextOffset is zero at the end. Revision is local to this service.
+type InspectionPage struct {
+	Status        RunStatus       `json:"status"`
+	Service       string          `json:"service"`
+	Revision      uint64          `json:"revision"`
+	OutboxPending int             `json:"outbox_pending"`
+	InboxRecords  int             `json:"inbox_records"`
+	Total         int             `json:"total"`
+	NextOffset    int             `json:"next_offset,omitempty"`
+	Steps         []InspectedStep `json:"steps"`
+}
+
+func (r Run[O]) InspectPage(ctx context.Context, opts InspectOptions) (InspectionPage, error) {
+	if r.node == nil {
+		return InspectionPage{}, errors.New("relay: invalid run")
+	}
+
+	return r.node.InspectPage(ctx, r.Tenant, r.ID, opts)
+}
+
+// InspectPage reads only the history windows intersecting the requested range.
+// Roots (including compensations) sort by step ID, followed by their items
+// in input order. An offset at or past the end returns an empty page.
+func (n *Node) InspectPage(ctx context.Context, tenant, id string, opts InspectOptions) (InspectionPage, error) {
+	if opts.Offset < 0 || opts.Limit < 0 || opts.Limit > 256 {
+		return InspectionPage{}, errors.New("relay: invalid inspection range")
+	}
+
+	if opts.Limit == 0 {
+		opts.Limit = 32
+	}
+
+	s, rev, err := n.readRun(ctx, tenant, id)
+	if err != nil {
+		return InspectionPage{}, err
+	}
+
+	if opts.Revision != 0 && opts.Revision != rev {
+		return InspectionPage{}, ErrInspectionChanged
+	}
+
+	total := s.localStepCount()
+	start := min(opts.Offset, total)
+	count := min(opts.Limit, total-start)
+	page := InspectionPage{
+		Status: s.runStatus(), Service: n.cfg.Service, Revision: rev,
+		OutboxPending: len(s.Outbox), InboxRecords: len(s.Inbox), Total: total,
+		Steps: make([]InspectedStep, 0, count),
+	}
+
+	if start+count < total {
+		page.NextOffset = start + count
+	}
+
+	err = n.inspectRange(ctx, s, start, count, func(id string, step LocalStep) {
+		page.Steps = append(page.Steps, InspectedStep{ID: id, LocalStep: step})
+	})
+	if err != nil {
+		return InspectionPage{}, err
+	}
+
+	return page, nil
+}
+
+// Inspect returns the complete local history and the expanded step view.
 func (n *Node) Inspect(ctx context.Context, tenant, id string) (Inspection, error) {
-	row, err := n.cfg.Store.Get(ctx, n.key(tenant, id))
+	s, _, err := n.readRun(ctx, tenant, id)
 	if err != nil {
 		return Inspection{}, err
 	}
 
-	s, err := n.decodeState(row)
+	count := s.localStepCount()
+	view := Inspection{
+		Snapshot: s.snapshot(), Service: n.cfg.Service, OutboxPending: len(s.Outbox),
+		InboxRecords: len(s.Inbox), Steps: make(map[string]LocalStep, count),
+	}
+	view.Snapshot.Result = nil
+	err = n.inspectRange(ctx, s, 0, count, func(id string, step LocalStep) { view.Steps[id] = step })
 	if err != nil {
 		return Inspection{}, err
 	}
 
+	return view, nil
+}
+
+func (s *runState) localStepCount() int {
 	count := len(s.Tasks)
 
 	for _, t := range s.Tasks {
@@ -44,54 +138,81 @@ func (n *Node) Inspect(ctx context.Context, tenant, id string) (Inspection, erro
 		}
 	}
 
-	view := Inspection{
-		Snapshot:      s.snapshot(),
-		Service:       n.cfg.Service,
-		OutboxPending: len(s.Outbox),
-		InboxRecords:  len(s.Inbox),
-		Steps:         make(map[string]LocalStep, count),
-	}
-	// The result belongs to the business API, not diagnostics.
-	view.Snapshot.Result = nil
+	return count
+}
 
-	for id, t := range s.Tasks {
-		view.Steps[id] = inspectStep(t)
-	}
+func (n *Node) inspectRange(ctx context.Context, s *runState, offset, count int, visit func(string, LocalStep)) error {
+	key := n.key(s.Tenant, s.ID)
+	read := func(id uint64) ([]byte, error) { return n.cfg.Store.ReadPage(ctx, key, id) }
 
-	// Project diagnostics as we go. Archived inputs and outputs can be
-	// released after each page, even on very large collections.
-	read := func(id uint64) ([]byte, error) { return n.cfg.Store.ReadPage(ctx, row.Key, id) }
+	for _, id := range sortedTasks(s) {
+		if count == 0 {
+			break
+		}
 
-	for _, spec := range s.Manifest.Nodes {
-		t := s.Tasks[spec.ID]
+		t := s.Tasks[id]
 
-		if t == nil || t.Pages == nil {
+		if t.Parent != "" {
 			continue
+		}
+
+		items := len(t.Children)
+		done := 0
+
+		if t.Pages != nil {
+			items = t.Pages.Progress.Total
+			done = t.Pages.Progress.Done
+		}
+
+		if offset > items {
+			offset -= items + 1
+			continue
+		}
+
+		if offset == 0 {
+			visit(id, inspectStep(t))
+			count--
+		} else {
+			offset--
 		}
 
 		var page archivedPage
 
-		for i := range t.Pages.pageCount() {
-			if err := n.readHistory(read, t, i, &page); err != nil {
-				return Inspection{}, err
+		for i := offset; i < items && count > 0; i++ {
+			if err := ctx.Err(); err != nil {
+				return err
 			}
 
-			for j := range len(page.Outputs) + len(page.tasks) {
-				child := page.taskAt(t, j)
-				view.Steps[child.ID] = inspectStep(child)
+			switch {
+			case i < done:
+				if i == offset || i%eachWindow == 0 {
+					if err := n.readHistory(read, t, i/eachWindow, &page); err != nil {
+						return err
+					}
+				}
+
+				child := page.taskAt(t, i%eachWindow)
+				visit(child.ID, inspectStep(child))
+
+			case i-done < len(t.Children):
+				child := t.Children[i-done]
+				visit(child, inspectStep(s.Tasks[child]))
+
+			default:
+				st := t.Pages.Progress.status(i, t.After, t.Phase.terminal())
+				visit(
+					itemID(id, i),
+					LocalStep{Node: t.Node, Parent: id, State: st.State, Code: st.Code, Effects: map[string]string{}},
+				)
 			}
+
+			count--
 		}
 
-		for i := t.Pages.Progress.Done + len(t.Children); i < t.Pages.Progress.Total; i++ {
-			id := itemID(t.ID, i)
-			st := t.Pages.Progress.status(i, t.After, t.Phase.terminal())
-			view.Steps[id] = LocalStep{
-				Node: t.Node, Parent: t.ID, State: st.State, Code: st.Code, Effects: map[string]string{},
-			}
-		}
+		offset = 0
 	}
 
-	return view, nil
+	return nil
 }
 
 func inspectStep(t *taskState) LocalStep {

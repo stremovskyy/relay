@@ -54,6 +54,13 @@ type Store interface {
 	Due(context.Context, string, string, int) ([]Key, error)
 }
 
+// PrefixReader lets status queries fetch metadata and at most limit bytes
+// from the start of Data. The returned record may be incomplete and must
+// never be used in an update. Stores without this optimization use Get.
+type PrefixReader interface {
+	GetPrefix(context.Context, Key, int) (Record, error)
+}
+
 // ChangeReader optionally allows Wait to poll without copying an unchanged
 // record. GetIfChanged returns the current metadata with nil Data on a match.
 // A missing record still returns ErrNotFound.
