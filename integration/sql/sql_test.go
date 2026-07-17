@@ -17,35 +17,52 @@ import (
 	"github.com/stremovskyy/relay/store/sqlstore"
 )
 
+type database struct {
+	name, driver, env string
+	dialect           sqlstore.Dialect
+}
+
+var databases = []database{
+	{"mysql", "mysql", "MYSQL_DSN", sqlstore.MySQL},
+	{"postgres", "pgx", "POSTGRES_DSN", sqlstore.PostgreSQL},
+}
+
+func (tc database) open(t testing.TB) (*sql.DB, *sqlstore.Store) {
+	t.Helper()
+	dsn := os.Getenv(tc.env)
+
+	if dsn == "" {
+		t.Skip("set " + tc.env + " for real database integration")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	db, err := sql.Open(tc.driver, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() { db.Close() })
+
+	db.SetMaxOpenConns(16)
+	journal, err := sqlstore.New(db, tc.dialect)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	storetest.CreateSchema(t, ctx, db, "../../store/sqlstore/schema/"+tc.name+".sql")
+
+	return db, journal
+}
+
 func TestWriterLockAndRollback(t *testing.T) {
-	for _, tc := range []struct {
-		name, driver, env string
-		dialect           sqlstore.Dialect
-	}{{"mysql", "mysql", "MYSQL_DSN", sqlstore.MySQL}, {"postgres", "pgx", "POSTGRES_DSN", sqlstore.PostgreSQL}} {
+	for _, tc := range databases {
 		t.Run(tc.name, func(t *testing.T) {
-			dsn := os.Getenv(tc.env)
-
-			if dsn == "" {
-				t.Skip("set " + tc.env + " for real database integration")
-			}
-
-			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			_, journal := tc.open(t)
+			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 			defer cancel()
 
-			db, err := sql.Open(tc.driver, dsn)
-			if err != nil {
-				t.Fatal(err)
-			}
-
-			defer db.Close()
-
-			db.SetMaxOpenConns(16)
-			journal, err := sqlstore.New(db, tc.dialect)
-			if err != nil {
-				t.Fatal(err)
-			}
-
-			storetest.CreateSchema(t, ctx, db, "../../store/sqlstore/schema/"+tc.name+".sql")
 			key := store.Key{
 				Namespace: "integration" + time.Now().Format("20060102150405.000000000"),
 				Service:   "test",

@@ -28,16 +28,41 @@ func BenchmarkJournal(b *testing.B) {
 	benchmarkSizes(b, []int{1, 256})
 }
 
+var eachSizes = []int{256, 1024, 4096, 16384, 65536}
+
 // BenchmarkLargeEach executes one workflow per iteration, including Wait.
 func BenchmarkLargeEach(b *testing.B) {
-	benchmarkSizes(b, []int{256, 1024, 4096, 16384, 65536})
+	benchmarkSizes(b, eachSizes)
+}
+
+// BenchmarkSQLTransportEach runs the same local plan with a live SQL consumer.
+func BenchmarkSQLTransportEach(b *testing.B) {
+	for _, tc := range databases {
+		b.Run(tc.name, func(b *testing.B) {
+			for _, size := range eachSizes {
+				b.Run(strconv.Itoa(size), func(b *testing.B) {
+					benchmarkJournal(b, tc.worker(b, "bench-"+rand.Text(), "worker"), size)
+				})
+			}
+		})
+	}
 }
 
 func benchmarkSizes(b *testing.B, sizes []int) {
-	for _, backend := range []string{"memory", "file", "sqlite", "postgres", "mysql"} {
+	backends := []string{"memory", "file", "sqlite", "postgres", "mysql"}
+
+	for _, backend := range backends {
 		b.Run(backend, func(b *testing.B) {
 			for _, size := range sizes {
-				b.Run(strconv.Itoa(size), func(b *testing.B) { benchmarkJournal(b, openJournal(b, backend), size) })
+				b.Run(strconv.Itoa(size), func(b *testing.B) {
+					benchmarkJournal(b, relay.Config{
+						Namespace:         "bench-" + rand.Text(),
+						Service:           "worker",
+						Store:             openJournal(b, backend),
+						Transport:         transport.New(),
+						UnsafeDevelopment: true,
+					}, size)
+				})
 			}
 		})
 	}
@@ -97,23 +122,17 @@ func openJournal(b *testing.B, backend string) store.Store {
 	return s
 }
 
-func benchmarkJournal(b *testing.B, journal store.Store, size int) {
-	const service = "worker"
+func benchmarkJournal(b *testing.B, cfg relay.Config, size int) {
+	service := cfg.Service
 	op := relay.Op[int, int](service, "square", "v1", relay.ReadOnly())
 	w := relay.MustDefine("batch", "v1", func(b *relay.Builder, in relay.Ref[[]int]) relay.Plan[[]int] {
 		return relay.Plan[[]int]{Result: relay.Each(b, op, in)}
 	})
-	ns := "bench-" + rand.Text()
+	cfg.Definitions = []relay.Definition{w}
+	cfg.MaxFanout = max(size, 256)
+
 	n, err := relay.New(
-		relay.Config{
-			Namespace:         ns,
-			Service:           service,
-			Store:             journal,
-			Transport:         transport.New(),
-			UnsafeDevelopment: true,
-			Definitions:       []relay.Definition{w},
-			MaxFanout:         max(size, 256),
-		},
+		cfg,
 		relay.Provide(service, relay.Bind(op, func(_ relay.Call, v int) (int, error) { return v * v, nil })),
 	)
 	if err != nil {
@@ -165,7 +184,10 @@ func benchmarkJournal(b *testing.B, journal store.Store, size int) {
 		}
 
 		b.StopTimer()
-		rec, err := journal.Get(ctx, store.Key{Namespace: ns, Service: service, Tenant: run.Tenant, Run: run.ID})
+		rec, err := cfg.Store.Get(
+			ctx,
+			store.Key{Namespace: cfg.Namespace, Service: service, Tenant: run.Tenant, Run: run.ID},
+		)
 
 		if err != nil || rec.WakeAt != store.Idle {
 			b.Fatalf("journal not settled: %v", err)
