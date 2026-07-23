@@ -7,7 +7,6 @@ package file
 import (
 	"context"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -19,7 +18,7 @@ import (
 	"time"
 
 	"github.com/stremovskyy/relay/store"
-	"github.com/stremovskyy/relay/store/internal/pages"
+	"github.com/stremovskyy/relay/store/internal/records"
 	"github.com/stremovskyy/relay/store/internal/schedule"
 )
 
@@ -28,7 +27,7 @@ type Store struct {
 	path     string
 	lock     *os.File
 	dir      *os.File
-	records  map[store.Key]store.Record
+	records  records.Map
 	schedule schedule.Index
 	closed   bool
 }
@@ -52,7 +51,7 @@ func Open(path string) (*Store, error) {
 		return nil, err
 	}
 
-	s := &Store{path: path, lock: lock, records: map[store.Key]store.Record{}, schedule: make(schedule.Index)}
+	s := &Store{path: path, lock: lock, records: records.Map{}, schedule: make(schedule.Index)}
 	entries, err := os.ReadDir(path)
 	if err != nil {
 		_ = unlockDirectory(lock)
@@ -118,7 +117,6 @@ func pageName(key store.Key, id uint64) string {
 	return fmt.Sprintf("%s.%d.page", recordName(key), id)
 }
 
-func clone(r store.Record) store.Record { r.Data = append([]byte(nil), r.Data...); return r }
 func (s *Store) Get(ctx context.Context, key store.Key) (store.Record, error) {
 	return s.GetIfChanged(ctx, key, 0)
 }
@@ -145,23 +143,7 @@ func (s *Store) get(ctx context.Context, key store.Key, revision uint64, limit i
 		return store.Record{}, errors.New("relay/file: closed")
 	}
 
-	r, ok := s.records[key]
-
-	if !ok {
-		return r, store.ErrNotFound
-	}
-
-	if revision != 0 && r.Revision == revision {
-		r.Data = nil
-
-		return r, nil
-	}
-
-	if limit >= 0 && limit < len(r.Data) {
-		r.Data = r.Data[:limit]
-	}
-
-	return clone(r), nil
+	return s.records.Read(key, revision, limit)
 }
 
 func (s *Store) ReadPage(ctx context.Context, key store.Key, id uint64) ([]byte, error) {
@@ -193,17 +175,6 @@ func (s *Store) readPage(key store.Key, id uint64) ([]byte, error) {
 	return data, err
 }
 
-type transaction struct {
-	*pages.Batch
-
-	r   *store.Record
-	now time.Time
-}
-
-func (t transaction) Record() *store.Record { return t.r }
-func (t transaction) Now() time.Time        { return t.now }
-func (t transaction) SQL() (*sql.Tx, error) { return nil, store.ErrNoSQL }
-
 func (s *Store) Update(ctx context.Context, key store.Key, fn func(store.Transaction) error) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -216,26 +187,10 @@ func (s *Store) Update(ctx context.Context, key store.Key, fn func(store.Transac
 		return errors.New("relay/file: closed")
 	}
 
-	r := clone(s.records[key])
-	r.Key = key
-	revision := r.Revision
-
-	if err := ctx.Err(); err != nil {
+	load := func(id uint64) ([]byte, error) { return s.readPage(key, id) }
+	r, batch, err := s.records.Stage(ctx, key, time.Now(), load, fn)
+	if err != nil {
 		return err
-	}
-
-	batch := &pages.Batch{Count: r.PageCount, Load: func(id uint64) ([]byte, error) { return s.readPage(key, id) }}
-
-	if err := fn(transaction{batch, &r, time.Now().UTC()}); err != nil {
-		return err
-	}
-
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-
-	if r.Key != key {
-		return store.ErrIdentityChanged
 	}
 
 	for i, data := range batch.Pending {
@@ -255,8 +210,6 @@ func (s *Store) Update(ctx context.Context, key store.Key, fn func(store.Transac
 		return err
 	}
 
-	r.PageCount = batch.Total()
-	r.Revision = revision + 1
 	raw, err := json.Marshal(r)
 	if err != nil {
 		return err
@@ -266,7 +219,7 @@ func (s *Store) Update(ctx context.Context, key store.Key, fn func(store.Transac
 		return err
 	}
 
-	s.records[key] = clone(r) // rename may be visible even if directory fsync fails
+	s.records.Commit(r) // rename may be visible even if directory fsync fails
 	s.schedule.Set(key, r.WakeAt)
 
 	return s.dir.Sync()
@@ -358,4 +311,8 @@ func (s *Store) Close() error {
 	return errors.Join(s.dir.Close(), unlockDirectory(s.lock))
 }
 
-var _ store.Store = (*Store)(nil)
+var (
+	_ store.Store        = (*Store)(nil)
+	_ store.ChangeReader = (*Store)(nil)
+	_ store.PrefixReader = (*Store)(nil)
+)

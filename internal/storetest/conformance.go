@@ -10,17 +10,21 @@ import (
 	"github.com/stremovskyy/relay/store"
 )
 
+// Journal requires both read optimizations on the built-in stores under test.
+type Journal interface {
+	store.ChangeReader
+	store.PrefixReader
+}
+
 // CheckConditionalRead verifies revision checks on every shipped journal.
-func CheckConditionalRead(t *testing.T, ctx context.Context, s store.ChangeReader, key store.Key) {
+func CheckConditionalRead(t *testing.T, ctx context.Context, s Journal, key store.Key) {
 	t.Helper()
 
 	if _, err := s.GetIfChanged(ctx, key, 1); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("missing record: %v", err)
 	}
 
-	prefix := s.(store.PrefixReader)
-
-	if _, err := prefix.GetPrefix(ctx, key, 2); !errors.Is(err, store.ErrNotFound) {
+	if _, err := s.GetPrefix(ctx, key, 2); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("missing prefix: %v", err)
 	}
 
@@ -36,7 +40,7 @@ func CheckConditionalRead(t *testing.T, ctx context.Context, s store.ChangeReade
 	}
 
 	for _, size := range []int{0, 2, 16} {
-		row, err := prefix.GetPrefix(ctx, key, size)
+		row, err := s.GetPrefix(ctx, key, size)
 
 		if err != nil || row.Key != key || row.Revision != 1 ||
 			!bytes.Equal(row.Data, payload[:min(len(payload), size)]) {
@@ -141,7 +145,7 @@ func CheckPages(t *testing.T, ctx context.Context, s store.Store, key store.Key)
 	}
 }
 
-func Run(t *testing.T, factory func(*testing.T) store.Store) {
+func Run(t *testing.T, factory func(*testing.T) Journal) {
 	t.Helper()
 	key := store.Key{Namespace: "contract", Service: "worker", Tenant: "tenant", Run: "run"}
 
@@ -149,7 +153,7 @@ func Run(t *testing.T, factory func(*testing.T) store.Store) {
 		CheckPages(t, context.Background(), factory(t), key)
 	})
 	t.Run("unchanged-read", func(t *testing.T) {
-		CheckConditionalRead(t, context.Background(), factory(t).(store.ChangeReader), key)
+		CheckConditionalRead(t, context.Background(), factory(t), key)
 	})
 	t.Run("rollback", func(t *testing.T) {
 		s := factory(t)
@@ -244,6 +248,33 @@ func Run(t *testing.T, factory func(*testing.T) store.Store) {
 
 		if !errors.Is(err, context.Canceled) {
 			t.Fatal(err)
+		}
+	})
+	t.Run("cancel-during-update", func(t *testing.T) {
+		s := factory(t)
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+
+		calls := 0
+		err := s.Update(ctx, key, func(tx store.Transaction) error {
+			calls++
+			tx.Record().Data = []byte("discard")
+			tx.AppendPage([]byte("discard"))
+			cancel()
+
+			return nil
+		})
+
+		if !errors.Is(err, context.Canceled) || calls != 1 {
+			t.Fatalf("calls=%d err=%v", calls, err)
+		}
+
+		if _, err = s.Get(context.Background(), key); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("cancelled record visible: %v", err)
+		}
+
+		if _, err = s.ReadPage(context.Background(), key, 1); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("cancelled page visible: %v", err)
 		}
 	})
 	t.Run("due-isolation", func(t *testing.T) {

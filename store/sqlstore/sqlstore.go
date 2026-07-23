@@ -10,16 +10,18 @@ import (
 	"strings"
 	"time"
 
+	"github.com/stremovskyy/relay/internal/sqldialect"
 	"github.com/stremovskyy/relay/store"
 	"github.com/stremovskyy/relay/store/internal/pages"
+	"github.com/stremovskyy/relay/store/internal/records"
 )
 
-type Dialect string
+type Dialect = sqldialect.Dialect
 
 const (
-	MySQL      Dialect = "mysql"
-	PostgreSQL Dialect = "postgres"
-	SQLite     Dialect = "sqlite"
+	MySQL      = sqldialect.MySQL
+	PostgreSQL = sqldialect.PostgreSQL
+	SQLite     = sqldialect.SQLite
 )
 
 type Store struct {
@@ -147,18 +149,6 @@ func (s *Store) appendPages(ctx context.Context, tx *sql.Tx, k store.Key, b *pag
 	return nil
 }
 
-type transaction struct {
-	*pages.Batch
-
-	tx  *sql.Tx
-	r   *store.Record
-	now time.Time
-}
-
-func (t transaction) Record() *store.Record { return t.r }
-func (t transaction) Now() time.Time        { return t.now }
-func (t transaction) SQL() (*sql.Tx, error) { return t.tx, nil }
-
 func (s *Store) Update(ctx context.Context, k store.Key, fn func(store.Transaction) error) error {
 	isolation := sql.LevelReadCommitted
 
@@ -223,15 +213,7 @@ func (s *Store) Update(ctx context.Context, k store.Key, fn func(store.Transacti
 		Load:  func(id uint64) ([]byte, error) { return s.readPage(ctx, tx, k, id) },
 	}
 
-	if err = fn(transaction{batch, tx, &r, time.UnixMilli(ms).UTC()}); err != nil {
-		return err
-	}
-
-	if r.Key != k {
-		return store.ErrIdentityChanged
-	}
-
-	if err = ctx.Err(); err != nil {
+	if err = records.Apply(ctx, &r, batch, time.UnixMilli(ms), tx, fn); err != nil {
 		return err
 	}
 
@@ -240,7 +222,7 @@ func (s *Store) Update(ctx context.Context, k store.Key, fn func(store.Transacti
 	}
 
 	update := "UPDATE relay_state SET revision=?, page_count=?, wake_at=?, data=? WHERE namespace=? AND service=? AND tenant=? AND run_id=? AND revision=?"
-	args := []any{revision + 1, batch.Total(), r.WakeAt, r.Data}
+	args := []any{r.Revision, r.PageCount, r.WakeAt, r.Data}
 	args = append(args, keyArgs(k)...)
 	args = append(args, revision)
 	result, err := tx.ExecContext(ctx, s.query(update), args...)
@@ -314,4 +296,8 @@ func (s *Store) Check(ctx context.Context) error {
 	return nil
 }
 
-var _ store.Store = (*Store)(nil)
+var (
+	_ store.Store        = (*Store)(nil)
+	_ store.ChangeReader = (*Store)(nil)
+	_ store.PrefixReader = (*Store)(nil)
+)

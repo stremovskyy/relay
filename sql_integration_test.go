@@ -239,7 +239,7 @@ func TestStartAtomicRollsBackAndDoesNotPrepareIdempotentRetry(t *testing.T) {
 }
 
 func TestSQLStoreContract(t *testing.T) {
-	storetest.Run(t, func(t *testing.T) store.Store { _, journal := sqlDatabase(t); return journal })
+	storetest.Run(t, func(t *testing.T) storetest.Journal { _, journal := sqlDatabase(t); return journal })
 }
 
 func TestAtomicHandlerIgnoredManagedFailureRollsBack(t *testing.T) {

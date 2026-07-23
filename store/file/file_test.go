@@ -76,7 +76,7 @@ func TestRestartAndExclusiveLock(t *testing.T) {
 }
 
 func TestStoreContract(t *testing.T) {
-	storetest.Run(t, func(t *testing.T) store.Store {
+	storetest.Run(t, func(t *testing.T) storetest.Journal {
 		s, err := Open(t.TempDir())
 		if err != nil {
 			t.Fatal(err)

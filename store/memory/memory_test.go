@@ -11,7 +11,9 @@ import (
 	"github.com/stremovskyy/relay/store"
 )
 
-func TestStoreContract(t *testing.T) { storetest.Run(t, func(*testing.T) store.Store { return New() }) }
+func TestStoreContract(t *testing.T) {
+	storetest.Run(t, func(*testing.T) storetest.Journal { return New() })
+}
 
 func TestDueRescheduleRollbackAndStableOrder(t *testing.T) {
 	now := time.UnixMilli(10)
