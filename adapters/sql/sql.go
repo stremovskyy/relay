@@ -4,18 +4,22 @@ package sql
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
 	"errors"
 	"log/slog"
-	"regexp"
 	"time"
 
 	"github.com/stremovskyy/relay"
-	"github.com/stremovskyy/relay/store/sqlstore"
+	"github.com/stremovskyy/relay/internal/routing"
+	"github.com/stremovskyy/relay/internal/sqldialect"
 )
 
-var identity = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.-]{0,63}$`)
+type Dialect = sqldialect.Dialect
+
+const (
+	MySQL      = sqldialect.MySQL
+	PostgreSQL = sqldialect.PostgreSQL
+)
 
 type Config struct {
 	Namespace    string
@@ -25,42 +29,25 @@ type Config struct {
 }
 
 type Transport struct {
-	db  *sql.DB
-	cfg Config
-	q   queries
+	queue queue
+	cfg   Config
 }
 
-type queries struct {
-	publish, next, claim, remove, park string
+type delivery struct {
+	id, attempt int64
+	body        []byte
 }
 
-var mysql = queries{
-	publish: `INSERT INTO relay_messages (namespace,service,digest,body) VALUES (?,?,?,?)
-		ON DUPLICATE KEY UPDATE id=id`,
-	next: `SELECT id,attempt,body FROM relay_messages
-		WHERE namespace=? AND service=? AND available_at<=CURRENT_TIMESTAMP(3)
-		ORDER BY available_at,id LIMIT 1`,
-	claim: `UPDATE relay_messages SET attempt=attempt+1,
-		available_at=TIMESTAMPADD(MICROSECOND,?,CURRENT_TIMESTAMP(3)) WHERE id=? AND attempt=? AND available_at IS NOT NULL`,
-	remove: "DELETE FROM relay_messages WHERE id=? AND attempt=?",
-	park:   "UPDATE relay_messages SET available_at=NULL WHERE id=? AND attempt=?",
-}
-
-var postgres = queries{
-	publish: `INSERT INTO relay_messages (namespace,service,digest,body) VALUES ($1,$2,$3,$4)
-		ON CONFLICT (namespace,service,digest) DO NOTHING`,
-	next: `SELECT id,attempt,body FROM relay_messages
-		WHERE namespace=$1 AND service=$2 AND available_at<=CURRENT_TIMESTAMP
-		ORDER BY available_at,id LIMIT 1`,
-	claim: `UPDATE relay_messages SET attempt=attempt+1,
-		available_at=CURRENT_TIMESTAMP + $1::bigint * INTERVAL '1 microsecond' WHERE id=$2 AND attempt=$3 AND available_at IS NOT NULL`,
-	remove: "DELETE FROM relay_messages WHERE id=$1 AND attempt=$2",
-	park:   "UPDATE relay_messages SET available_at=NULL WHERE id=$1 AND attempt=$2",
+type queue interface {
+	publish(context.Context, string, []byte) error
+	claim(context.Context, string) (delivery, bool, error)
+	remove(context.Context, delivery) error
+	park(context.Context, delivery) error
 }
 
 // New configures a transport on a shared writer. It does not run DDL.
-func New(db *sql.DB, dialect sqlstore.Dialect, cfg Config) (*Transport, error) {
-	if db == nil || !identity.MatchString(cfg.Namespace) {
+func New(db *sql.DB, dialect Dialect, cfg Config) (*Transport, error) {
+	if db == nil || !routing.ValidIdentifier(cfg.Namespace) {
 		return nil, errors.New("relay/sql: database and namespace required")
 	}
 
@@ -76,35 +63,26 @@ func New(db *sql.DB, dialect sqlstore.Dialect, cfg Config) (*Transport, error) {
 		return nil, errors.New("relay/sql: invalid poll interval or lease")
 	}
 
-	t := &Transport{db: db, cfg: cfg}
-
-	switch dialect {
-	case sqlstore.MySQL:
-		t.q = mysql
-	case sqlstore.PostgreSQL:
-		t.q = postgres
-	default:
-		return nil, errors.New("relay/sql: unsupported dialect")
+	q, err := newQueue(db, dialect, cfg)
+	if err != nil {
+		return nil, err
 	}
 
-	return t, nil
+	return &Transport{queue: q, cfg: cfg}, nil
 }
 
 // Publish coalesces byte-identical pending envelopes without resetting a lease.
 // Once accepted, another copy can be queued to elicit a lost Relay ACK.
 func (t *Transport) Publish(ctx context.Context, service string, body []byte) error {
-	if !identity.MatchString(service) || len(body) == 0 {
+	if !routing.ValidIdentifier(service) || len(body) == 0 {
 		return errors.New("relay/sql: invalid destination or empty envelope")
 	}
 
-	hash := sha256.Sum256(body)
-	_, err := t.db.ExecContext(ctx, t.q.publish, t.cfg.Namespace, service, hash[:], body)
-
-	return err
+	return t.queue.publish(ctx, service, body)
 }
 
 func (t *Transport) Consume(ctx context.Context, service string, accept func(context.Context, []byte) error) error {
-	if !identity.MatchString(service) || accept == nil {
+	if !routing.ValidIdentifier(service) || accept == nil {
 		return errors.New("relay/sql: valid service and receiver required")
 	}
 
@@ -138,54 +116,36 @@ func (t *Transport) deliver(
 	service string,
 	accept func(context.Context, []byte) error,
 ) (bool, error) {
-	var id, attempt int64
-	var body []byte
-	err := t.db.QueryRowContext(ctx, t.q.next, t.cfg.Namespace, service).Scan(&id, &attempt, &body)
+	d, found, err := t.queue.claim(ctx, service)
 
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
-
-	if err != nil {
+	if err != nil || !found {
 		return false, err
 	}
 
-	// Competing replicas may read the same row. Only one can advance its
-	// attempt. Release the connection before accept uses the journal and
-	// publishes an ACK, even when the application shares a single pool.
-	result, err := t.db.ExecContext(ctx, t.q.claim, t.cfg.Lease.Microseconds(), id, attempt)
-	if err != nil {
-		return false, err
+	err = accept(ctx, d.body)
+	if err == nil {
+		return true, t.queue.remove(ctx, d)
 	}
 
-	rows, err := result.RowsAffected()
-
-	if err != nil || rows == 0 {
-		return true, err
+	if ctx.Err() != nil {
+		return false, ctx.Err()
 	}
 
-	finish := t.q.remove
-
-	if err := accept(ctx, body); err != nil {
-		if ctx.Err() != nil {
-			return false, ctx.Err()
-		}
-
-		if !errors.Is(err, relay.ErrUnauthorized) {
-			slog.WarnContext(ctx, "relay/sql: delivery deferred", "service", service, "id", id, "attempt", attempt+1)
-
-			return true, nil
-		}
-
+	if errors.Is(err, relay.ErrUnauthorized) {
 		// Keep rejected bytes for investigation without blocking the queue.
-		finish = t.q.park
-		slog.WarnContext(ctx, "relay/sql: unauthorized envelope parked", "service", service, "id", id)
+		if err := t.queue.park(ctx, d); err != nil {
+			return true, err
+		}
+
+		slog.WarnContext(ctx, "relay/sql: unauthorized envelope parked", "service", service, "id", d.id)
+
+		return true, nil
 	}
 
-	// A slow receiver cannot settle another replica's newer attempt.
-	_, err = t.db.ExecContext(ctx, finish, id, attempt+1)
+	// Leave the lease in place for a retry.
+	slog.WarnContext(ctx, "relay/sql: delivery deferred", "service", service, "id", d.id, "attempt", d.attempt)
 
-	return true, err
+	return true, nil
 }
 
 var _ relay.Transport = (*Transport)(nil)

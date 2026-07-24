@@ -17,22 +17,21 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/stremovskyy/relay"
 	"github.com/stremovskyy/relay/internal/storetest"
-	"github.com/stremovskyy/relay/store/sqlstore"
 )
 
 func TestConfiguration(t *testing.T) {
 	cfg := Config{Namespace: "orders"}
 
-	if _, err := New(nil, sqlstore.MySQL, cfg); err == nil {
+	if _, err := New(nil, MySQL, cfg); err == nil {
 		t.Fatal("missing database accepted")
 	}
 
-	if _, err := New(new(sql.DB), sqlstore.SQLite, cfg); err == nil {
+	if _, err := New(new(sql.DB), Dialect("sqlite"), cfg); err == nil {
 		t.Fatal("unsupported dialect accepted")
 	}
 
 	for _, bad := range []Config{{}, {Namespace: "a/b"}, {Namespace: "test", PollInterval: -1}, {Namespace: "test", Lease: time.Nanosecond}} {
-		if _, err := New(new(sql.DB), sqlstore.PostgreSQL, bad); err == nil {
+		if _, err := New(new(sql.DB), PostgreSQL, bad); err == nil {
 			t.Fatalf("accepted %+v", bad)
 		}
 	}
@@ -40,9 +39,9 @@ func TestConfiguration(t *testing.T) {
 
 func TestTransport(t *testing.T) {
 	for _, tc := range []struct {
-		dialect     sqlstore.Dialect
+		dialect     Dialect
 		driver, env string
-	}{{sqlstore.MySQL, "mysql", "MYSQL_DSN"}, {sqlstore.PostgreSQL, "pgx", "POSTGRES_DSN"}} {
+	}{{MySQL, "mysql", "MYSQL_DSN"}, {PostgreSQL, "pgx", "POSTGRES_DSN"}} {
 		t.Run(string(tc.dialect), func(t *testing.T) {
 			dsn := os.Getenv(tc.env)
 
@@ -181,10 +180,14 @@ func TestTransport(t *testing.T) {
 					t.Fatal(err)
 				}
 
-				var id, attempt int64
-				var body []byte
+				var id int64
+				query := "SELECT id FROM relay_messages WHERE namespace=?"
 
-				if err := db.QueryRowContext(ctx, q.q.next, q.cfg.Namespace, "worker").Scan(&id, &attempt, &body); err != nil {
+				if tc.dialect == PostgreSQL {
+					query = "SELECT id FROM relay_messages WHERE namespace=$1"
+				}
+
+				if err := db.QueryRowContext(ctx, query, q.cfg.Namespace).Scan(&id); err != nil {
 					t.Fatal(err)
 				}
 
@@ -226,7 +229,7 @@ func TestTransport(t *testing.T) {
 				var count int
 				query := "SELECT COUNT(*) FROM relay_messages WHERE namespace=? AND available_at IS NULL"
 
-				if tc.dialect == sqlstore.PostgreSQL {
+				if tc.dialect == PostgreSQL {
 					query = "SELECT COUNT(*) FROM relay_messages WHERE namespace=$1 AND available_at IS NULL"
 				}
 
