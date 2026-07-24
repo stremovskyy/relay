@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"regexp"
 	"sync/atomic"
 	"time"
 
@@ -17,8 +16,6 @@ import (
 )
 
 const TaskType = "relay.envelope.v1"
-
-var identity = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.-]{0,63}$`)
 
 type Config struct {
 	Namespace       string
@@ -60,7 +57,7 @@ func NewWithServer(client *aq.Client, server *aq.Server, cfg Config) (*Transport
 
 // Queue returns the broker queue for a service. Use it in native asynq.Config.
 func Queue(namespace, service string) (string, error) {
-	if !identity.MatchString(namespace) || !identity.MatchString(service) {
+	if !routing.ValidIdentifier(namespace) || !routing.ValidIdentifier(service) {
 		return "", errors.New("relay/asynq: invalid namespace or service")
 	}
 

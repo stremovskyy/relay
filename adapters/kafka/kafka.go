@@ -6,14 +6,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"regexp"
 
 	"github.com/stremovskyy/relay"
 	"github.com/stremovskyy/relay/internal/routing"
 	"github.com/twmb/franz-go/pkg/kgo"
 )
-
-var identity = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.-]{0,63}$`)
 
 type Config struct {
 	Namespace string
@@ -28,7 +25,7 @@ type Transport struct {
 }
 
 func New(cfg Config) (*Transport, error) {
-	if !identity.MatchString(cfg.Namespace) || len(cfg.Brokers) == 0 {
+	if !routing.ValidIdentifier(cfg.Namespace) || len(cfg.Brokers) == 0 {
 		return nil, errors.New("relay/kafka: namespace and brokers required")
 	}
 
@@ -44,7 +41,7 @@ func New(cfg Config) (*Transport, error) {
 
 // Topic returns the exact name to provision for a service.
 func Topic(namespace, service string) (string, error) {
-	if !identity.MatchString(namespace) || !identity.MatchString(service) {
+	if !routing.ValidIdentifier(namespace) || !routing.ValidIdentifier(service) {
 		return "", errors.New("relay/kafka: invalid namespace or service")
 	}
 
