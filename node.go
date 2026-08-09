@@ -4,15 +4,12 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	"github.com/stremovskyy/relay/security"
 	"github.com/stremovskyy/relay/store"
 )
 
@@ -46,29 +43,6 @@ func traceHeaders(in map[string]string) map[string]string {
 	return out
 }
 
-type Config struct {
-	Namespace         string
-	Service           string
-	Store             store.Store
-	Transport         Transport
-	Auth              security.Authenticator
-	UnsafeDevelopment bool
-	Definitions       []Definition
-	Logger            *slog.Logger
-	Observer          Observer
-	Propagation       Propagation
-	Concurrency       int
-	PollInterval      time.Duration
-	Lease             time.Duration
-	AttemptTimeout    time.Duration
-	RetryMin          time.Duration
-	RetryMax          time.Duration
-	MaxAttempts       int
-	MaxFanout         int
-	MaxMessageBytes   int
-	MaxStateBytes     int
-}
-
 type Node struct {
 	cfg         Config
 	bindings    map[string]*Binding
@@ -96,87 +70,8 @@ func NewClient(c Config) (*Node, error) {
 }
 
 func newNode(c Config, clientOnly bool, services ...Service) (*Node, error) {
-	if !identifier.MatchString(c.Namespace) || !identifier.MatchString(c.Service) {
-		return nil, errors.New("relay: valid Namespace and Service are required")
-	}
-
-	if nilLike(c.Store) {
-		return nil, errors.New("relay: Store is required")
-	}
-
-	if !clientOnly && nilLike(c.Transport) {
-		return nil, errors.New("relay: Transport is required")
-	}
-
-	if nilLike(c.Auth) {
-		c.Auth = nil
-	}
-
-	if nilLike(c.Observer) {
-		c.Observer = nil
-	}
-
-	if nilLike(c.Propagation) {
-		c.Propagation = nil
-	}
-
-	if c.Auth == nil && !c.UnsafeDevelopment && !clientOnly {
-		return nil, errors.New("relay: protocol authentication required (UnsafeDevelopment is tests-only)")
-	}
-
-	if c.Logger == nil {
-		c.Logger = slog.Default()
-	}
-
-	if c.Concurrency == 0 {
-		c.Concurrency = 8
-	}
-
-	if c.PollInterval == 0 {
-		c.PollInterval = 100 * time.Millisecond
-	}
-
-	if c.Lease == 0 {
-		c.Lease = 30 * time.Second
-	}
-
-	if c.AttemptTimeout == 0 {
-		c.AttemptTimeout = 20 * time.Second
-	}
-
-	if c.RetryMin == 0 {
-		c.RetryMin = time.Second
-	}
-
-	if c.RetryMax == 0 {
-		c.RetryMax = time.Minute
-	}
-
-	if c.MaxAttempts == 0 {
-		c.MaxAttempts = 100
-	}
-
-	if c.MaxFanout == 0 {
-		c.MaxFanout = 256
-	}
-
-	if c.MaxMessageBytes == 0 {
-		c.MaxMessageBytes = 4 << 20
-	}
-
-	if c.MaxStateBytes == 0 {
-		c.MaxStateBytes = 32 << 20
-	}
-
-	if c.Concurrency < 1 || c.Concurrency > 1024 || c.PollInterval <= 0 || c.Lease < 30*time.Millisecond ||
-		c.AttemptTimeout <= 0 ||
-		c.RetryMin <= 0 ||
-		c.RetryMax < c.RetryMin ||
-		c.MaxAttempts < 1 ||
-		c.MaxFanout < 1 ||
-		c.MaxMessageBytes < 1024 ||
-		c.MaxStateBytes < c.MaxMessageBytes {
-		return nil, errors.New("relay: invalid runtime limits")
+	if err := c.prepare(clientOnly); err != nil {
+		return nil, err
 	}
 
 	n := &Node{
@@ -188,87 +83,106 @@ func newNode(c Config, clientOnly bool, services ...Service) (*Node, error) {
 	}
 
 	for _, svc := range services {
-		if svc.invalid != "" {
-			return nil, fmt.Errorf("relay: %s: %s", svc.Name, svc.invalid)
-		}
-
-		if svc.Name != c.Service {
-			return nil, fmt.Errorf("relay: cannot bind service %s on %s", svc.Name, c.Service)
-		}
-
-		for _, b := range svc.Bindings {
-			if b.invalid != "" {
-				return nil, fmt.Errorf("relay: %s", b.invalid)
-			}
-
-			if b.spec.Service != c.Service {
-				return nil, errors.New("relay: binding service mismatch")
-			}
-
-			if b.spec.Atomic != (b.atomic != nil) || (!b.spec.Atomic && b.execute == nil) {
-				return nil, errors.New("relay: invalid binding mode")
-			}
-
-			if b.spec.Reversible != (b.undo != nil) {
-				return nil, fmt.Errorf("relay: compensation contract missing or unexpected: %s", b.spec.Key())
-			}
-
-			if _, ok := n.bindings[b.spec.Key()]; ok {
-				return nil, fmt.Errorf("relay: duplicate binding %s", b.spec.Key())
-			}
-
-			n.bindings[b.spec.Key()] = &b
+		if err := n.bindService(svc); err != nil {
+			return nil, err
 		}
 	}
 
+	if err := n.loadDefinitions(); err != nil {
+		return nil, err
+	}
+
+	return n, nil
+}
+
+func (n *Node) bindService(svc Service) error {
+	if svc.invalid != "" {
+		return fmt.Errorf("relay: %s: %s", svc.Name, svc.invalid)
+	}
+
+	if svc.Name != n.cfg.Service {
+		return fmt.Errorf("relay: cannot bind service %s on %s", svc.Name, n.cfg.Service)
+	}
+
+	for _, b := range svc.Bindings {
+		if b.invalid != "" {
+			return fmt.Errorf("relay: %s", b.invalid)
+		}
+
+		if b.spec.Service != n.cfg.Service {
+			return errors.New("relay: binding service mismatch")
+		}
+
+		if b.spec.Atomic != (b.atomic != nil) || (!b.spec.Atomic && b.execute == nil) {
+			return errors.New("relay: invalid binding mode")
+		}
+
+		if b.spec.Reversible != (b.undo != nil) {
+			return fmt.Errorf("relay: compensation contract missing or unexpected: %s", b.spec.Key())
+		}
+
+		if _, ok := n.bindings[b.spec.Key()]; ok {
+			return fmt.Errorf("relay: duplicate binding %s", b.spec.Key())
+		}
+
+		n.bindings[b.spec.Key()] = &b
+	}
+
+	return nil
+}
+
+func (n *Node) loadDefinitions() error {
 	identities := map[string]string{}
 
-	for _, d := range c.Definitions {
+	for _, d := range n.cfg.Definitions {
 		if nilLike(d) {
-			return nil, errors.New("relay: nil definition")
+			return errors.New("relay: nil definition")
 		}
 
 		m := cloneManifest(d.Definition())
 
 		if err := validateManifest(m); err != nil {
-			return nil, err
+			return err
 		}
 
-		hash := m.Hash
-		m.Hash = ""
-		raw, _ := json.Marshal(m)
-
-		if digest(raw) != hash {
-			return nil, errors.New("relay: invalid manifest hash")
+		hash, err := m.checksum()
+		if err != nil {
+			return err
 		}
 
-		m.Hash = hash
+		if hash != m.Hash {
+			return errors.New("relay: invalid manifest hash")
+		}
+
 		identity := m.Name + "@" + m.Version
 
 		if prior, ok := identities[identity]; ok && prior != hash {
-			return nil, errors.New("relay: same workflow version has conflicting plans")
+			return errors.New("relay: same workflow version has conflicting plans")
 		}
 
 		identities[identity] = hash
 
 		for _, s := range m.Nodes {
-			if s.Operation.Service == c.Service && !clientOnly {
-				b, ok := n.bindings[s.Operation.Key()]
+			if n.clientOnly || s.Operation.Service != n.cfg.Service {
+				continue
+			}
 
-				if !ok {
-					return nil, fmt.Errorf("relay: unbound local operation %s", s.Operation.Key())
-				}
+			key := s.Operation.Key()
+			b, ok := n.bindings[key]
 
-				if b.spec != s.Operation {
-					return nil, fmt.Errorf("relay: contract mismatch %s", s.Operation.Key())
-				}
+			if !ok {
+				return fmt.Errorf("relay: unbound local operation %s", key)
+			}
+
+			if b.spec != s.Operation {
+				return fmt.Errorf("relay: contract mismatch %s", key)
 			}
 		}
 
 		n.definitions[m.Hash] = m
 	}
 
-	return n, nil
+	return nil
 }
 
 func digest(b []byte) string { x := sha256.Sum256(b); return hex.EncodeToString(x[:]) }

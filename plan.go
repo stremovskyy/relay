@@ -1,8 +1,6 @@
 package relay
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,12 +8,11 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/stremovskyy/relay/internal/routing"
 )
 
-var (
-	digestPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	identifier    = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_.-]{0,63}$`)
-)
+var digestPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 type Expr struct {
 	Node     string          `json:"node,omitempty"`
@@ -222,22 +219,14 @@ func CallTask[I, O any](b *Builder, op Operation[I, O], in Value[I]) Ref[O] {
 		b.bad("plan already sealed")
 	}
 
-	if b.counts == nil {
-		b.counts = make(map[string]int)
-	}
-
-	key := op.spec.Key()
-	b.counts[key]++
 	var e Expr
 	if nilLike(in) {
 		b.bad("nil task input")
 	} else {
 		e = b.check(in.RelayRef())
 	}
-	id := fmt.Sprintf("%s#%d", key, b.counts[key])
-	b.nodes = append(b.nodes, NodeSpec{ID: id, Operation: op.spec, Input: e, Dependencies: dependencies(e)})
 
-	return Ref[O]{b, Expr{Node: id}}
+	return Ref[O]{b, b.addNode(op.spec, e, false)}
 }
 
 // Each seals the input collection before any child executes. Child IDs use the
@@ -259,16 +248,22 @@ func Each[I, O any](b *Builder, op Operation[I, O], in Value[[]I]) Ref[[]O] {
 
 	e := b.check(in.RelayRef())
 
+	return Ref[[]O]{b, b.addNode(op.spec, e, true)}
+}
+
+func (b *Builder) addNode(op OperationSpec, input Expr, each bool) Expr {
 	if b.counts == nil {
 		b.counts = make(map[string]int)
 	}
 
-	key := op.spec.Key()
+	key := op.Key()
 	b.counts[key]++
 	id := fmt.Sprintf("%s#%d", key, b.counts[key])
-	b.nodes = append(b.nodes, NodeSpec{ID: id, Operation: op.spec, Input: e, Dependencies: dependencies(e), Each: true})
+	b.nodes = append(b.nodes, NodeSpec{
+		ID: id, Operation: op, Input: input, Dependencies: dependencies(input), Each: each,
+	})
 
-	return Ref[[]O]{b, Expr{Node: id}}
+	return Expr{Node: id}
 }
 
 type Recovery string
@@ -300,6 +295,17 @@ type (
 )
 
 func (w Workflow[I, O]) Definition() Manifest { return cloneManifest(w.manifest) }
+
+func (m Manifest) checksum() (string, error) {
+	m.Hash = ""
+	raw, err := json.Marshal(m)
+	if err != nil {
+		return "", fmt.Errorf("%w: encode manifest: %w", ErrInvalidPlan, err)
+	}
+
+	return digest(raw), nil
+}
+
 func cloneManifest(m Manifest) Manifest {
 	b, _ := json.Marshal(m)
 	var out Manifest
@@ -417,9 +423,12 @@ func Define[I, O any](name, version string, build func(*Builder, Ref[I]) Plan[O]
 		return w, err
 	}
 
-	raw, _ := json.Marshal(m)
-	sum := sha256.Sum256(raw)
-	m.Hash = hex.EncodeToString(sum[:])
+	hash, err := m.checksum()
+	if err != nil {
+		return w, err
+	}
+
+	m.Hash = hash
 	w.manifest = m
 
 	return w, nil
@@ -516,7 +525,7 @@ func (m Manifest) services(mainOnly bool) []string {
 func validateManifest(m Manifest) error {
 	bad := func(f string, a ...any) error { return fmt.Errorf("%w: %s", ErrInvalidPlan, fmt.Sprintf(f, a...)) }
 
-	if m.Protocol != 1 || !identifier.MatchString(m.Name) || !identifier.MatchString(m.Version) {
+	if m.Protocol != 1 || !routing.ValidIdentifier(m.Name) || !routing.ValidIdentifier(m.Version) {
 		return bad("invalid workflow identity")
 	}
 
@@ -533,7 +542,8 @@ func validateManifest(m Manifest) error {
 
 		o := n.Operation
 
-		if !identifier.MatchString(o.Service) || !identifier.MatchString(o.Name) || !identifier.MatchString(o.Version) {
+		if !routing.ValidIdentifier(o.Service) || !routing.ValidIdentifier(o.Name) ||
+			!routing.ValidIdentifier(o.Version) {
 			return bad("invalid operation identity")
 		}
 

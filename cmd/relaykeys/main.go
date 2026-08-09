@@ -11,8 +11,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
+
+	"github.com/stremovskyy/relay/internal/routing"
 )
 
 func main() {
@@ -32,10 +33,9 @@ func run(dir, names string) error {
 	}
 
 	trusted := map[string]map[string]string{}
-	valid := regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.-]{0,63}$`)
 
 	for _, name := range strings.Split(names, ",") {
-		if !valid.MatchString(name) {
+		if !routing.ValidIdentifier(name) {
 			return fmt.Errorf("invalid service %q", name)
 		}
 

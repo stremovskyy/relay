@@ -102,3 +102,5 @@ func (h *HMAC) Verify(source string, body []byte, s Seal) error {
 
 	return nil
 }
+
+var _ Authenticator = (*HMAC)(nil)

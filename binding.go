@@ -159,7 +159,19 @@ func Bind[I, O any](op Operation[I, O], fn func(Call, I) (O, error)) Binding {
 		return Binding{invalid: "nil handler"}
 	}
 
-	return Binding{spec: op.spec, execute: func(call Call, raw json.RawMessage) (json.RawMessage, error) {
+	return Binding{spec: op.spec, execute: bindHandler(fn)}
+}
+
+func BindAtomic[I, O any](op Operation[I, O], fn func(Transaction, I) (O, error)) Binding {
+	if fn == nil {
+		return Binding{invalid: "nil atomic handler"}
+	}
+
+	return Binding{spec: op.spec, atomic: bindHandler(fn)}
+}
+
+func bindHandler[C, I, O any](fn func(C, I) (O, error)) func(C, json.RawMessage) (json.RawMessage, error) {
+	return func(call C, raw json.RawMessage) (json.RawMessage, error) {
 		in, err := decode[I](raw)
 		if err != nil {
 			return nil, Reject("invalid_input")
@@ -176,7 +188,7 @@ func Bind[I, O any](op Operation[I, O], fn func(Call, I) (O, error)) Binding {
 		}
 
 		return b, nil
-	}}
+	}
 }
 
 func WithCompensation[I, O any](b Binding, fn func(Call, Compensation[I, O]) (Unit, error)) Binding {
@@ -201,31 +213,6 @@ func WithCompensation[I, O any](b Binding, fn func(Call, Compensation[I, O]) (Un
 	}
 
 	return b
-}
-
-func BindAtomic[I, O any](op Operation[I, O], fn func(Transaction, I) (O, error)) Binding {
-	if fn == nil {
-		return Binding{invalid: "nil atomic handler"}
-	}
-
-	return Binding{spec: op.spec, atomic: func(tx Transaction, raw json.RawMessage) (json.RawMessage, error) {
-		in, err := decode[I](raw)
-		if err != nil {
-			return nil, Reject("invalid_input")
-		}
-
-		out, err := fn(tx, in)
-		if err != nil {
-			return nil, err
-		}
-
-		b, err := encode(out)
-		if err != nil {
-			return nil, Attention("invalid_output")
-		}
-
-		return b, nil
-	}}
 }
 
 type Service struct {

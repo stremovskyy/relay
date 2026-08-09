@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strconv"
 
+	"github.com/stremovskyy/relay/internal/routing"
 	"github.com/stremovskyy/relay/store"
 )
 
@@ -364,7 +365,7 @@ func (n *Node) decodeState(row store.Record) (*runState, error) {
 
 	if s == nil || s.Schema != 2 || s.ID != row.Key.Run || s.Tenant != row.Key.Tenant ||
 		!s.Snapshot.State.valid() || s.Tasks == nil || s.Outcomes == nil || s.Inbox == nil || s.Outbox == nil ||
-		!identifier.MatchString(s.Origin) || !digestPattern.MatchString(s.Manifest.Hash) {
+		!routing.ValidIdentifier(s.Origin) || !digestPattern.MatchString(s.Manifest.Hash) {
 		return bad()
 	}
 

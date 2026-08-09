@@ -7,6 +7,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/stremovskyy/relay/internal/routing"
 	"github.com/stremovskyy/relay/store"
 )
 
@@ -21,7 +22,7 @@ const (
 // Late callbacks are retained for explicit recovery with Resume.
 // Signals never automatically overwrite a definitive external effect result.
 func (n *Node) Signal(ctx context.Context, tenant, id, step, name, key string, value any) error {
-	if !identifier.MatchString(name) || key == "" || len(key) > 512 || !utf8.ValidString(key) {
+	if !routing.ValidIdentifier(name) || key == "" || len(key) > 512 || !utf8.ValidString(key) {
 		return errors.New("relay: invalid signal identity")
 	}
 
@@ -91,7 +92,7 @@ func await[O any](c Call, name string, timeout time.Duration) (O, error) {
 		return out, err
 	}
 
-	if !identifier.MatchString(name) || timeout <= 0 {
+	if !routing.ValidIdentifier(name) || timeout <= 0 {
 		return out, ErrInvalidCall
 	}
 

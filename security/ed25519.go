@@ -76,3 +76,5 @@ func (a *Ed25519) Verify(source string, body []byte, seal Seal) error {
 
 	return nil
 }
+
+var _ Authenticator = (*Ed25519)(nil)

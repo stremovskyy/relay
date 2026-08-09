@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"time"
 
+	"github.com/stremovskyy/relay/internal/routing"
 	"github.com/stremovskyy/relay/store"
 )
 
@@ -79,7 +80,7 @@ func performEffect[I, O any](c Call, name string, adapter Adapter[I, O], input I
 		return zero, err
 	}
 
-	if !identifier.MatchString(name) || nilLike(adapter) || window < 0 {
+	if !routing.ValidIdentifier(name) || nilLike(adapter) || window < 0 {
 		return zero, ErrInvalidCall
 	}
 

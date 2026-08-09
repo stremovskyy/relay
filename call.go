@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/stremovskyy/relay/internal/routing"
 	"github.com/stremovskyy/relay/store"
 )
 
@@ -226,7 +227,7 @@ func local[O any](c Call, name string, fn func(Transaction) (O, error)) (O, erro
 		return out, err
 	}
 
-	if !identifier.MatchString(name) || fn == nil {
+	if !routing.ValidIdentifier(name) || fn == nil {
 		return out, ErrInvalidCall
 	}
 

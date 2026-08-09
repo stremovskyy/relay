@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/stremovskyy/relay/internal/routing"
 	"github.com/stremovskyy/relay/security"
 	"github.com/stremovskyy/relay/store"
 )
@@ -117,8 +118,8 @@ func (n *Node) unpack(body []byte) (message, error) {
 	}
 
 	if m.Protocol != 1 || m.Namespace != n.cfg.Namespace || m.Target != n.cfg.Service ||
-		!identifier.MatchString(m.Source) ||
-		!identifier.MatchString(m.Origin) ||
+		!routing.ValidIdentifier(m.Source) ||
+		!routing.ValidIdentifier(m.Origin) ||
 		m.Tenant == "" ||
 		len(m.Tenant) > 128 ||
 		len(m.Run) != 64 ||
