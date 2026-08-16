@@ -1,4 +1,4 @@
-package services
+package gateway
 
 import (
 	"bytes"
@@ -122,7 +122,7 @@ func (p *HTTP[I, O]) request(ctx context.Context, method, key string, body []byt
 			return zero, relay.Unknown("provider_response_invalid", time.Second)
 		}
 
-		if v, ok := any(&zero).(interface{ Validate() error }); ok {
+		if v, ok := any(&zero).(relay.Validator); ok {
 			if err = v.Validate(); err != nil {
 				return zero, relay.Attention("provider_output_invalid")
 			}

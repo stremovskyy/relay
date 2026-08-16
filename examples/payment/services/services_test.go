@@ -1,4 +1,4 @@
-package services
+package services_test
 
 import (
 	"context"
@@ -11,6 +11,8 @@ import (
 
 	"github.com/stremovskyy/relay"
 	"github.com/stremovskyy/relay/examples/payment/contracts"
+	"github.com/stremovskyy/relay/examples/payment/gateway"
+	"github.com/stremovskyy/relay/examples/payment/services"
 	"github.com/stremovskyy/relay/store/memory"
 	bus "github.com/stremovskyy/relay/transport/memory"
 )
@@ -33,7 +35,7 @@ func TestConfirmationMismatchResumesWithLookup(t *testing.T) {
 
 				return out
 			}, func(client relay.EffectClient[contracts.Request, contracts.Charged]) relay.Service {
-				return contracts.BindBanker(&Banker{Acquirer: client})
+				return contracts.BindBanker(&services.Banker{Acquirer: client})
 			})
 	})
 	t.Run("receipts", func(t *testing.T) {
@@ -47,7 +49,7 @@ func TestConfirmationMismatchResumesWithLookup(t *testing.T) {
 					Currency:    in.Currency,
 				}
 			}, func(client relay.EffectClient[contracts.Charged, contracts.Completed]) relay.Service {
-				return contracts.BindReceipts(&Receipts{Fiscal: client})
+				return contracts.BindReceipts(&services.Receipts{Fiscal: client})
 			})
 	})
 }
@@ -85,7 +87,7 @@ func testConfirmation[I, O any](
 	}))
 	defer server.Close()
 
-	adapter, err := NewHTTP[I, O](server.URL, "test", &http.Client{Timeout: time.Second})
+	adapter, err := gateway.NewHTTP[I, O](server.URL, "test", &http.Client{Timeout: time.Second})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -9,7 +9,7 @@ import (
 	"github.com/stremovskyy/relay"
 	"github.com/stremovskyy/relay/examples/internal/local"
 	"github.com/stremovskyy/relay/examples/payment/contracts"
-	"github.com/stremovskyy/relay/examples/payment/services"
+	paymentworker "github.com/stremovskyy/relay/examples/payment/worker"
 )
 
 var (
@@ -36,7 +36,7 @@ func main() {
 		log.Fatal("choose -service banker, receipts or notifier, or use -client")
 	}
 
-	worker, err := services.BindGateway(*local.Service)
+	worker, err := paymentworker.Bind(*local.Service)
 	if err != nil {
 		log.Fatal(err)
 	}

@@ -1,70 +1,44 @@
-// Package services registers SQL-backed workspace resources. It does not
-// provision cloud buckets, deploy a search engine or submit external pushes.
+// Package services defines workspace operations and their persistence contracts.
 package services
 
 import (
-	"database/sql"
-	"errors"
-
 	"github.com/stremovskyy/relay"
 	"github.com/stremovskyy/relay/examples/workspace/contracts"
 )
 
-type Workspaces struct{}
+type WorkspaceStore interface {
+	CreateDraft(relay.Transaction, contracts.Draft, string) error
+	DiscardDraft(relay.Transaction, contracts.Draft) (bool, error)
+	ActivateDraft(relay.Transaction, contracts.Draft, contracts.Active) (bool, error)
+}
 
-func (*Workspaces) Draft(c relay.Call, in contracts.Request) (contracts.Draft, error) {
+type Workspaces struct{ Store WorkspaceStore }
+
+func (s *Workspaces) Draft(c relay.Call, in contracts.Request) (contracts.Draft, error) {
 	return relay.Local(c, "workspace.create", func(t relay.Transaction) (contracts.Draft, error) {
-		tx, err := t.SQL()
-		if err != nil {
-			return contracts.Draft{}, err
-		}
-
 		id := c.OperationKey("workspace")
-		_, err = tx.ExecContext(t.Context(), `INSERT INTO workspace_records
-            (tenant,id,resource_key,owner_id,name,state) VALUES (?,?,?,?,?,'PROVISIONING')`, c.Tenant(), id, id, in.OwnerID, in.Name)
+		draft := contracts.Draft{ID: id, OwnerID: in.OwnerID, ResourceKey: id}
 
-		return contracts.Draft{ID: id, OwnerID: in.OwnerID, ResourceKey: id}, err
+		return draft, s.Store.CreateDraft(t, draft, in.Name)
 	})
 }
 
-func (*Workspaces) Discard(
+func (s *Workspaces) Discard(
 	c relay.Call,
 	in relay.Compensation[contracts.Request, contracts.Draft],
 ) (relay.Unit, error) {
 	return relay.Local(c, "workspace.discard", func(t relay.Transaction) (relay.Unit, error) {
-		tx, err := t.SQL()
-		if err != nil {
-			return relay.Unit{}, err
-		}
+		ok, err := s.Store.DiscardDraft(t, in.Output)
 
-		var owner, state string
-		err = tx.QueryRowContext(t.Context(), "SELECT resource_key,state FROM workspace_records WHERE tenant=? AND id=? FOR UPDATE", c.Tenant(), in.Output.ID).
-			Scan(&owner, &state)
-
-		if errors.Is(err, sql.ErrNoRows) {
-			return relay.Unit{}, nil
-		}
-
-		if err != nil {
-			return relay.Unit{}, err
-		}
-
-		if owner != in.Output.ResourceKey || state != "PROVISIONING" {
+		if err == nil && !ok {
 			return relay.Unit{}, relay.Attention("workspace_cleanup_conflict")
 		}
-
-		_, err = tx.ExecContext(
-			t.Context(),
-			"DELETE FROM workspace_records WHERE tenant=? AND id=?",
-			c.Tenant(),
-			in.Output.ID,
-		)
 
 		return relay.Unit{}, err
 	})
 }
 
-func (*Workspaces) Activate(
+func (s *Workspaces) Activate(
 	t relay.Transaction,
 	draft contracts.Draft,
 	files contracts.Space,
@@ -74,138 +48,75 @@ func (*Workspaces) Activate(
 		return contracts.Active{}, relay.Reject("workspace_dependency_mismatch")
 	}
 
-	tx, err := t.SQL()
+	active := contracts.Active{ID: draft.ID, OwnerID: draft.OwnerID, StorageID: files.ID, IndexID: index.ID}
+	ok, err := s.Store.ActivateDraft(t, draft, active)
 	if err != nil {
 		return contracts.Active{}, err
 	}
 
-	result, err := tx.ExecContext(t.Context(), `UPDATE workspace_records SET state='ACTIVE',storage_id=?,index_id=?
-        WHERE tenant=? AND id=? AND resource_key=? AND state='PROVISIONING'`, files.ID, index.ID, t.Call.Tenant(), draft.ID, draft.ResourceKey)
-	if err != nil {
-		return contracts.Active{}, err
-	}
-
-	count, err := result.RowsAffected()
-	if err != nil {
-		return contracts.Active{}, err
-	}
-
-	if count != 1 {
+	if !ok {
 		return contracts.Active{}, relay.Attention("workspace_activation_conflict")
 	}
 
-	return contracts.Active{ID: draft.ID, OwnerID: draft.OwnerID, StorageID: files.ID, IndexID: index.ID}, nil
+	return active, nil
 }
 
-type Storage struct{}
+type ResourceStore interface {
+	Create(t relay.Transaction, workspaceID, id string) error
+	// DeleteOwned succeeds if already absent and returns false on an ownership conflict.
+	DeleteOwned(t relay.Transaction, id, owner string) (bool, error)
+}
 
-func (*Storage) Allocate(c relay.Call, workspaceID string) (contracts.Space, error) {
+type Storage struct{ Store ResourceStore }
+
+func (s *Storage) Allocate(c relay.Call, workspaceID string) (contracts.Space, error) {
 	return relay.Local(c, "storage.allocate", func(t relay.Transaction) (contracts.Space, error) {
-		tx, err := t.SQL()
-		if err != nil {
-			return contracts.Space{}, err
-		}
-
 		id := c.OperationKey("namespace")
-		_, err = tx.ExecContext(
-			t.Context(),
-			"INSERT INTO storage_namespaces (tenant,id,workspace_id,resource_key) VALUES (?,?,?,?)",
-			c.Tenant(),
-			id,
-			workspaceID,
-			id,
-		)
+		space := contracts.Space{ID: id, WorkspaceID: workspaceID, ResourceKey: id}
 
-		return contracts.Space{ID: id, WorkspaceID: workspaceID, ResourceKey: id}, err
+		return space, s.Store.Create(t, workspaceID, id)
 	})
 }
 
-func (*Storage) Release(c relay.Call, in relay.Compensation[string, contracts.Space]) (relay.Unit, error) {
-	return relay.Local(c, "storage.release", func(t relay.Transaction) (relay.Unit, error) {
-		return relay.Unit{}, deleteOwned(t, "storage_namespaces", in.Output.ID, in.Output.ResourceKey)
-	})
+func (s *Storage) Release(c relay.Call, in relay.Compensation[string, contracts.Space]) (relay.Unit, error) {
+	return deleteOwned(c, "storage.release", s.Store, in.Output.ID, in.Output.ResourceKey)
 }
 
-type Search struct{}
+type Search struct{ Store ResourceStore }
 
-func (*Search) CreateIndex(c relay.Call, workspaceID string) (contracts.Index, error) {
+func (s *Search) CreateIndex(c relay.Call, workspaceID string) (contracts.Index, error) {
 	return relay.Local(c, "search.register", func(t relay.Transaction) (contracts.Index, error) {
-		tx, err := t.SQL()
-		if err != nil {
-			return contracts.Index{}, err
-		}
-
 		id := c.OperationKey("index")
-		_, err = tx.ExecContext(
-			t.Context(),
-			"INSERT INTO search_indexes (tenant,id,workspace_id,resource_key) VALUES (?,?,?,?)",
-			c.Tenant(),
-			id,
-			workspaceID,
-			id,
-		)
+		index := contracts.Index{ID: id, WorkspaceID: workspaceID, ResourceKey: id}
 
-		return contracts.Index{ID: id, WorkspaceID: workspaceID, ResourceKey: id}, err
+		return index, s.Store.Create(t, workspaceID, id)
 	})
 }
 
-func (*Search) Drop(c relay.Call, in relay.Compensation[string, contracts.Index]) (relay.Unit, error) {
-	return relay.Local(c, "search.drop", func(t relay.Transaction) (relay.Unit, error) {
-		return relay.Unit{}, deleteOwned(t, "search_indexes", in.Output.ID, in.Output.ResourceKey)
-	})
+func (s *Search) Drop(c relay.Call, in relay.Compensation[string, contracts.Index]) (relay.Unit, error) {
+	return deleteOwned(c, "search.drop", s.Store, in.Output.ID, in.Output.ResourceKey)
 }
 
-// deleteOwned only accepts constant application table identifiers.
-func deleteOwned(t relay.Transaction, table, id, owner string) error {
-	if table != "storage_namespaces" && table != "search_indexes" {
-		return relay.Attention("invalid_resource_table")
-	}
+func deleteOwned(c relay.Call, step string, store ResourceStore, id, owner string) (relay.Unit, error) {
+	return relay.Local(c, step, func(t relay.Transaction) (relay.Unit, error) {
+		ok, err := store.DeleteOwned(t, id, owner)
 
-	tx, err := t.SQL()
-	if err != nil {
-		return err
-	}
-
-	var actual string
-	err = tx.QueryRowContext(t.Context(), "SELECT resource_key FROM "+table+" WHERE tenant=? AND id=? FOR UPDATE", t.Call.Tenant(), id).
-		Scan(&actual)
-
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
-	}
-
-	if err != nil {
-		return err
-	}
-
-	if actual != owner {
-		return relay.Attention("resource_ownership_conflict")
-	}
-
-	_, err = tx.ExecContext(t.Context(), "DELETE FROM "+table+" WHERE tenant=? AND id=?", t.Call.Tenant(), id)
-
-	return err
-}
-
-type Notifications struct{}
-
-func (*Notifications) Welcome(c relay.Call, in contracts.Active) (relay.Unit, error) {
-	return relay.Local(c, "notification.create", func(t relay.Transaction) (relay.Unit, error) {
-		tx, err := t.SQL()
-		if err != nil {
-			return relay.Unit{}, err
+		if err == nil && !ok {
+			return relay.Unit{}, relay.Attention("resource_ownership_conflict")
 		}
-
-		_, err = tx.ExecContext(
-			t.Context(),
-			"INSERT INTO workspace_notifications (tenant,id,user_id,workspace_id,body) VALUES (?,?,?,?,?)",
-			c.Tenant(),
-			c.OperationKey("welcome"),
-			in.OwnerID,
-			in.ID,
-			"Workspace is ready",
-		)
 
 		return relay.Unit{}, err
+	})
+}
+
+type NotificationStore interface {
+	Notify(t relay.Transaction, id string, workspace contracts.Active, body string) error
+}
+
+type Notifications struct{ Store NotificationStore }
+
+func (s *Notifications) Welcome(c relay.Call, in contracts.Active) (relay.Unit, error) {
+	return relay.Local(c, "notification.create", func(t relay.Transaction) (relay.Unit, error) {
+		return relay.Unit{}, s.Store.Notify(t, c.OperationKey("welcome"), in, "Workspace is ready")
 	})
 }

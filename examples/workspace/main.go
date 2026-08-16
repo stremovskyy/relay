@@ -8,6 +8,7 @@ import (
 	"github.com/stremovskyy/relay"
 	"github.com/stremovskyy/relay/examples/internal/local"
 	"github.com/stremovskyy/relay/examples/workspace/contracts"
+	"github.com/stremovskyy/relay/examples/workspace/mysql"
 	"github.com/stremovskyy/relay/examples/workspace/services"
 )
 
@@ -16,10 +17,10 @@ func main() {
 
 	local.RunOnce(
 		"workspace", contracts.Creation, create,
-		contracts.BindWorkspaces(&services.Workspaces{}),
-		contracts.BindStorage(&services.Storage{}),
-		contracts.BindSearch(&services.Search{}),
-		contracts.BindNotifications(&services.Notifications{}),
+		contracts.BindWorkspaces(&services.Workspaces{Store: mysql.Store{}}),
+		contracts.BindStorage(&services.Storage{Store: mysql.Namespaces()}),
+		contracts.BindSearch(&services.Search{Store: mysql.Indexes()}),
+		contracts.BindNotifications(&services.Notifications{Store: mysql.Store{}}),
 	)
 }
 

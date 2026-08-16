@@ -25,7 +25,7 @@ import (
 	"github.com/stremovskyy/relay"
 	relayasynq "github.com/stremovskyy/relay/adapters/asynq"
 	"github.com/stremovskyy/relay/examples/payment/contracts"
-	"github.com/stremovskyy/relay/examples/payment/services"
+	paymentworker "github.com/stremovskyy/relay/examples/payment/worker"
 	"github.com/stremovskyy/relay/security"
 	"github.com/stremovskyy/relay/store"
 	"github.com/stremovskyy/relay/store/sqlstore"
@@ -127,7 +127,7 @@ func run() error {
 		return err
 	}
 
-	svc, err := services.BindGateway(service)
+	svc, err := paymentworker.Bind(service)
 	if err != nil {
 		return err
 	}

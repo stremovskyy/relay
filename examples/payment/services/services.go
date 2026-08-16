@@ -2,7 +2,7 @@ package services
 
 import (
 	"context"
-	"reflect"
+	"slices"
 
 	"github.com/stremovskyy/relay"
 	"github.com/stremovskyy/relay/examples/payment/contracts"
@@ -49,7 +49,7 @@ func (s *Banker) Charge(call relay.Call, in contracts.Request) (contracts.Charge
 	return confirm(call, s.Acquirer, in, func(out contracts.Charged) error {
 		if out.PaymentID != in.PaymentID || out.CustomerID != in.CustomerID || out.AmountMinor != in.AmountMinor ||
 			out.Currency != in.Currency ||
-			!reflect.DeepEqual(out.Items, in.Items) {
+			!slices.Equal(out.Items, in.Items) {
 			return relay.Attention("payment_confirmation_mismatch")
 		}
 
