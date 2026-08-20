@@ -1,6 +1,7 @@
 package relay
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"sort"
@@ -136,6 +137,40 @@ func (t *taskState) validPages(count uint64, limit int) bool {
 	}
 
 	return t.Phase.terminal() && len(t.Children) == 0 && (t.Phase != success || g.Done == g.Total)
+}
+
+func (n *Node) openEach(s *runState, t *taskState, source Expr, now int64) error {
+	// Commas in nested values can overestimate the number of items.
+	hint := min(bytes.Count(t.Input, []byte(","))+1, len(t.Input)/4+1, n.cfg.MaxFanout)
+	items := make([]json.RawMessage, 0, hint)
+
+	if err := json.Unmarshal(t.Input, &items); err != nil {
+		n.finish(s, t, rejected, nil, &Failure{Kind: Rejected, Code: "invalid_fanout_input"}, now)
+
+		return nil
+	}
+
+	if len(items) > n.cfg.MaxFanout {
+		n.parkTask(s, t, "fanout_limit", now)
+
+		return nil
+	}
+
+	t.Started = true
+	t.Phase = grouping
+	t.Revision++
+
+	if err := n.startEach(s, t, items, now); err != nil {
+		return err
+	}
+
+	if t.Pages != nil && len(source.Path) == 0 {
+		s.releaseEachInput(source.Node)
+	}
+
+	n.progress(s, t, now)
+
+	return nil
 }
 
 func (n *Node) startEach(s *runState, t *taskState, items []json.RawMessage, now int64) error {

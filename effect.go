@@ -21,12 +21,16 @@ type Invocation struct {
 	Attempt        int
 	FirstAttemptAt time.Time
 }
+
+// Adapter executes an external operation and reconciles ambiguous outcomes by invocation key.
 type Adapter[I, O any] interface {
 	Execute(context.Context, Invocation, I) (O, error)
 	// Resolve may poll, return a confirmed result, or safely re-submit using
 	// the SAME key if the provider contract permits it. Never guess success.
 	Resolve(context.Context, Invocation, I) (O, error)
 }
+
+// AdapterFuncs implements Adapter using a pair of functions.
 type AdapterFuncs[I, O any] struct {
 	ExecuteFunc func(context.Context, Invocation, I) (O, error)
 	ResolveFunc func(context.Context, Invocation, I) (O, error)
@@ -52,6 +56,7 @@ func (a AdapterFuncs[I, O]) Resolve(ctx context.Context, k Invocation, in I) (O,
 	return a.ResolveFunc(ctx, k, in)
 }
 
+// EffectClient binds a stable effect name and execution window to a provider adapter.
 type EffectClient[I, O any] struct {
 	Name    string
 	Adapter Adapter[I, O]
@@ -61,10 +66,13 @@ type EffectClient[I, O any] struct {
 	MaximumExecuteAge time.Duration
 }
 
+// Do runs or reconciles the named effect inside the current call.
 func (e EffectClient[I, O]) Do(c Call, input I) (O, error) {
 	return doEffect(c, e.Name, e.Adapter, input, e.MaximumExecuteAge)
 }
 
+// Effect journals intent before execution and reuses a confirmed result on replay.
+// The adapter must reconcile unknown outcomes using the same invocation key.
 func Effect[I, O any](c Call, name string, adapter Adapter[I, O], input I) (O, error) {
 	return doEffect(c, name, adapter, input, 0)
 }

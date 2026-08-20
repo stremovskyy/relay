@@ -16,4 +16,5 @@
 // unjournaled I/O inside managed handlers is outside Relay's guarantees.
 package relay
 
+// Version identifies this source build without the leading v of a Go module tag.
 const Version = "0.1.0-rc.3"

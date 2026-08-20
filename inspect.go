@@ -56,9 +56,11 @@ type InspectionPage struct {
 	Steps         []InspectedStep `json:"steps"`
 }
 
+// InspectPage reads a bounded range of local step details. Pass the previous
+// revision to detect concurrent updates while paging.
 func (r Run[O]) InspectPage(ctx context.Context, opts InspectOptions) (InspectionPage, error) {
 	if r.node == nil {
-		return InspectionPage{}, errors.New("relay: invalid run")
+		return InspectionPage{}, ErrInvalidRun
 	}
 
 	return r.node.InspectPage(ctx, r.Tenant, r.ID, opts)

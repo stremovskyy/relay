@@ -9,6 +9,7 @@ import (
 	"github.com/stremovskyy/relay/store"
 )
 
+// Status describes the main workflow outcome independently of AfterSuccess work.
 type Status string
 
 const (
@@ -24,6 +25,7 @@ const (
 	RequiresAttention Status = "REQUIRES_ATTENTION"
 )
 
+// Terminal reports whether the main decision is final. RequiresAttention may be resumable.
 func (s Status) Terminal() bool {
 	return s == Succeeded || s == Failed || s == Cancelled || s == Compensated
 }
@@ -44,12 +46,15 @@ const (
 
 func (p phase) terminal() bool { return p == success || p == rejected || p == skipped }
 
+// StepStatus summarizes one projected step.
 type StepStatus struct {
 	State        string `json:"state"`
 	Attempt      int    `json:"attempt"`
 	Code         string `json:"code,omitempty"`
 	AfterSuccess bool   `json:"after_success,omitempty"`
 }
+
+// Snapshot contains the workflow projection. Its result and identifiers may be sensitive.
 type Snapshot struct {
 	ID                    string                `json:"id"`
 	Tenant                string                `json:"tenant"`

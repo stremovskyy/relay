@@ -11,6 +11,7 @@ var (
 	ErrInvalidPlan  = errors.New("relay: invalid plan")
 	ErrConflict     = errors.New("relay: idempotency conflict")
 	ErrFenced       = errors.New("relay: stale or expired execution")
+	ErrInvalidRun   = errors.New("relay: invalid run")
 	ErrInvalidCall  = errors.New("relay: invalid or closed call scope")
 	ErrUnauthorized = errors.New("relay: unauthorized message")
 	ErrUnsupported  = errors.New("relay: unsupported operation")

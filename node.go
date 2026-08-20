@@ -19,6 +19,8 @@ import (
 type Observer interface {
 	Attempt(context.Context, AttemptInfo) (context.Context, func(error))
 }
+
+// AttemptInfo describes one invocation for an Observer.
 type AttemptInfo struct {
 	Namespace, Service, Workflow, Version, Run, Step, Tenant string
 	Attempt                                                  int
@@ -43,6 +45,7 @@ func traceHeaders(in map[string]string) map[string]string {
 	return out
 }
 
+// Node hosts one service or a journal-only client. Construct it with New or NewClient.
 type Node struct {
 	cfg         Config
 	bindings    map[string]*Binding
@@ -55,6 +58,8 @@ type Node struct {
 	waiters map[store.Key]map[chan Snapshot]struct{}
 }
 
+// New validates the configuration, local bindings and allowed workflows.
+// Call Serve to start processing. The application owns the connections.
 func New(c Config, services ...Service) (*Node, error) {
 	return newNode(c, false, services...)
 }
@@ -189,6 +194,8 @@ func digest(b []byte) string { x := sha256.Sum256(b); return hex.EncodeToString(
 func (n *Node) key(tenant, id string) store.Key {
 	return store.Key{Namespace: n.cfg.Namespace, Service: n.cfg.Service, Tenant: tenant, Run: id}
 }
+
+// Service returns the configured local service name.
 func (n *Node) Service() string { return n.cfg.Service }
 
 func (n *Node) update(

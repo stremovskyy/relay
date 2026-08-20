@@ -10,27 +10,31 @@ import (
 	"github.com/stremovskyy/relay/store"
 )
 
+// Config identifies one service in a namespace. New and NewClient copy it.
+// Zero limits and durations select the defaults below.
 type Config struct {
 	Namespace         string
 	Service           string
-	Store             store.Store
-	Transport         Transport
-	Auth              security.Authenticator
-	UnsafeDevelopment bool
-	Definitions       []Definition
-	Logger            *slog.Logger
-	Observer          Observer
-	Propagation       Propagation
-	Concurrency       int
-	PollInterval      time.Duration
-	Lease             time.Duration
-	AttemptTimeout    time.Duration
-	RetryMin          time.Duration
-	RetryMax          time.Duration
-	MaxAttempts       int
-	MaxFanout         int
-	MaxMessageBytes   int
-	MaxStateBytes     int
+	Store             store.Store            // Shared writer journal for all replicas of this service.
+	Transport         Transport              // Required for workers.
+	Auth              security.Authenticator // Signs and verifies service messages.
+	UnsafeDevelopment bool                   // Permits unauthenticated workers in tests only.
+	Definitions       []Definition           // Include every version still accepting work.
+
+	Logger      *slog.Logger
+	Observer    Observer
+	Propagation Propagation
+
+	Concurrency     int           // Worker slots across runs, default 8.
+	PollInterval    time.Duration // Journal scan interval, default 100 ms.
+	Lease           time.Duration // Renewable ownership interval, default 30 s.
+	AttemptTimeout  time.Duration // Per-handler context timeout, default 20 s.
+	RetryMin        time.Duration // Initial backoff before jitter, default 1 s.
+	RetryMax        time.Duration // Maximum retry delay, default 1 min.
+	MaxAttempts     int           // Attempts per step before attention, default 100.
+	MaxFanout       int           // Total items per Each, default 256.
+	MaxMessageBytes int           // Envelope limit, default 4 MiB.
+	MaxStateBytes   int           // Journal record size limit, default 32 MiB.
 }
 
 func (c *Config) prepare(clientOnly bool) error {

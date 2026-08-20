@@ -440,7 +440,7 @@ func (n *Node) accept(s *runState, m message, now int64) error {
 	case "undo":
 		return n.acceptUndo(s, *m.Undo, now)
 	case "undo-result":
-		return n.acceptUndoResult(s, *m.Outcome, now)
+		s.acceptUndoResult(*m.Outcome)
 	}
 
 	return nil

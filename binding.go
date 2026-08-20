@@ -7,11 +7,15 @@ import (
 	"strings"
 )
 
+// Unit represents a successful operation with no result fields.
 type Unit struct{}
 
 type (
+	// Operation is a typed description shared by a plan and its handler.
 	Operation[I, O any] struct{ spec OperationSpec }
-	OperationSpec       struct {
+
+	// OperationSpec records the identity, schemas and execution mode of an operation.
+	OperationSpec struct {
 		Service    string `json:"service"`
 		Name       string `json:"name"`
 		Version    string `json:"version"`
@@ -23,7 +27,9 @@ type (
 	}
 )
 
+// Key returns the versioned service/name@version identity.
 func (s OperationSpec) Key() string { return s.Service + "/" + s.Name + "@" + s.Version }
+
 func typeName[T any]() string {
 	t := reflect.TypeFor[T]()
 	var b strings.Builder
@@ -82,6 +88,7 @@ func schemaName(t reflect.Type) string {
 	}
 }
 
+// Op declares an operation. Define checks the identity when building the plan.
 func Op[I, O any](service, name, version string, options ...OperationOption) Operation[I, O] {
 	s := OperationSpec{
 		Service:    service,
@@ -98,12 +105,20 @@ func Op[I, O any](service, name, version string, options ...OperationOption) Ope
 	return Operation[I, O]{s}
 }
 
+// OperationOption configures an operation at declaration time.
 type OperationOption func(*OperationSpec)
 
+// Reversible requires a matching compensation handler.
 func Reversible() OperationOption { return func(s *OperationSpec) { s.Reversible = true } }
-func ReadOnly() OperationOption   { return func(s *OperationSpec) { s.ReadOnly = true } }
-func Atomic() OperationOption     { return func(s *OperationSpec) { s.Atomic = true } }
 
+// ReadOnly declares that the operation has no mutable business effects.
+// Relay can batch read-only collection items and omit them from recovery.
+func ReadOnly() OperationOption { return func(s *OperationSpec) { s.ReadOnly = true } }
+
+// Atomic requires a handler bound with BindAtomic.
+func Atomic() OperationOption { return func(s *OperationSpec) { s.Atomic = true } }
+
+// Compensation carries the original input and confirmed output to an undo handler.
 type Compensation[I, O any] struct {
 	Input        I      `json:"input"`
 	Output       O      `json:"output"`
@@ -111,6 +126,7 @@ type Compensation[I, O any] struct {
 	Reason       string `json:"reason"`
 }
 
+// Binding connects a declared operation to its local implementation.
 type Binding struct {
 	invalid string
 	spec    OperationSpec
@@ -120,6 +136,7 @@ type Binding struct {
 	undo    func(Call, json.RawMessage) (json.RawMessage, error)
 }
 
+// Validator checks values before encoding and after decoding.
 type Validator interface{ Validate() error }
 
 func validateValue[T any](v T) error {
@@ -162,6 +179,8 @@ func Bind[I, O any](op Operation[I, O], fn func(Call, I) (O, error)) Binding {
 	return Binding{spec: op.spec, execute: bindHandler(fn)}
 }
 
+// BindAtomic binds a local SQL handler. Use only the supplied transaction.
+// Returning an error rolls back business changes and the successful result together.
 func BindAtomic[I, O any](op Operation[I, O], fn func(Transaction, I) (O, error)) Binding {
 	if fn == nil {
 		return Binding{invalid: "nil atomic handler"}
@@ -191,6 +210,7 @@ func bindHandler[C, I, O any](fn func(C, I) (O, error)) func(C, json.RawMessage)
 	}
 }
 
+// WithCompensation attaches a managed undo handler to a reversible binding.
 func WithCompensation[I, O any](b Binding, fn func(Call, Compensation[I, O]) (Unit, error)) Binding {
 	if fn == nil || b.spec.InputType != typeName[I]() || b.spec.OutputType != typeName[O]() {
 		b.invalid = "invalid compensation handler or types"
@@ -215,12 +235,14 @@ func WithCompensation[I, O any](b Binding, fn func(Call, Compensation[I, O]) (Un
 	return b
 }
 
+// Service groups the local bindings for one service identity.
 type Service struct {
 	Name     string
 	Bindings []Binding
 	invalid  string
 }
 
+// Provide declares the bindings that New validates for the local service.
 func Provide(name string, bindings ...Binding) Service {
 	return Service{Name: name, Bindings: bindings}
 }

@@ -14,6 +14,7 @@ import (
 
 var digestPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
+// Expr describes a symbolic input in a serialized plan.
 type Expr struct {
 	Node     string          `json:"node,omitempty"`
 	Path     []string        `json:"path,omitempty"`
@@ -22,13 +23,17 @@ type Expr struct {
 }
 
 type (
+	// Value represents a typed input to a plan operation.
 	Value[T any] interface{ RelayRef() Ref[T] }
-	Action       interface {
+
+	// Action identifies a step or expression owned by a plan builder.
+	Action interface {
 		relayAction() (*Builder, Expr)
 		relayType() reflect.Type
 	}
 )
 
+// Ref is a typed reference to a value that will be available during execution.
 type Ref[T any] struct {
 	builder *Builder
 	expr    Expr
@@ -38,6 +43,7 @@ func (r Ref[T]) relayType() reflect.Type       { return reflect.TypeFor[T]() }
 func (r Ref[T]) RelayRef() Ref[T]              { return r }
 func (r Ref[T]) relayAction() (*Builder, Expr) { return r.builder, r.expr }
 
+// Builder records the dependencies declared inside Define.
 type Builder struct {
 	nodes  []NodeSpec
 	counts map[string]int
@@ -121,6 +127,7 @@ func Field[I, O any](from Value[I], path ...string) Ref[O] {
 	return Ref[O]{r.builder, e}
 }
 
+// Const embeds a validated JSON value in the plan. Changing it changes the plan hash.
 func Const[T any](b *Builder, v T) Ref[T] {
 	if b == nil {
 		return Ref[T]{}
@@ -201,6 +208,7 @@ func Object[T any](b *Builder, fields map[string]Action) Ref[T] {
 	return Ref[T]{b, e}
 }
 
+// NodeSpec describes one step and its dependencies in a manifest.
 type NodeSpec struct {
 	ID           string        `json:"id"`
 	Operation    OperationSpec `json:"operation"`
@@ -210,6 +218,7 @@ type NodeSpec struct {
 	Each         bool          `json:"each,omitempty"`
 }
 
+// CallTask adds a single operation to the plan and returns a reference to its output.
 func CallTask[I, O any](b *Builder, op Operation[I, O], in Value[I]) Ref[O] {
 	if b == nil {
 		return Ref[O]{}
@@ -266,6 +275,7 @@ func (b *Builder) addNode(op OperationSpec, input Expr, each bool) Expr {
 	return Expr{Node: id}
 }
 
+// Recovery selects how the authority handles confirmed partial success.
 type Recovery string
 
 const (
@@ -273,11 +283,15 @@ const (
 	Compensate Recovery = "compensate"
 )
 
+// Plan selects the result, independent work after success and failure policy.
+// An empty OnFailure selects Manual.
 type Plan[O any] struct {
 	Result       Value[O]
 	AfterSuccess []Action
 	OnFailure    Recovery
 }
+
+// Manifest is the versioned graph shared by all participants. Hash covers its contents.
 type Manifest struct {
 	Protocol   int        `json:"protocol"`
 	Name       string     `json:"name"`
@@ -290,10 +304,14 @@ type Manifest struct {
 	Hash       string     `json:"hash"`
 }
 type (
+	// Workflow is a validated plan with typed input and output.
 	Workflow[I, O any] struct{ manifest Manifest }
-	Definition         interface{ Definition() Manifest }
+
+	// Definition lets a node register workflows with different input and output types.
+	Definition interface{ Definition() Manifest }
 )
 
+// Definition returns an independent copy of the workflow manifest.
 func (w Workflow[I, O]) Definition() Manifest { return cloneManifest(w.manifest) }
 
 func (m Manifest) checksum() (string, error) {
@@ -314,6 +332,8 @@ func cloneManifest(m Manifest) Manifest {
 	return out
 }
 
+// Define calls build synchronously and validates the resulting graph.
+// Build must declare dependencies without I/O or side effects.
 func Define[I, O any](name, version string, build func(*Builder, Ref[I]) Plan[O]) (Workflow[I, O], error) {
 	var w Workflow[I, O]
 
@@ -434,6 +454,7 @@ func Define[I, O any](name, version string, build func(*Builder, Ref[I]) Plan[O]
 	return w, nil
 }
 
+// MustDefine panics on invalid plans. Use it for static declarations.
 func MustDefine[I, O any](name, version string, build func(*Builder, Ref[I]) Plan[O]) Workflow[I, O] {
 	w, err := Define(name, version, build)
 	if err != nil {

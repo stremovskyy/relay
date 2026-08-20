@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
-	"errors"
 	"hash/crc32"
 	"strings"
 
@@ -28,7 +27,7 @@ type RunStatus struct {
 // Status reads the latest local projection without expanding collections.
 func (r Run[O]) Status(ctx context.Context) (RunStatus, error) {
 	if r.node == nil {
-		return RunStatus{}, errors.New("relay: invalid run")
+		return RunStatus{}, ErrInvalidRun
 	}
 
 	return r.node.Status(ctx, r.Tenant, r.ID)

@@ -3,7 +3,6 @@ package relay
 import (
 	"context"
 	"encoding/json"
-	"errors"
 )
 
 // ExportDiagnostics produces a bounded JSON report for sharing with support.
@@ -11,7 +10,7 @@ import (
 // authorization, review, storage and delivery.
 func (r Run[O]) ExportDiagnostics(ctx context.Context) ([]byte, error) {
 	if r.node == nil {
-		return nil, errors.New("relay: invalid run")
+		return nil, ErrInvalidRun
 	}
 
 	return r.node.ExportDiagnostics(ctx, r.Tenant, r.ID)

@@ -12,6 +12,8 @@ import (
 	"github.com/stremovskyy/relay/store"
 )
 
+// Key identifies a logical request within a namespace, initiating service and workflow name.
+// Reuse it with the same input when the outcome of Start is unknown.
 type Key struct {
 	Tenant string
 	Value  string
@@ -32,6 +34,7 @@ func (k Key) validate() error {
 	return nil
 }
 
+// Run is a typed handle returned by Start or Get. Its zero value returns ErrInvalidRun.
 type Run[O any] struct {
 	ID     string
 	Tenant string
@@ -169,11 +172,13 @@ func start[I, O any](
 	return Run[O]{ID: id, Tenant: key.Tenant, node: n}, nil
 }
 
+// Get constructs a handle without I/O. Use the original result type and an authorized tenant.
 func Get[O any](n *Node, tenant, id string) Run[O] { return Run[O]{ID: id, Tenant: tenant, node: n} }
 
+// Snapshot reads the full projection, including the business result when available.
 func (r Run[O]) Snapshot(ctx context.Context) (Snapshot, error) {
 	if r.node == nil {
-		return Snapshot{}, errors.New("relay: invalid run")
+		return Snapshot{}, ErrInvalidRun
 	}
 
 	return r.node.Snapshot(ctx, r.Tenant, r.ID)
@@ -194,6 +199,7 @@ func (n *Node) readRun(ctx context.Context, tenant, id string) (*runState, uint6
 	return s, row.Revision, err
 }
 
+// Snapshot reads the latest local projection and expands all projected collection items.
 func (n *Node) Snapshot(ctx context.Context, tenant, id string) (Snapshot, error) {
 	s, _, err := n.readRun(ctx, tenant, id)
 	if err != nil {
@@ -252,7 +258,7 @@ func (r Run[O]) Wait(ctx context.Context) (O, error) {
 	var zero O
 	n := r.node
 	if n == nil {
-		return zero, errors.New("relay: invalid run")
+		return zero, ErrInvalidRun
 	}
 
 	if r.Tenant == "" || len(r.ID) != 64 {
@@ -331,7 +337,7 @@ func (n *Node) wait(ctx context.Context, key store.Key) (Snapshot, error) {
 // for delivery, not cancelled. Observe the run until its decision is known.
 func (r Run[O]) Cancel(ctx context.Context) error {
 	if r.node == nil {
-		return ErrInvalidCall
+		return ErrInvalidRun
 	}
 
 	n := r.node
