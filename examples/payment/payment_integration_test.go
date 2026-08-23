@@ -88,6 +88,8 @@ func TestPaymentIntegration(t *testing.T) {
 		t.Fatalf("duplicate checkout created another run %q", replay.ID)
 	}
 
+	t.Log("The repeated checkout returned the same run ID.")
+
 	// Payment must finish even with the notifier offline.
 	worker("banker")
 	worker("receipts")
@@ -120,6 +122,8 @@ func TestPaymentIntegration(t *testing.T) {
 		t.Fatalf("expected pending notification, got %+v", main.Steps)
 	}
 
+	t.Logf("Recovered the charge after a lost response. Receipt %s is ready with the notifier offline.", got.ReceiptID)
+
 	worker("notifier")
 
 	for {
@@ -130,6 +134,8 @@ func TestPaymentIntegration(t *testing.T) {
 		}
 
 		if snap.Steps[after].State == "succeeded" {
+			t.Log("The notifier finished later. The payment result stayed the same.")
+
 			break
 		}
 

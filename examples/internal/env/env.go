@@ -148,7 +148,7 @@ func Require(names ...string) error {
 
 	if len(missing) > 0 {
 		return fmt.Errorf(
-			"missing configuration: %s; run make setup from the repository root, or set -env-file /path/to/.env",
+			"missing configuration: %s; from the repository root run 'make quickstart' for a temporary demo or 'make setup' before go run. Check for empty environment overrides",
 			strings.Join(missing, ", "),
 		)
 	}

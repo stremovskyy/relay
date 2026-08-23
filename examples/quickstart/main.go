@@ -24,8 +24,7 @@ func main() {
 }
 
 func greet(ctx context.Context, node *relay.Node, key relay.Key) error {
-	client := contracts.NewWelcomeClient(node, contracts.Welcome)
-	run, err := client.Welcome(ctx, key, contracts.Request{Name: *name})
+	run, err := relay.Start(ctx, node, contracts.Welcome, key, contracts.Request{Name: *name})
 	if err != nil {
 		return err
 	}
