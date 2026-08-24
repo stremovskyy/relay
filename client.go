@@ -83,9 +83,9 @@ func start[I, O any](
 		return run, err
 	}
 
-	m := w.Definition()
+	m, ok := n.definitions[w.manifest.Hash]
 
-	if _, ok := n.definitions[m.Hash]; !ok {
+	if !ok {
 		return run, fmt.Errorf("%w: workflow not allowed on this node", ErrUnsupported)
 	}
 
@@ -153,6 +153,7 @@ func start[I, O any](
 			for _, spec := range s.Manifest.Nodes {
 				if spec.Operation.Service == service && usesInput(spec.Input) {
 					needsInput = true
+					break
 				}
 			}
 

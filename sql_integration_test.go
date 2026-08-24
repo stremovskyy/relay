@@ -514,3 +514,57 @@ func TestStopAfterClaimPreventsNewSQLWork(t *testing.T) {
 		})
 	}
 }
+
+func TestLocalReplayAndTypeConflict(t *testing.T) {
+	ctx := context.Background()
+	_, journal := sqlDatabase(t)
+	op := Op[int, int]("worker", "save", "v1")
+	w := MustDefine("checkpoint", "v1", func(b *Builder, in Ref[int]) Plan[int] {
+		return Plan[int]{Result: CallTask(b, op, in)}
+	})
+	calls := 0
+	save := func(Transaction) (int, error) {
+		calls++
+
+		return 42, nil
+	}
+	handler := func(call Call, _ int) (int, error) {
+		for range 2 {
+			got, err := Local(call, "save", save)
+
+			if err != nil || got != 42 {
+				t.Errorf("local result = %d, err = %v", got, err)
+			}
+		}
+
+		// A changed result type must park the step even if the handler ignores the error.
+		_, _ = Local(call, "save", func(Transaction) (string, error) {
+			t.Error("conflicting callback ran")
+
+			return "", nil
+		})
+
+		return 42, nil
+	}
+	c := newCluster(t, []Definition{w}, Provide("worker", Bind(op, handler)))
+	n := c.nodes[0]
+	n.cfg.Store = journal
+	run, err := Start(ctx, n, w, Key{"tenant", "key"}, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	c.pump(t, 1)
+	s, err := run.Snapshot(ctx)
+
+	if err != nil || s.State != RequiresAttention || s.Code != "local_effect_state_conflict" {
+		t.Errorf("expected immediate attention for incompatible checkpoint, got %+v, err = %v", s, err)
+	}
+
+	// Start, claim, one local checkpoint and completion.
+	row, err := journal.Get(ctx, n.key(run.Tenant, run.ID))
+
+	if err != nil || calls != 1 || row.Revision != 4 {
+		t.Fatalf("calls = %d, revision = %d, err = %v", calls, row.Revision, err)
+	}
+}

@@ -88,10 +88,6 @@ func Await[O any](c Call, name string, timeout time.Duration) (O, error) {
 func await[O any](c Call, name string, timeout time.Duration) (O, error) {
 	var out O
 
-	if err := c.valid(); err != nil {
-		return out, err
-	}
-
 	if !routing.ValidIdentifier(name) || timeout <= 0 {
 		return out, ErrInvalidCall
 	}

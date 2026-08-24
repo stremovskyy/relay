@@ -402,3 +402,57 @@ func TestCancelBeforeAnyWorkQuiescesEveryParticipant(t *testing.T) {
 		t.Fatal("notified cancelled run")
 	}
 }
+
+func TestEffectReplayDoesNotRewriteJournal(t *testing.T) {
+	ctx := context.Background()
+	op := Op[int, int]("worker", "submit", "v1")
+	w := MustDefine("replay", "v1", func(b *Builder, in Ref[int]) Plan[int] {
+		return Plan[int]{Result: CallTask(b, op, in)}
+	})
+
+	for _, want := range []Status{Succeeded, Failed} {
+		t.Run(string(want), func(t *testing.T) {
+			calls := 0
+			provider := AdapterFuncs[int, int]{
+				ExecuteFunc: func(_ context.Context, _ Invocation, in int) (int, error) {
+					calls++
+
+					if want == Failed {
+						return 0, Reject("declined")
+					}
+
+					return in, nil
+				},
+			}
+			handler := func(call Call, in int) (int, error) {
+				if call.Attempt() == 1 {
+					_, _ = Effect(call, "submit", provider, in)
+
+					return 0, Retry("retry_step", time.Millisecond)
+				}
+
+				return Effect(call, "submit", provider, in)
+			}
+			c := newCluster(t, []Definition{w}, Provide("worker", Bind(op, handler)))
+			n := c.nodes[0]
+			run, err := Start(ctx, n, w, Key{"tenant", "key"}, 42)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			c.pump(t, 2)
+			s, err := run.Snapshot(ctx)
+
+			if err != nil || s.State != want || (want == Succeeded && string(s.Result) != "42") {
+				t.Fatalf("want %s, got %+v, err = %v", want, s, err)
+			}
+
+			// Start, two claims and completions, one intent and one provider outcome.
+			row, err := n.cfg.Store.Get(ctx, n.key(run.Tenant, run.ID))
+
+			if err != nil || calls != 1 || row.Revision != 7 {
+				t.Fatalf("calls = %d, revision = %d, err = %v", calls, row.Revision, err)
+			}
+		})
+	}
+}

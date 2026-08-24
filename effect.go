@@ -84,10 +84,6 @@ func doEffect[I, O any](c Call, name string, adapter Adapter[I, O], input I, win
 func performEffect[I, O any](c Call, name string, adapter Adapter[I, O], input I, window time.Duration) (O, error) {
 	var zero O
 
-	if err := c.valid(); err != nil {
-		return zero, err
-	}
-
 	if !routing.ValidIdentifier(name) || nilLike(adapter) || window < 0 {
 		return zero, ErrInvalidCall
 	}
@@ -102,9 +98,8 @@ func performEffect[I, O any](c Call, name string, adapter Adapter[I, O], input I
 	}
 
 	inputHash := digest(raw)
-	var mode string
-	var saved json.RawMessage
-	var existing *Failure
+	var cached *effectState
+	var execute bool
 	var inv Invocation
 	err = c.scope.node.update(c.Context(), c.scope.key, nil, func(s *runState, tx store.Transaction) error {
 		t, err := checkTask(s, c, tx.Now().UnixMilli())
@@ -132,26 +127,16 @@ func performEffect[I, O any](c Call, name string, adapter Adapter[I, O], input I
 			return Attention("effect_input_changed")
 		}
 
-		if e.Phase == "succeeded" {
-			saved = append(json.RawMessage(nil), e.Result...)
-			mode = "cached"
+		if e.Phase == "succeeded" || e.Phase == "rejected" {
+			cached = e
 
-			return nil
+			return errUnchanged
 		}
 
-		if e.Phase == "rejected" {
-			existing = e.Problem
-			mode = "rejected"
-
-			return nil
-		}
-
-		mode = "resolve"
 		// A Retry can mean idempotent replay is safe, even when an earlier
 		// request took effect. During recovery only reconcile that intent.
-		if e.Phase == "new" && !s.stopping(t) {
-			mode = "execute"
-
+		execute = e.Phase == "new" && !s.stopping(t)
+		if execute {
 			if window > 0 && tx.Now().UnixMilli()-e.BeganAt > window.Milliseconds() {
 				return Attention("idempotency_window_expired")
 			}
@@ -180,21 +165,21 @@ func performEffect[I, O any](c Call, name string, adapter Adapter[I, O], input I
 		return zero, err
 	}
 
-	if mode == "cached" {
-		return decode[O](saved)
-	}
-
-	if mode == "rejected" {
-		if existing == nil {
-			existing = &Failure{Kind: Rejected, Code: "effect_rejected"}
+	if cached != nil {
+		if cached.Phase == "succeeded" {
+			return decode[O](cached.Result)
 		}
 
-		return zero, existing
+		if cached.Problem == nil {
+			return zero, Reject("effect_rejected")
+		}
+
+		return zero, cached.Problem
 	}
 
 	var out O
 	var callErr error
-	if mode == "execute" {
+	if execute {
 		out, callErr = adapter.Execute(c.Context(), inv, input)
 	} else {
 		out, callErr = adapter.Resolve(c.Context(), inv, input)
