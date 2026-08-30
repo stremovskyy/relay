@@ -10,12 +10,14 @@ import (
 	"fmt"
 )
 
+// Seal identifies the algorithm and key used to sign a protocol message.
 type Seal struct {
 	Algorithm string `json:"algorithm"`
 	KeyID     string `json:"key_id"`
 	Signature string `json:"signature"`
 }
 
+// Authenticator signs outgoing messages and verifies the claimed source of incoming messages.
 type Authenticator interface {
 	Sign(source string, body []byte) (Seal, error)
 	Verify(source string, body []byte, seal Seal) error
@@ -33,9 +35,15 @@ type HMAC struct {
 	trusted map[string]map[string][]byte
 }
 
+// NewHMAC copies the signing secret and trusted secrets indexed by service and key ID.
+// Each key needs at least 32 bytes. Anyone holding a verification secret can also sign.
 func NewHMAC(service, keyID string, signing []byte, trusted map[string]map[string][]byte) (*HMAC, error) {
 	if service == "" || keyID == "" || len(signing) < 32 {
 		return nil, errors.New("relay/security: signing keys must have at least 32 bytes")
+	}
+
+	if expected, ok := trusted[service][keyID]; ok && !hmac.Equal(signing, expected) {
+		return nil, errors.New("relay/security: signing secret does not match trusted secret")
 	}
 
 	h := &HMAC{
@@ -61,7 +69,7 @@ func NewHMAC(service, keyID string, signing []byte, trusted map[string]map[strin
 		h.trusted[service] = make(map[string][]byte)
 	}
 
-	h.trusted[service][keyID] = append([]byte(nil), signing...)
+	h.trusted[service][keyID] = h.signing
 
 	return h, nil
 }

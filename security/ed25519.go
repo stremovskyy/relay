@@ -17,6 +17,7 @@ type Ed25519 struct {
 	trusted map[string]map[string]ed25519.PublicKey
 }
 
+// NewEd25519 copies the local signing key and public keys indexed by service and key ID.
 func NewEd25519(
 	service, keyID string,
 	private ed25519.PrivateKey,
@@ -24,6 +25,16 @@ func NewEd25519(
 ) (*Ed25519, error) {
 	if service == "" || keyID == "" || len(private) != ed25519.PrivateKeySize {
 		return nil, errors.New("relay/security: invalid Ed25519 signing identity")
+	}
+
+	if !private.Equal(ed25519.NewKeyFromSeed(private.Seed())) {
+		return nil, errors.New("relay/security: inconsistent Ed25519 private key")
+	}
+
+	public := private.Public().(ed25519.PublicKey)
+
+	if expected, ok := trusted[service][keyID]; ok && !public.Equal(expected) {
+		return nil, errors.New("relay/security: signing key does not match trusted public key")
 	}
 
 	a := &Ed25519{
@@ -49,7 +60,7 @@ func NewEd25519(
 		a.trusted[service] = map[string]ed25519.PublicKey{}
 	}
 
-	a.trusted[service][keyID] = append(ed25519.PublicKey(nil), private.Public().(ed25519.PublicKey)...)
+	a.trusted[service][keyID] = public
 
 	return a, nil
 }
