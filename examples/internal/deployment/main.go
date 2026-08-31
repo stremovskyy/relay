@@ -44,8 +44,9 @@ func run() error {
 	token := os.Getenv("API_TOKEN")
 	tenant := os.Getenv("RELAY_TENANT")
 
-	if dsn == "" || len(token) < 24 || tenant == "" {
-		return errors.New("DATABASE_DSN, RELAY_TENANT and API_TOKEN (24+ bytes) required")
+	if dsn == "" || len(token) < 24 || strings.ContainsAny(token, " \t\r\n") || strings.TrimSpace(tenant) == "" ||
+		len(tenant) > 128 || !utf8.ValidString(tenant) {
+		return errors.New("valid DATABASE_DSN, RELAY_TENANT and API_TOKEN (24+ bytes without whitespace) required")
 	}
 
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -167,7 +168,7 @@ func run() error {
 			var request contracts.Request
 
 			if err := decoder.Decode(&request); err != nil {
-				http.Error(w, "invalid JSON", 400)
+				http.Error(w, "invalid JSON", http.StatusBadRequest)
 
 				return
 			}
@@ -175,13 +176,13 @@ func run() error {
 			var extra any
 
 			if err := decoder.Decode(&extra); err != io.EOF {
-				http.Error(w, "one JSON document required", 400)
+				http.Error(w, "one JSON document required", http.StatusBadRequest)
 
 				return
 			}
 
 			if err := request.Validate(); err != nil {
-				http.Error(w, "invalid payment", 400)
+				http.Error(w, "invalid payment", http.StatusBadRequest)
 
 				return
 			}
@@ -189,18 +190,18 @@ func run() error {
 			operation, err := payments.Pay(r.Context(), relay.Key{Tenant: tenant, Value: key}, request)
 
 			if errors.Is(err, relay.ErrConflict) {
-				http.Error(w, "idempotency conflict", 409)
+				http.Error(w, "idempotency conflict", http.StatusConflict)
 
 				return
 			}
 
 			if err != nil {
-				http.Error(w, "acceptance unavailable", 503)
+				http.Error(w, "acceptance unavailable", http.StatusServiceUnavailable)
 
 				return
 			}
 
-			writeJSON(w, 202, map[string]string{"operation_id": operation.ID})
+			writeJSON(w, http.StatusAccepted, map[string]string{"operation_id": operation.ID})
 		})
 	}
 
@@ -214,48 +215,37 @@ func run() error {
 		}
 
 		if err != nil {
-			http.Error(w, "state unavailable", 503)
+			http.Error(w, "state unavailable", http.StatusServiceUnavailable)
 
 			return
 		}
 
-		writeJSON(w, 200, snap)
+		writeJSON(w, http.StatusOK, snap)
 	})
 	mux.HandleFunc("GET /ready", func(w http.ResponseWriter, r *http.Request) {
 		if err := db.PingContext(r.Context()); err != nil {
-			http.Error(w, "DB unavailable", 503)
+			http.Error(w, "DB unavailable", http.StatusServiceUnavailable)
 
 			return
 		}
 
 		if err := client.Ping(); err != nil {
-			http.Error(w, "Redis unavailable", 503)
+			http.Error(w, "Redis unavailable", http.StatusServiceUnavailable)
 
 			return
 		}
 
-		w.WriteHeader(204)
-	})
-	authenticated := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		actual, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-
-		if !ok || subtle.ConstantTimeCompare([]byte(actual), []byte(token)) != 1 {
-			http.Error(w, "unauthorized", 401)
-
-			return
-		}
-
-		mux.ServeHTTP(w, r)
+		w.WriteHeader(http.StatusNoContent)
 	})
 	addr := os.Getenv("HTTP_ADDR")
 
 	if addr == "" {
-		addr = ":8080"
+		addr = "127.0.0.1:8080"
 	}
 
 	server := &http.Server{
 		Addr:              addr,
-		Handler:           authenticated,
+		Handler:           authenticate(token, mux),
 		ReadHeaderTimeout: 3 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      10 * time.Second,
@@ -282,7 +272,10 @@ func run() error {
 	shutdown, stop := context.WithTimeout(context.Background(), 15*time.Second)
 	defer stop()
 
-	_ = server.Shutdown(shutdown)
+	if err := server.Shutdown(shutdown); err != nil {
+		_ = server.Close()
+		result = errors.Join(result, err)
+	}
 
 	if !nodeFinished {
 		if e := <-nodeDone; result == nil {
@@ -301,6 +294,23 @@ func run() error {
 	}
 
 	return result
+}
+
+func authenticate(token string, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		actual, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+
+		if len(r.Header.Values("Authorization")) != 1 || !ok ||
+			subtle.ConstantTimeCompare([]byte(actual), []byte(token)) != 1 {
+			w.Header().Set("WWW-Authenticate", "Bearer")
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+
+			return
+		}
+
+		next.ServeHTTP(w, r)
+	})
 }
 
 func writeJSON(w http.ResponseWriter, status int, value any) {
@@ -325,26 +335,25 @@ func loadAuth(service string) (security.Authenticator, error) {
 		return nil, err
 	}
 
-	var encoded map[string]map[string]string
+	var trusted map[string]map[string]ed25519.PublicKey
 
-	if err = json.Unmarshal(raw, &encoded); err != nil {
-		return nil, err
+	if err := json.Unmarshal(raw, &trusted); err != nil {
+		return nil, fmt.Errorf("decode trusted public keys: %w", err)
 	}
 
-	trusted := map[string]map[string]ed25519.PublicKey{}
+	for _, step := range contracts.Payment.Definition().Nodes {
+		peer := step.Operation.Service
 
-	for svc, ring := range encoded {
-		trusted[svc] = map[string]ed25519.PublicKey{}
-
-		for id, base64key := range ring {
-			decoded, e := base64.StdEncoding.DecodeString(base64key)
-			if e != nil {
-				return nil, fmt.Errorf("invalid public key %s", svc)
-			}
-
-			trusted[svc][id] = ed25519.PublicKey(decoded)
+		if len(trusted[peer]) == 0 {
+			return nil, fmt.Errorf("missing trusted public key for %s", peer)
 		}
 	}
 
-	return security.NewEd25519(service, "dev-1", ed25519.PrivateKey(private), trusted)
+	keyID := os.Getenv("RELAY_KEY_ID")
+
+	if keyID == "" || trusted[service][keyID] == nil {
+		return nil, errors.New("RELAY_KEY_ID must select a trusted key for this service")
+	}
+
+	return security.NewEd25519(service, keyID, ed25519.PrivateKey(private), trusted)
 }

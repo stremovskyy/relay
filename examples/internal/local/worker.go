@@ -67,7 +67,7 @@ func workers(
 	defer client.Close()
 
 	if err := client.Ping(); err != nil {
-		return fmt.Errorf("Redis connection failed: %w", err)
+		return fmt.Errorf("redis connection failed: %w", err)
 	}
 
 	// The local services share one HMAC key.
