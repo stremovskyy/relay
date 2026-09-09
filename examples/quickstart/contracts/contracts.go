@@ -1,4 +1,4 @@
-// Package contracts is the shared API, not either service implementation.
+// Package contracts defines the messages exchanged by the greeter and formatter.
 package contracts
 
 import (

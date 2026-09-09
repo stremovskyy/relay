@@ -1,5 +1,4 @@
 // Package memory provides a controllable in-process transport for tests.
-// No durability is promised by this transport; the application outbox is real.
 package memory
 
 import (
@@ -9,10 +8,13 @@ import (
 	"time"
 )
 
+// Packet contains an envelope and its destination service.
 type Packet struct {
 	Target string
 	Body   []byte
 }
+
+// Transport queues packets in process for tests of delivery and recovery.
 type Transport struct {
 	mu          sync.Mutex
 	packets     []Packet
@@ -21,6 +23,7 @@ type Transport struct {
 	filter func(Packet) (copies int, err error)
 }
 
+// New returns an empty transport with all destinations available.
 func New() *Transport { return &Transport{unavailable: map[string]bool{}} }
 
 // Filter can simulate acknowledged loss, duplicate publication, and failures.

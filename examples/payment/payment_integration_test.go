@@ -22,11 +22,8 @@ import (
 	"github.com/stremovskyy/relay/examples/payment/contracts"
 )
 
-// Only the external gateways are test doubles. Run the actual payment command
-// in separate processes so workers share only their configured MySQL and Redis.
+// Each worker runs in a separate process and talks to a loopback gateway.
 func TestPaymentIntegration(t *testing.T) {
-	// The CLI resolves the database and Redis settings as usual. The process
-	// environment overrides every provider URL and token before it starts.
 	t.Setenv("RELAY_NAMESPACE", "payment-test-"+rand.Text())
 	t.Setenv("RELAY_TENANT", "integration")
 	t.Setenv("RELAY_HMAC_KEY", rand.Text()+rand.Text())

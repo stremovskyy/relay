@@ -47,9 +47,9 @@ func Start[I, O any](ctx context.Context, n *Node, w Workflow[I, O], key Key, in
 	return start(ctx, n, w, key, input, nil)
 }
 
-// StartAtomic commits acceptance with application SQL on the SAME writer.
-// prepare runs only for a newly accepted key, never an idempotent retry.
-// It must do SQL only, using tx.SQL(); no remote calls or manual commit.
+// StartAtomic commits a new run and the SQL writes in prepare together.
+// Duplicate requests skip prepare. Use only tx.SQL() in the callback
+// and leave commit and rollback to Relay.
 func StartAtomic[I, O any](
 	ctx context.Context,
 	n *Node,
@@ -334,8 +334,8 @@ func (n *Node) wait(ctx context.Context, key store.Key) (Snapshot, error) {
 	}
 }
 
-// Cancel submits a durable REQUEST to the final authority. nil means accepted
-// for delivery, not cancelled. Observe the run until its decision is known.
+// Cancel records a cancellation request for the final service.
+// After a nil return, check [Run.Status] for the decision.
 func (r Run[O]) Cancel(ctx context.Context) error {
 	if r.node == nil {
 		return ErrInvalidRun
@@ -372,9 +372,9 @@ func (r Run[O]) Cancel(ctx context.Context) error {
 	})
 }
 
-// Resume retries a locally parked step without clearing results, uncertainty,
-// operation keys, or the compensation journal. Authorization belongs to the
-// application's operator API; Relay deliberately exposes no unauthenticated UI.
+// Resume retries a local step that needs attention. It preserves operation
+// keys, unresolved effects, saved results and compensation history.
+// The application must authorize the operator before calling Resume.
 func (n *Node) Resume(ctx context.Context, tenant, id, step string) error {
 	return n.update(ctx, n.key(tenant, id), nil, func(s *runState, tx store.Transaction) error {
 		t := s.Tasks[step]

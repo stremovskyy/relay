@@ -1,5 +1,5 @@
-// Package kafka provides acknowledged delivery, not global SQL/Kafka atomicity.
-// Provision service topics, replication and ACLs outside this library.
+// Package kafka delivers Relay envelopes over a topic per service.
+// The application provisions topics, replication and ACLs.
 package kafka
 
 import (
@@ -12,6 +12,7 @@ import (
 	"github.com/twmb/franz-go/pkg/kgo"
 )
 
+// Config selects the namespace, brokers and additional Kafka client options.
 type Config struct {
 	Namespace string
 	Brokers   []string
@@ -19,11 +20,14 @@ type Config struct {
 	// auto-commit and producer acknowledgement safety are controlled below.
 	Options []kgo.Opt
 }
+
+// Transport publishes Relay envelopes and consumes the topic for a service.
 type Transport struct {
 	cfg      Config
 	producer *kgo.Client
 }
 
+// New creates a producer. Call [Transport.Close] after the worker has stopped.
 func New(cfg Config) (*Transport, error) {
 	if !routing.ValidIdentifier(cfg.Namespace) || len(cfg.Brokers) == 0 {
 		return nil, errors.New("relay/kafka: namespace and brokers required")
@@ -134,6 +138,8 @@ func (t *Transport) Consume(ctx context.Context, service string, accept func(con
 
 	return nil
 }
+
+// Close releases the producer. The consumer is closed when Consume returns.
 func (t *Transport) Close() { t.producer.Close() }
 
 var _ relay.Transport = (*Transport)(nil)

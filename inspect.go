@@ -14,6 +14,8 @@ type Inspection struct {
 	InboxRecords  int                  `json:"inbox_records"`
 	Steps         map[string]LocalStep `json:"local_steps"`
 }
+
+// LocalStep describes one step on the serving node. Its identifiers and codes are private.
 type LocalStep struct {
 	Node         string            `json:"node"`
 	Parent       string            `json:"parent,omitempty"`
@@ -37,6 +39,7 @@ type InspectOptions struct {
 
 var ErrInspectionChanged = errors.New("relay: journal changed during inspection")
 
+// InspectedStep associates a step ID with its local execution details.
 type InspectedStep struct {
 	ID string `json:"id"`
 

@@ -1,5 +1,5 @@
-// Package sqlstore implements Relay's journal with database/sql. It intentionally
-// imports no database driver. Use the writer/primary connection, not a replica.
+// Package sqlstore implements the Relay journal with database/sql.
+// The application registers the driver and supplies a pool on the writer.
 package sqlstore
 
 import (
@@ -16,6 +16,7 @@ import (
 	"github.com/stremovskyy/relay/store/internal/records"
 )
 
+// Dialect selects the database syntax and clock used by the journal.
 type Dialect = sqldialect.Dialect
 
 const (
@@ -24,11 +25,13 @@ const (
 	SQLite     = sqldialect.SQLite
 )
 
+// Store persists run records and immutable pages on a SQL writer.
 type Store struct {
 	db      *sql.DB
 	dialect Dialect
 }
 
+// New wraps an application-owned writer pool. Provision the tables separately and use [Store.Check] to check the columns.
 func New(db *sql.DB, dialect Dialect) (*Store, error) {
 	if db == nil {
 		return nil, errors.New("relay/sqlstore: nil DB")

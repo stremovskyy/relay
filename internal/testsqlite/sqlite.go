@@ -1,8 +1,6 @@
 //go:build cgo && relay_sqlite_test
 
-// Package testsqlite is a deliberately tiny TEST-ONLY database/sql driver.
-// Do not use it in applications. It exists to validate SQL transactions in an
-// offline test environment. Production examples use maintained upstream drivers.
+// Package testsqlite provides a SQLite driver for Relay's transaction tests.
 package testsqlite
 
 /*

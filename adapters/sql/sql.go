@@ -14,6 +14,7 @@ import (
 	"github.com/stremovskyy/relay/internal/sqldialect"
 )
 
+// Dialect selects the MySQL or PostgreSQL implementation of the queue.
 type Dialect = sqldialect.Dialect
 
 const (
@@ -21,6 +22,7 @@ const (
 	PostgreSQL = sqldialect.PostgreSQL
 )
 
+// Config scopes delivery to a namespace. The default poll interval is 100 ms and the default lease is 30 seconds.
 type Config struct {
 	Namespace    string
 	PollInterval time.Duration
@@ -28,6 +30,7 @@ type Config struct {
 	Lease time.Duration
 }
 
+// Transport delivers Relay envelopes through a shared relay_messages table.
 type Transport struct {
 	queue queue
 	cfg   Config

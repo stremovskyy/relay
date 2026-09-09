@@ -1,6 +1,5 @@
 // Package asynq delivers Relay envelopes through github.com/hibiken/asynq.
-// The Asynq handler durably accepts an envelope; Relay executes business work
-// from its journal. Redis is a broker, not the business transaction journal.
+// The Asynq handler records each envelope in the journal for a Relay worker.
 package asynq
 
 import (
@@ -17,12 +16,15 @@ import (
 
 const TaskType = "relay.envelope.v1"
 
+// Config identifies the worker and sets the Asynq task timeout for envelope delivery.
+// DeliveryTimeout defaults to 15 seconds. Relay configures business attempt timeouts separately.
 type Config struct {
 	Namespace       string
 	Service         string
 	DeliveryTimeout time.Duration
 }
 
+// Transport publishes envelopes and runs the supplied Asynq server for one service.
 type Transport struct {
 	client   *aq.Client
 	server   *aq.Server
@@ -32,9 +34,8 @@ type Transport struct {
 
 // NewWithServer binds a native Asynq client and server to one Relay service.
 // Configure Redis/TLS, queue priorities, concurrency and logging with Asynq.
-// Node.Serve owns Start/Shutdown of the supplied server; do not also call Run
-// or Start. The caller owns the client and closes it after Node.Serve returns.
-// A supplied server is single-use, matching Asynq's lifecycle.
+// Node.Serve starts and stops the server. Supply a fresh server for
+// each worker and close the client after Node.Serve returns.
 func NewWithServer(client *aq.Client, server *aq.Server, cfg Config) (*Transport, error) {
 	if client == nil || server == nil {
 		return nil, errors.New("relay/asynq: native client and server required")
@@ -77,8 +78,8 @@ func (t *Transport) Publish(ctx context.Context, service string, body []byte) er
 	return err
 }
 
-// Handler acknowledges only after accept commits. Infrastructure errors retry;
-// an unauthenticated envelope is archived without repeated unauthorized work.
+// Handler acknowledges delivery after accept commits. Asynq retries
+// infrastructure errors and archives unauthorized envelopes.
 func Handler(accept func(context.Context, []byte) error) (aq.Handler, error) {
 	if accept == nil {
 		return nil, errors.New("relay/asynq: nil receiver")

@@ -31,7 +31,6 @@ func TestConfigAndTopicValidation(t *testing.T) {
 }
 
 // This test needs a disposable Kafka broker with automatic topic creation.
-// It tests transport acceptance/commit, NOT broker failover or exactly-once I/O.
 func TestKafkaTransportAcceptance(t *testing.T) {
 	brokers := os.Getenv("KAFKA_BROKERS")
 

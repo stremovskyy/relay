@@ -1,4 +1,4 @@
-// Package local provides the actual MySQL and Redis connections for the examples.
+// Package local connects example workers to MySQL and Redis.
 package local
 
 import (

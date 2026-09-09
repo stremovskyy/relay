@@ -32,8 +32,8 @@ type Record struct {
 	Data      []byte `json:"data"`
 }
 
-// Transaction callbacks execute once. Adapters must NOT transparently replay
-// callbacks: a callback may contain application SQL statements.
+// Transaction groups journal updates and application SQL. A store must
+// invoke the update callback at most once because it can write business rows.
 type Transaction interface {
 	Record() *Record
 	// Pages are immutable, numbered from 1 and scoped to this record.
@@ -44,6 +44,7 @@ type Transaction interface {
 	SQL() (*sql.Tx, error)
 }
 
+// Store serializes updates to a run and uses the same clock for due work and leases.
 type Store interface {
 	Get(context.Context, Key) (Record, error)
 	ReadPage(context.Context, Key, uint64) ([]byte, error)

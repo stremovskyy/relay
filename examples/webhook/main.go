@@ -53,7 +53,7 @@ func approve(ctx context.Context, node *relay.Node, key relay.Key) error {
 		return err
 	}
 
-	// A real webhook authenticates the sender first. Deliver the same event twice.
+	// Authenticate the sender before accepting an HTTP callback.
 	step := workflow.Definition().Nodes[0].ID
 
 	for range 2 {

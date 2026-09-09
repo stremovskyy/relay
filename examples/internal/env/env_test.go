@@ -203,9 +203,7 @@ func TestEnvMissingDiagnosticListsAllNames(t *testing.T) {
 	}
 }
 
-// This child runs a real compiled Go test binary from a nested working
-// directory, with no inherited configuration. It is a config test, not an
-// Asynq/MySQL integration test; the native smoke script covers those backends.
+// Start a child in a nested directory with no inherited configuration.
 func TestEnvFreshProcess(t *testing.T) {
 	if os.Getenv("RELAY_ENV_CHILD") == "1" {
 		if _, err := Load(""); err != nil {

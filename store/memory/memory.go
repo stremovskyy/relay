@@ -1,5 +1,4 @@
-// Package memory provides an in-process store for tests and demonstrations.
-// It is deliberately not a production persistence backend.
+// Package memory implements a volatile journal for tests.
 package memory
 
 import (
@@ -12,6 +11,7 @@ import (
 	"github.com/stremovskyy/relay/store/internal/schedule"
 )
 
+// Store keeps journal records and pages in memory for tests.
 type Store struct {
 	mu       sync.Mutex
 	records  records.Map
@@ -21,7 +21,10 @@ type Store struct {
 	clock func() time.Time
 }
 
+// New returns an empty journal using the system clock.
 func New() *Store { return WithClock(time.Now) }
+
+// WithClock returns an empty journal with a controllable clock for deadlines and leases.
 func WithClock(clock func() time.Time) *Store {
 	if clock == nil {
 		clock = time.Now

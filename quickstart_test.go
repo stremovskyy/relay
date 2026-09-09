@@ -32,7 +32,7 @@ func TestQuickstart(t *testing.T) {
 		}),
 		relay.Bind(render, func(call relay.Call, total int) (string, error) {
 			if call.Attempt() == 1 {
-				t.Log("Template busy. Retry just this step.")
+				t.Log("Template busy, retrying render")
 
 				return "", relay.Retry("template_busy", time.Millisecond)
 			}
@@ -67,14 +67,13 @@ func TestQuickstart(t *testing.T) {
 	steps := quote.Definition().Nodes
 	priced := snapshot.Steps[steps[0].ID].Attempt
 	rendered := snapshot.Steps[steps[1].ID].Attempt
-	t.Logf("Attempts recorded in the journal: price=%d render=%d", priced, rendered)
+	t.Logf("Attempts: price=%d render=%d", priced, rendered)
 
 	if priced != 1 || rendered != 2 {
 		t.Fatal("expected only rendering to retry")
 	}
 }
 
-// The in-memory journal and queue are only for this test.
 func testWorker(t *testing.T, ctx context.Context, flow relay.Definition, service relay.Service) *relay.Node {
 	t.Helper()
 	node, err := relay.New(relay.Config{

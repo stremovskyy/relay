@@ -19,6 +19,7 @@ var (
 	ErrCorruptState = errors.New("relay: invalid persisted state")
 )
 
+// ErrorKind describes how Relay should handle a failure.
 type ErrorKind string
 
 const (
@@ -29,8 +30,8 @@ const (
 	NeedsAttention ErrorKind = "attention"
 )
 
-// Failure deliberately separates a public code from the unpersisted cause.
-// A code must not contain credentials, PII, or a provider's raw response body.
+// Failure records a retry decision and code. The cause stays in memory.
+// Keep credentials, personal data and raw provider responses out of Code.
 type Failure struct {
 	Kind  ErrorKind     `json:"kind"`
 	Code  string        `json:"code"`
@@ -41,22 +42,26 @@ type Failure struct {
 func (f *Failure) Error() string { return fmt.Sprintf("relay: %s (%s)", f.Kind, f.Code) }
 func (f *Failure) Unwrap() error { return f.cause }
 
-// Retry asserts that another execute attempt is safe: the operation definitely
-// did not happen, or the adapter provides an adequate idempotency guarantee.
+// Retry permits another attempt. Use it only if the operation had no
+// effect or the provider guarantees idempotency.
 func Retry(code string, delay time.Duration) error {
 	return &Failure{Kind: Retryable, Code: code, Delay: delay}
 }
 
-// Reject asserts a definitive business refusal, not a timeout or ambiguous I/O.
+// Reject records a confirmed refusal. Use [Unknown] after a timeout.
 func Reject(code string) error { return &Failure{Kind: Rejected, Code: code} }
 
+// Unknown marks an uncertain external outcome. Relay must resolve the original operation before retrying it.
 func Unknown(code string, delay time.Duration) error {
 	return &Failure{Kind: Uncertain, Code: code, Delay: delay}
 }
 
+// Awaiting reports that the provider is still processing the original operation.
 func Awaiting(code string, delay time.Duration) error {
 	return &Failure{Kind: Pending, Code: code, Delay: delay}
 }
+
+// Attention pauses automatic retries until the cause is reviewed.
 func Attention(code string) error { return &Failure{Kind: NeedsAttention, Code: code} }
 
 func failure(err error, fallback ErrorKind) *Failure {
@@ -92,8 +97,8 @@ func failure(err error, fallback ErrorKind) *Failure {
 	return &Failure{Kind: fallback, Code: "unclassified_error"}
 }
 
-// RunError describes a known non-successful business outcome. An attention
-// state may still be resumable; it does not assert that effects were undone.
+// RunError reports a failed, cancelled or compensated run, or one that
+// needs attention. A step that needs attention may still be resumed.
 type RunError struct {
 	ID    string
 	State Status

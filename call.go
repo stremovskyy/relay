@@ -26,8 +26,8 @@ type callScope struct {
 	info          AttemptInfo
 }
 
-// Call is a runtime-created, non-ambient capability. A zero value, a scope used
-// after its handler returns, or a fenced attempt cannot mutate the journal.
+// Call identifies one handler attempt. Its managed operations require a
+// current lease and must finish before the handler returns.
 type Call struct{ scope *callScope }
 
 func (c Call) Context() context.Context {
@@ -88,9 +88,7 @@ func (c Call) OperationKey(name string) string {
 	return "relay_" + digest(raw)
 }
 
-// Managed operations are required work, not best-effort calls. Keep their
-// errors on the attempt so an accidentally ignored error cannot become success.
-// This guard also rejects concurrent use: parallel work belongs in the plan.
+// Reject overlapping operations and retain failures even if the handler ignores them.
 func managed[O any](c Call, fn func() (O, error)) (out O, err error) {
 	if c.scope == nil {
 		return out, ErrInvalidCall
@@ -137,8 +135,7 @@ func (c Call) recordFailure(err error) {
 	}
 }
 
-// closeHandler ends the user capability before committing the runtime result.
-// checkTask still permits runtime bookkeeping under the acquired fencing token.
+// Close the handler's access while the worker still holds the lease to commit its result.
 func (c Call) closeHandler(err error) error {
 	c.scope.closed.Store(true)
 
@@ -184,8 +181,8 @@ func checkTask(s *runState, c Call, now int64) (*taskState, error) {
 	return t, nil
 }
 
-// Transaction exposes the SAME database transaction used to persist the
-// handler's result and outgoing work. Never retain it after the callback.
+// Transaction gives the callback access to the journal's SQL transaction.
+// Only use it inside the callback. Relay owns commit and rollback.
 type Transaction struct {
 	Call Call
 	tx   store.Transaction
@@ -211,9 +208,8 @@ func (t Transaction) Now() time.Time {
 	return t.tx.Now()
 }
 
-// Local journals a local unit of work atomically with its business SQL. Its
-// result is replayed after a crash. A later handler completion is a separate
-// recoverable commit; BindAtomic is available when publication must share it.
+// Local commits the result of fn with its SQL writes. On replay it returns
+// the saved result for name. Use [BindAtomic] to include step completion in the commit.
 func Local[O any](c Call, name string, fn func(Transaction) (O, error)) (O, error) {
 	return managed(c, func() (O, error) {
 		var out O

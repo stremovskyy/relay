@@ -23,11 +23,9 @@ type Authenticator interface {
 	Verify(source string, body []byte, seal Seal) error
 }
 
-// HMAC uses an independent signing key per service. Receivers accept a keyring
-// to permit overlap during key rotation. Verification grants identity, not
-// authorization; the runtime separately checks each protocol message's role.
-// HMAC verification keys also permit forgery by any holder. Use Ed25519 when
-// service identities must be isolated from one another.
+// HMAC authenticates messages with shared secrets. A service can trust
+// several key IDs during rotation. Use [Ed25519] when receivers must be
+// unable to sign on the sender's behalf.
 type HMAC struct {
 	service string
 	keyID   string

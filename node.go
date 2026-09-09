@@ -13,9 +13,8 @@ import (
 	"github.com/stremovskyy/relay/store"
 )
 
-// Observer is deliberately small. Adapters can add OpenTelemetry without
-// importing it into the runtime's dependency graph. Implementations must be
-// concurrent-safe, bounded, and non-panicking. Payloads are never provided.
+// Observer receives attempt metadata without business payloads.
+// Implementations must handle concurrent calls, return promptly and avoid panics.
 type Observer interface {
 	Attempt(context.Context, AttemptInfo) (context.Context, func(error))
 }
@@ -64,12 +63,10 @@ func New(c Config, services ...Service) (*Node, error) {
 	return newNode(c, false, services...)
 }
 
-// NewClient creates a journal-backed client without business handlers or a broker
-// connection. Start/StartAtomic, Wait, Status, inspection, diagnostics, Signal and recovery
-// requests use the same writer database as the service runtime. A separate
-// Node created with New must serve that namespace/service to execute work and
-// deliver its outbox. Serve, Tick and Receive are deliberately disabled here.
-// Database/API authorization remains the application's responsibility.
+// NewClient creates a journal-only client for submitting, observing and
+// controlling runs. The application authorizes callers. A separate worker
+// must serve the same namespace and service on the same writer database.
+// Serve, Tick and Receive return [ErrClientOnly] on this node.
 func NewClient(c Config) (*Node, error) {
 	return newNode(c, true)
 }
@@ -281,8 +278,8 @@ func (n *Node) notify() {
 	}
 }
 
-// Serve owns neither the DB nor the transport client; their creator closes
-// them after Serve returns. Cancellation stops workers, not business runs.
+// Serve processes work until cancellation or a worker error. Pending runs
+// survive shutdown. Close the database and transport client after Serve returns.
 func (n *Node) Serve(ctx context.Context) error {
 	if n.clientOnly {
 		return ErrClientOnly

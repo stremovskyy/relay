@@ -1,5 +1,4 @@
-// Package gorm joins business queries to Relay's EXACT database/sql transaction.
-// It never wraps a remote HTTP call in a database transaction.
+// Package gorm runs GORM queries in the journal's database/sql transaction.
 package gorm
 
 import (
@@ -10,6 +9,7 @@ import (
 	orm "gorm.io/gorm"
 )
 
+// Store opens a Relay journal on the writer pool used by db. The caller owns the pool.
 func Store(db *orm.DB) (*sqlstore.Store, error) {
 	if db == nil {
 		return nil, errors.New("relay/gorm: nil DB")
@@ -23,8 +23,9 @@ func Store(db *orm.DB) (*sqlstore.Store, error) {
 	return sqlstore.New(native, sqlstore.Dialect(db.Dialector.Name()))
 }
 
-// In must be called with a base GORM handle for the SAME database as the Relay
-// store. Do not call Commit/Rollback/Transaction or retain the returned session.
+// In binds a GORM session to the journal transaction. The base handle must
+// use the journal database. Use the session only inside the callback and
+// let Relay commit or roll back.
 func In(tx relay.Transaction, base *orm.DB) (*orm.DB, error) {
 	if base == nil {
 		return nil, errors.New("relay/gorm: nil DB")
@@ -47,6 +48,8 @@ func In(tx relay.Transaction, base *orm.DB) (*orm.DB, error) {
 	return db, nil
 }
 
+// Local checkpoints the result of fn with its GORM writes in the journal transaction.
+// Use a base handle for the journal database. Return database errors from fn.
 func Local[O any](call relay.Call, name string, base *orm.DB, fn func(*orm.DB) (O, error)) (O, error) {
 	return relay.Local(call, name, func(tx relay.Transaction) (O, error) {
 		db, err := In(tx, base)

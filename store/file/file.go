@@ -1,7 +1,6 @@
-// Package file implements a crash-recoverable, single-process development
-// store. Production replicas should use sqlstore. The directory is exclusively
-// locked; individual record updates use fsync, atomic rename, and directory
-// fsync. Atomic application SQL is intentionally unavailable.
+// Package file stores a development journal in an exclusively locked directory.
+// Updates sync the file, rename it atomically, then sync the directory.
+// Use sqlstore for multiple processes or atomic SQL writes.
 package file
 
 import (
@@ -22,6 +21,7 @@ import (
 	"github.com/stremovskyy/relay/store/internal/schedule"
 )
 
+// Store is a single-process journal backed by a directory of records and pages.
 type Store struct {
 	mu       sync.Mutex
 	path     string
@@ -32,6 +32,7 @@ type Store struct {
 	closed   bool
 }
 
+// Open creates or reopens a journal directory and holds its exclusive lock until [Store.Close].
 func Open(path string) (*Store, error) {
 	if path == "" {
 		return nil, errors.New("relay/file: directory required")

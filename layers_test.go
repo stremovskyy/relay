@@ -9,8 +9,7 @@ import (
 	"testing"
 )
 
-// Check production imports without building the optional adapter modules.
-// Tests and application entry points deliberately wire concrete dependencies.
+// Tests and application entry points can import concrete adapters.
 func TestLayerImports(t *testing.T) {
 	const root = "github.com/stremovskyy/relay/"
 	check := func(pattern string, forbidden ...string) {

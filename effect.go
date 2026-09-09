@@ -9,9 +9,8 @@ import (
 	"github.com/stremovskyy/relay/store"
 )
 
-// Invocation identifies one logical external effect, not one HTTP attempt.
-// Fencing is only effective at providers that implement it; Key must be used
-// for provider idempotency or lookup even when FencingToken is supplied.
+// Invocation identifies one external effect across attempts. Use Key for
+// idempotency and lookup even when the provider supports FencingToken.
 type Invocation struct {
 	Key            string
 	RunID          string
@@ -25,8 +24,8 @@ type Invocation struct {
 // Adapter executes an external operation and reconciles ambiguous outcomes by invocation key.
 type Adapter[I, O any] interface {
 	Execute(context.Context, Invocation, I) (O, error)
-	// Resolve may poll, return a confirmed result, or safely re-submit using
-	// the SAME key if the provider contract permits it. Never guess success.
+	// Resolve looks up the original operation. Resubmit only with the
+	// original key and only when the provider guarantees a safe retry.
 	Resolve(context.Context, Invocation, I) (O, error)
 }
 
@@ -145,8 +144,8 @@ func performEffect[I, O any](c Call, name string, adapter Adapter[I, O], input I
 		} else {
 			e.Resolves++
 		}
-		// Write BEFORE I/O. A crash from this point is an uncertain effect,
-		// including a crash before the request was actually transmitted.
+		// After this commit, a crash leaves the outcome unknown even if
+		// the process died before sending the request.
 		e.Phase = "uncertain"
 		e.Problem = &Failure{Kind: Uncertain, Code: "external_outcome_unknown"}
 		inv = Invocation{

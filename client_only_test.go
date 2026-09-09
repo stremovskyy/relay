@@ -16,8 +16,7 @@ func TestClientOnlyAcceptanceIsIndependentOfWorkersAndBroker(t *testing.T) {
 	var calls atomic.Int32
 	bindings := basicServices(&calls)
 	workers := newCluster(t, []Definition{flow}, bindings...)
-	// Only actual worker processes own protocol signing keys. Prove that a
-	// keyless client can enqueue journal records which workers sign and accept.
+	// The client writes to the journal. Only workers need signing keys.
 	secret := bytes.Repeat([]byte("k"), 32)
 	trusted := map[string]map[string][]byte{}
 

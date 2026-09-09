@@ -1,4 +1,4 @@
-// Package contracts contains the payment service contracts, not implementations.
+// Package contracts defines the payment, receipt and notification APIs.
 package contracts
 
 import (

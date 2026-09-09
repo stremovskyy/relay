@@ -15,12 +15,14 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
+// Observer records a span, a count and a duration for each handler attempt.
 type Observer struct {
 	tracer   trace.Tracer
 	count    metric.Int64Counter
 	duration metric.Float64Histogram
 }
 
+// New creates a Relay observer using the application’s tracer and meter.
 func New(tracer trace.Tracer, meter metric.Meter) (*Observer, error) {
 	if tracer == nil || meter == nil {
 		return nil, errors.New("relay/otel: tracer and meter required")
@@ -82,8 +84,8 @@ func (o *Observer) Attempt(ctx context.Context, in relay.AttemptInfo) (context.C
 	}
 }
 
-// Propagation transports traceparent/tracestate only. Baggage is intentionally
-// not forwarded because it can contain personal data or credentials.
+// Propagation forwards traceparent and tracestate. It drops baggage
+// because it can contain personal data or credentials.
 type Propagation struct{}
 
 func (Propagation) Inject(ctx context.Context) map[string]string {

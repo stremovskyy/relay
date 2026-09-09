@@ -12,7 +12,6 @@ import (
 	memoryTransport "github.com/stremovskyy/relay/transport/memory"
 )
 
-// These regressions reproduce release-blocking failures in 0.1.0-dev.
 func TestIgnoredEffectInputConflictCannotSucceed(t *testing.T) {
 	op := Op[int, int]("worker", "charge", "v1")
 	w := MustDefine(
