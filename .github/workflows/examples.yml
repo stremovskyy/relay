@@ -1,0 +1,55 @@
+name: relay-native-examples
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: relay-examples-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  fresh-setup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        go: ['1.26.x', '1.27.x']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: ${{ matrix.go }}
+          cache: false
+      - name: Run quickstart on a clean checkout
+        run: |
+          test ! -e examples/.env
+          make quickstart | tee "$RUNNER_TEMP/quickstart.log"
+          grep -Fx 'Hello, Ada!' "$RUNNER_TEMP/quickstart.log"
+          grep -Fx 'RELAY / resumed' "$RUNNER_TEMP/quickstart.log"
+          test ! -e examples/.env
+          test -z "$(docker ps -aq --filter name=relay-quickstart-)"
+          test -z "$(docker volume ls -q --filter name=relay-quickstart-)"
+        shell: bash
+      - name: Start MySQL and Redis
+        run: make setup
+      - name: Repeat setup without rotating the signing key
+        run: |
+          before=$(sha256sum examples/.env)
+          make setup-env
+          after=$(sha256sum examples/.env)
+          test "$before" = "$after"
+      - name: Run examples using examples/.env
+        run: env -u MYSQL_DSN -u REDIS_URL -u RELAY_HMAC_KEY make examples
+      - name: Verify example dependencies and run tests
+        run: |
+          git diff --exit-code -- examples/go.mod examples/go.sum
+          cd examples
+          GOWORK=off go mod verify
+          GOWORK=off go test -mod=readonly -race ./...
+      - name: Remove test containers and volumes
+        if: always()
+        run: cd examples && docker compose --env-file /dev/null -f compose.yaml down -v

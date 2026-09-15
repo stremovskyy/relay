@@ -1,0 +1,50 @@
+name: relay-core
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: relay-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  core:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        go: ['1.26.x', '1.27.x']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: ${{ matrix.go }}
+          cache: false
+      - run: sudo apt-get update && sudo apt-get install -y libsqlite3-dev
+      - run: RELAY_SQLITE_TEST=1 ./scripts/check.sh
+      - run: go test -run '^$' -fuzz FuzzEnvelopeDecoder -fuzztime 10s -parallel 2 .
+      - name: Scan core, adapters, integrations and examples
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+          make check-security
+  source-minimum:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with:
+          go-version: '1.23.x'
+          cache: false
+      - run: GOPROXY=off CGO_ENABLED=0 go test -v quickstart_test.go
+      - run: CGO_ENABLED=0 go test ./...
+      - name: Cross-compile the core module
+        run: |
+          GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build ./...
+          GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build ./...
+          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build ./...
