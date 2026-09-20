@@ -1,0 +1,241 @@
+# API
+
+The [order test](../quickstart_test.go) uses `import "github.com/stremovskyy/relay"`.
+
+| Task | API |
+|---|---|
+| Describe work | [Operations and plans](#plans) or [generated contracts](#contracts) |
+| Run a worker | `relay.New` and [`node.Serve`](#runtime) |
+| Accept work without running a worker in the same process | [`relay.NewClient`](#journal-only-clients) |
+| Submit, wait or reopen | [`relay.Start`, `run.Wait` and `relay.Get`](#start-observe-and-recover) |
+| Read progress or diagnose a failure | [`Status`, `InspectPage` and `ExportDiagnostics`](#observing-large-runs) |
+| Stop work or retry a parked step | [`run.Cancel` and `node.Resume`](RECOVERY.md) |
+
+## Contracts
+
+Use `relay.Op` and `relay.Bind` directly or generate bindings from a shared
+Go interface. The [payment contract](../examples/payment/contracts/contracts.go)
+declares the charge operation like this.
+
+```go
+//relay:plan Pay Request Completed
+
+//relay:service banker
+type Banker interface {
+    Charge(relay.Call, Request) (Charged, error)
+}
+```
+
+From the repository root, `make generate` regenerates the three example
+contracts. To verify one contract without writing files, run
+
+```sh
+go run ./cmd/relaygen -file examples/payment/contracts/contracts.go -out examples/payment/contracts/relay_gen.go -check
+```
+
+For your own contract, run `relaygen -file contracts.go -out relay_gen.go`
+in its directory. The [generator](../cmd/relaygen/main.go) produces operation
+descriptors, plan methods, typed clients and bindings. Commit generated Go
+files with the contract. Run [generation](https://go.dev/blog/generate)
+separately from `go build`.
+
+| Directive | Where to put it | Meaning |
+|---|---|---|
+| `//relay:plan Pay Request Completed` | Contract file | Generate a typed plan and client from `Request` to `Completed` |
+| `//relay:service banker` | Above an interface | Set the service ID |
+| `//relay:op register v2` | Above a method | Override the operation name and version |
+| `//relay:readonly` | Above a method | Declare that the operation has no mutable business effects |
+| `//relay:undo Release` | Above a managed method | Name the [compensator](RECOVERY.md#explicit-compensations) in the same interface |
+
+By default, `Banker.Charge` above has identity `banker/charge@v1`. Only
+the first letter of the Go method name is lowercased. Keep service interfaces
+and structs needing generated field accessors in the selected file. Use
+`relay.Field` for fields on types defined elsewhere. The generator rejects
+embedded and generic service interfaces and variadic methods.
+
+Bindings reject nil and typed-nil implementations. Worker construction checks
+local handlers and compensators without contacting peers.
+
+## Plans
+
+A plan fixes the dependencies between steps. `Ref[T]` points to a future
+result, so a Go `if` cannot branch on its value. Keep I/O, time and
+randomness out of the builder. Use `MustDefine` for static declarations
+and `Define` to return validation errors to the caller.
+
+Every action must be reachable from either `Result` or `AfterSuccess`.
+Validation rejects an action on both paths, cycles, missing or foreign
+references and incompatible object fields.
+
+Generated multi-argument methods create a typed input object and depend
+on all arguments. Independent steps can execute concurrently. For methods
+with one business input, the generator also creates `MethodEach`.
+Like `relay.Each`, it runs a collection under one workflow ID.
+The worker opens at most 32 children at a time for each collection. Later
+items wait until the current window settles. A retry, `Await` or attention
+step can delay the next window. Early signals are retained by item ID.
+Results follow the original collection order. `MaxFanout` limits the total
+item count and defaults to 256. See the [storage model](ARCHITECTURE.md#storage-model).
+
+For a hand-written plan, combine `Op`, `Define`, `CallTask`, `Field`,
+`Const`, `Object` and `Each`. Plans have fixed dependencies. Use `Each`
+for variable-length input. Loops and dynamic branches are unsupported.
+
+## Handlers and scopes
+
+| Signature | Meaning |
+|---|---|
+| `func(relay.Call, Input) (Output, error)` | Use [`Effect`](EFFECTS.md) for providers or [`Local`](LOCAL_SQL.md) for a SQL checkpoint |
+| `func(relay.Transaction, Input) (Output, error)` | Atomic local SQL action |
+
+Relay calls `Validate() error` on inputs and outputs that implement it.
+The worker saves the result and schedules dependent steps.
+
+A `Call` is created by the runtime and expires when the handler returns. Do not
+retain it in a goroutine, use it concurrently for managed actions or reuse it in
+another run. A zero or expired scope returns an error. A managed error stays
+with the attempt even if the handler ignores it. Atomic handlers roll back on such errors.
+
+Return `relay.Retry(code, delay)` only when repeating the operation is safe.
+An ordinary unclassified handler error needs attention. An ordinary error
+from a managed provider adapter leaves the effect uncertain. See
+[effect classification](EFFECTS.md#result-classification).
+
+Plan dependencies provide parallelism. One handler should represent one external
+business effect or one local SQL unit. Unjournaled HTTP/SQL remains outside the
+runtime's guarantees.
+
+## Runtime
+
+A worker needs a namespace, a service ID, a store, a transport, protocol
+authentication, allowed workflow definitions and its local bindings. Use
+the [SQL](ADAPTERS.md#sql-transport) or [Asynq](ADAPTERS.md#asynq) setup.
+
+`relay.New(Config, Service...)` validates bindings, handler modes, compensators
+and registered manifests. It runs no DDL. `node.Serve(ctx)` runs
+transport acceptance, outbox delivery and journal workers. Canceling its
+context stops the worker. Accepted runs stay in the journal. Close clients
+and databases after `Serve` returns.
+
+With `relayasynq.NewWithServer`, the application constructs the native client
+and server. `Serve` starts and shuts down the server. Queue names
+must match `relayasynq.Queue(namespace, service)`. For tests and external
+schedulers, `Tick` performs one bounded scheduling pass.
+
+## Start, observe and recover
+
+Submit a request on the initiating service. Use the tenant from the authorized
+application context and a stable business request key.
+
+| Field of `relay.Key` | Requirement |
+|---|---|
+| `Tenant` | Nonblank UTF-8, at most 128 bytes |
+| `Value` | Nonblank UTF-8, at most 512 bytes |
+
+`relay.Start(ctx, node, workflow, key, input)` returns a typed run after local
+acceptance. Use [`StartAtomic`](LOCAL_SQL.md#atomic-acceptance) to commit an
+application row with acceptance. If the caller loses the response, submit the
+same input and key on the same service.
+
+The identity includes namespace, initiating service, tenant, workflow name
+and key value. The workflow version is excluded. A duplicate keeps the first
+accepted plan. Different encoded input or a different result schema under the
+same identity returns `relay.ErrConflict`. Keep compatible readers, definitions
+and workers available for [pending runs](OPERATIONS.md#deployment-versions).
+
+- `run.Wait(ctx)` returns the typed result on main success. It does not wait
+  for notifications. A known failed, cancelled, compensated or attention
+  state returns a `*relay.RunError`. A context or journal error alone says
+  nothing about the business outcome.
+- `relay.Get[Result](node, tenant, id)` creates a handle without I/O. Use the
+  original result type. The next read accesses that node’s local journal.
+  An uninitialized handle returns `relay.ErrInvalidRun`. A missing record
+  returns `store.ErrNotFound`. Use `errors.Is` for both.
+- `run.Cancel(ctx)` submits a cancellation request on the initiating service.
+  `node.Resume(ctx, tenant, runID, stepID)` retries a local step that needs
+  attention. Enforce application authorization for [both actions](RECOVERY.md).
+
+## Observing large runs
+
+Authorize the tenant and run before any read. These are local journal reads.
+The initiating service may lag the final service. Read every page from
+the same service.
+
+- `run.Status(ctx)` returns a `RunStatus` with state, sequence, update time,
+  cancellation request, code and progress. It never expands item histories.
+  `ItemsTotal` counts main-path `Each` items admitted so far and can grow.
+  `ItemsCompleted` counts settled items, including rejected and skipped ones.
+  Both exclude `AfterSuccess`. Check `State` for the outcome. Keep application
+  failure codes internal.
+- `run.InspectPage(ctx, opts)` returns status, service, local journal revision,
+  inbox and pending outbox counts, total local steps and a slice of step
+  details. Roots, including compensation steps, sort by ID. Each parent's
+  items follow in input order. Offsets are zero-based. At or past the end
+  the page is empty. The default limit is 32. Negative offsets, negative limits and
+  limits over 256 return an error.
+- `run.ExportDiagnostics(ctx)` returns JSON bytes. See the
+  [sharing guidance](SUPPORT.md#report-a-problem).
+
+The same calls on `node` take `tenant, runID` immediately after `ctx`.
+For a consistent traversal, reuse the revision of the first page.
+
+```go
+opts := relay.InspectOptions{Limit: 32}
+for {
+    page, err := run.InspectPage(ctx, opts)
+    if err != nil {
+        return err
+    }
+    // Present page.Steps in the authorized operator view.
+    if page.NextOffset == 0 {
+        break
+    }
+    opts.Offset, opts.Revision = page.NextOffset, page.Revision
+}
+```
+
+A zero revision accepts the latest record. If a commit changes the revision,
+`relay.ErrInspectionChanged` signals that the caller should discard previous
+pages and restart at offset zero. A revision belongs to one local run.
+It can change even when the status sequence stays the same.
+
+`run.Snapshot(ctx)` expands all projected steps and can include the full business
+result. `node.Inspect` expands the projection and reads the full local
+history without the result. Keep both views private.
+
+## Static analysis
+
+To check the example handlers, run
+
+```sh
+go run ./cmd/relaylint ./examples/payment/services ./examples/workspace/services
+```
+
+`relaylint` checks handler syntax for ignored managed errors and goroutines.
+It cannot follow every call into helper functions. Run `go vet` and the
+race detector as well.
+
+## Journal-only clients
+
+Use a journal-only client when an API accepts requests and a separate
+process executes them. Connect both to the same **writer** and use matching
+namespace, initiating service and workflow definitions.
+
+```go
+client, err := relay.NewClient(relay.Config{
+    Namespace:   namespace,
+    Service:     origin,
+    Store:       journal,
+    Definitions: []relay.Definition{workflow},
+})
+if err != nil {
+    return err
+}
+```
+
+The client can submit work, read results and submit authorized control
+requests using the local journal. It needs no handlers, broker connection
+or signing key. `Serve`, `Tick` and `Receive` return `relay.ErrClientOnly`.
+A separate `relay.New` worker must run to process accepted work and deliver
+outgoing messages. The host application must authorize callers, enforce
+tenant scope and protect SQL writer credentials.
