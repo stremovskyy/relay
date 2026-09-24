@@ -63,14 +63,21 @@ while the signal is still missing leaves its original deadline in place.
 
 ## Explicit compensations
 
+In a hand-written plan, pass `relay.Reversible()` to `relay.Op`. Attach
+the undo handler with `relay.WithCompensation(relay.Bind(op, allocate), release)`
+and set `OnFailure: relay.Compensate` in the plan.
+
+With [code generation](API.md#optional-code-generation), declare both
+methods on the same interface and name the compensator with `//relay:undo`.
+
 ```go
 //relay:undo Release
 Allocate(relay.Call, Request) (Resource, error)
 Release(relay.Call, relay.Compensation[Request, Resource]) (relay.Unit, error)
 ```
 
-Declare both methods on the same interface and set `OnFailure: relay.Compensate`
-in the plan. For reversible SQL work, use `Local` inside a managed handler.
+The [workspace plan](../examples/workspace/contracts/plan.go) uses the
+same `OnFailure` policy. For reversible SQL work, use `Local` inside a managed handler.
 The generator rejects `//relay:undo` on a `relay.Transaction` method.
 
 Once all required services have responded, Relay checks that every step

@@ -7,8 +7,7 @@ import (
 	"github.com/stremovskyy/relay"
 )
 
-//go:generate go run github.com/stremovskyy/relay/cmd/relaygen -file contracts.go -out relay_gen.go
-//relay:plan Pay Request Completed
+//go:generate go run github.com/stremovskyy/relay/cmd/relaygen
 
 //relay:service banker
 type Banker interface {

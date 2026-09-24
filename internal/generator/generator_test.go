@@ -28,9 +28,21 @@ func TestGeneratesTypedBindingsAndPlan(t *testing.T) {
 
 	s := string(raw)
 
-	for _, part := range []string{"BindStorage(server Storage)", "type CreatePlan struct", "AllocateEach(", "WithCompensation[Request, Ready]", "func (r StorageAllocateResult) ID()", "func (c *CreateClient) Create("} {
+	for _, part := range []string{
+		"BindStorage(server Storage)",
+		"type CreatePlan struct",
+		"WithCompensation[Request, Ready]",
+		"func (p StoragePlan) Allocate(arg0 relay.Ref[Request]) relay.Ref[Ready]",
+		"return relay.CallTask(p.builder, StorageAllocateOperation, arg0)",
+	} {
 		if !strings.Contains(s, part) {
 			t.Errorf("missing %s", part)
+		}
+	}
+
+	for _, part := range []string{"AllocateEach(", "StorageAllocateResult", "CreateClient", "relay.Start", "\"context\""} {
+		if strings.Contains(s, part) {
+			t.Errorf("unexpected helper %s", part)
 		}
 	}
 
@@ -63,5 +75,52 @@ func TestRejectsWrongScope(t *testing.T) {
 
 	if _, err := Generate("x.go", []byte(source)); err == nil {
 		t.Fatal("accepted invalid handler")
+	}
+}
+
+func TestServiceWithoutPlan(t *testing.T) {
+	source := `package contracts
+import (
+	"github.com/stremovskyy/relay"
+	clock "time"
+	p "path"
+)
+//relay:service storage
+type Storage interface {
+	//relay:op lookup v2
+	//relay:readonly
+	Lookup(relay.Call, string) (clock.Time, error)
+}
+var root = p.Clean(".")
+`
+	raw, err := Generate("contracts.go", []byte(source))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	s := string(raw)
+
+	for _, part := range []string{
+		`clock "time"`,
+		`StorageLookupOperation = relay.Op[string, clock.Time]("storage", "lookup", "v2", relay.ReadOnly())`,
+		"relay.Bind(StorageLookupOperation, server.Lookup)",
+	} {
+		if !strings.Contains(s, part) {
+			t.Errorf("missing %s", part)
+		}
+	}
+
+	if strings.Contains(s, "Plan") || strings.Contains(s, "relay.Builder") || strings.Contains(s, `"path"`) {
+		t.Fatalf("unexpected plan helpers or unused imports:\n%s", s)
+	}
+}
+
+func TestRejectsMalformedDirectives(t *testing.T) {
+	for _, directive := range []string{"undo", "op", "readonly false"} {
+		source := strings.Replace(fixture, "undo Release", directive, 1)
+
+		if _, err := Generate("contracts.go", []byte(source)); err == nil {
+			t.Errorf("accepted //relay:%s", directive)
+		}
 	}
 }

@@ -83,8 +83,9 @@ public dependencies of the library.
 
 Before tagging, run `make check-consumer` after `make check`. The check
 stages the core and adapter sources in a temporary file proxy. It builds an
-independent Go module with an isolated module cache, installs the CLI tools
-and checks the quickstart bindings with the installed `relaygen`. It reads
+independent Go module with an isolated module cache and runs the single-file
+Quickstart test. It then installs the CLI tools and checks the Workspace
+bindings with the installed `relaygen`. It reads
 third-party dependencies from the Go download cache populated by `make check`.
 The candidate's module files and the consumer's module cache stay separate.
 

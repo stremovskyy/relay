@@ -30,7 +30,7 @@ run, err := relay.StartAtomic(ctx, node, workflow, key, input,
 The application creates the `requests` table. This example uses MySQL
 placeholders. If the callback fails, the insert and acceptance roll back
 together. After a successful commit, an identical request returns the saved
-run and skips the callback. Generated clients expose `MethodAtomic`.
+run and skips the callback.
 
 ## Local checkpoint
 
@@ -53,7 +53,8 @@ independent business actions into plan steps.
 
 ## Atomic publication
 
-An interface method accepting `relay.Transaction` generates an atomic binding.
+Use `relay.BindAtomic` for a handler that takes `relay.Transaction`.
+The optional [generator](API.md#optional-code-generation) selects it from the method signature.
 For the final step, Relay commits the business rows, workflow result and
 outgoing messages together.
 

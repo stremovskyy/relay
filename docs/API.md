@@ -4,7 +4,7 @@ The [order test](../quickstart_test.go) uses `import "github.com/stremovskyy/rel
 
 | Task | API |
 |---|---|
-| Describe work | [Operations and plans](#plans) or [generated contracts](#contracts) |
+| Describe work | [Operations and plans](#plans) or [optional code generation](#optional-code-generation) |
 | Run a worker | `relay.New` and [`node.Serve`](#runtime) |
 | Accept work without running a worker in the same process | [`relay.NewClient`](#journal-only-clients) |
 | Submit, wait or reopen | [`relay.Start`, `run.Wait` and `relay.Get`](#start-observe-and-recover) |
@@ -13,48 +13,62 @@ The [order test](../quickstart_test.go) uses `import "github.com/stremovskyy/rel
 
 ## Contracts
 
-Use `relay.Op` and `relay.Bind` directly or generate bindings from a shared
-Go interface. The [payment contract](../examples/payment/contracts/contracts.go)
-declares the charge operation like this.
+Start with ordinary Go. In [Quickstart](../examples/quickstart/contracts/plan.go),
+`relay.Op` declares each operation and `relay.CallTask` connects the results.
+The [worker](../examples/quickstart/main.go) binds each function with
+`relay.Bind` and groups bindings by service with `relay.Provide`.
+
+### Optional code generation
+
+If several workers share Go interfaces, `relaygen` can derive their operations
+and bindings from one file. The [payment contract](../examples/payment/contracts/contracts.go)
+contains this declaration.
 
 ```go
-//relay:plan Pay Request Completed
-
 //relay:service banker
 type Banker interface {
     Charge(relay.Call, Request) (Charged, error)
 }
 ```
 
-From the repository root, `make generate` regenerates the three example
-contracts. To verify one contract without writing files, run
+This generates `BankerChargeOperation` for the [plan](../examples/payment/contracts/plan.go)
+and `BindBanker` for the [worker](../examples/payment/worker/bind.go).
+The default operation ID is `banker/charge@v1`. Only the first letter of the
+method name is lowercased.
 
-```sh
-go run ./cmd/relaygen -file examples/payment/contracts/contracts.go -out examples/payment/contracts/relay_gen.go -check
-```
-
-For your own contract, run `relaygen -file contracts.go -out relay_gen.go`
-in its directory. The [generator](../cmd/relaygen/main.go) produces operation
-descriptors, plan methods, typed clients and bindings. Commit generated Go
-files with the contract. Run [generation](https://go.dev/blog/generate)
-separately from `go build`.
+The [workspace contract](../examples/workspace/contracts/contracts.go) adds
+`//relay:plan Create Request Active` to generate plan methods.
+The [workspace plan](../examples/workspace/contracts/plan.go) uses `MustCreate`
+and calls `p.Workspaces.Activate(draft, files, index)`. The generator combines
+the three inputs into one typed object. Methods return `relay.Ref[T]`.
+Use `relay.Field` to select a JSON field. For a collection of workspace
+IDs, `relay.Each(p.Builder, StorageAllocateOperation, ids)` uses the same
+builder as `p.Storage.Allocate`. Start any workflow with `relay.Start`
+or [`relay.StartAtomic`](LOCAL_SQL.md#atomic-acceptance).
 
 | Directive | Where to put it | Meaning |
 |---|---|---|
-| `//relay:plan Pay Request Completed` | Contract file | Generate a typed plan and client from `Request` to `Completed` |
 | `//relay:service banker` | Above an interface | Set the service ID |
 | `//relay:op register v2` | Above a method | Override the operation name and version |
 | `//relay:readonly` | Above a method | Declare that the operation has no mutable business effects |
 | `//relay:undo Release` | Above a managed method | Name the [compensator](RECOVERY.md#explicit-compensations) in the same interface |
+| `//relay:plan Create Request Active` | Contract file | Add `CreatePlan`, `DefineCreate`, `MustCreate` and service methods |
 
-By default, `Banker.Charge` above has identity `banker/charge@v1`. Only
-the first letter of the Go method name is lowercased. Keep service interfaces
-and structs needing generated field accessors in the selected file. Use
-`relay.Field` for fields on types defined elsewhere. The generator rejects
-embedded and generic service interfaces and variadic methods.
+Keep annotated interfaces in one file and import the SDK as `relay`.
+With `//relay:plan`, the names `Builder` and `Input` are reserved for plan fields.
+Embedded and generic service interfaces and variadic methods are unsupported.
+Bindings reject nil and typed-nil implementations.
 
-Bindings reject nil and typed-nil implementations. Worker construction checks
-local handlers and compensators without contacting peers.
+Run these commands in the directory containing your `contracts.go`.
+The first writes `relay_gen.go`. The second checks it without writing files.
+
+```sh
+go run github.com/stremovskyy/relay/cmd/relaygen
+go run github.com/stremovskyy/relay/cmd/relaygen -check
+```
+
+Commit the generated file with its contract. Consumers can build it with
+`go build`. In this repository, `make generate` updates Payment and Workspace.
 
 ## Plans
 
@@ -67,19 +81,16 @@ Every action must be reachable from either `Result` or `AfterSuccess`.
 Validation rejects an action on both paths, cycles, missing or foreign
 references and incompatible object fields.
 
-Generated multi-argument methods create a typed input object and depend
-on all arguments. Independent steps can execute concurrently. For methods
-with one business input, the generator also creates `MethodEach`.
-Like `relay.Each`, it runs a collection under one workflow ID.
+Independent steps can execute concurrently. Combine inputs with `Object`,
+project a field with `Field` and add a fixed value with `Const`. For a
+variable-length input, [`relay.Each`](../examples/batch/main.go) processes
+a collection under one workflow ID.
+
 The worker opens at most 32 children at a time for each collection. Later
 items wait until the current window settles. A retry, `Await` or attention
 step can delay the next window. Early signals are retained by item ID.
 Results follow the original collection order. `MaxFanout` limits the total
 item count and defaults to 256. See the [storage model](ARCHITECTURE.md#storage-model).
-
-For a hand-written plan, combine `Op`, `Define`, `CallTask`, `Field`,
-`Const`, `Object` and `Each`. Plans have fixed dependencies. Use `Each`
-for variable-length input. Loops and dynamic branches are unsupported.
 
 ## Handlers and scopes
 

@@ -70,7 +70,6 @@ func (b *Builder) check(ref Action) Expr {
 }
 
 // Field projects a JSON object field without executing a function or I/O.
-// Generated typed result wrappers use this function for field accessors.
 func Field[I, O any](from Value[I], path ...string) Ref[O] {
 	if nilLike(from) {
 		return Ref[O]{}

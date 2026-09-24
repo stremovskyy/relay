@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Contracts
+
+- [Quickstart](examples/quickstart/README.md) uses plain Go. The optional
+  [generator](docs/API.md#optional-code-generation) emits operations and
+  bindings by default. Add `//relay:plan` for typed plan methods.
+- Generated methods now use `relay.Ref[T]`. Call `relay.Start`, `relay.StartAtomic`,
+  `relay.Each` and `relay.Field` directly in place of generated clients,
+  collection methods and field accessors.
+
 ### Workflows
 
 - `Each` processes 32 items at a time under one workflow ID. Workers

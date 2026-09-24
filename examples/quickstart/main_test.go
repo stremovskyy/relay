@@ -8,12 +8,12 @@ import (
 )
 
 func TestGreeting(t *testing.T) {
-	draft, err := (greeter{}).Compose(relay.Call{}, contracts.Request{Name: " Ada "})
+	draft, err := compose(relay.Call{}, contracts.Request{Name: " Ada "})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	greeting, err := (formatter{}).Render(relay.Call{}, draft)
+	greeting, err := render(relay.Call{}, draft)
 
 	if err != nil || greeting.Text != "Hello, Ada!" {
 		t.Fatal(greeting, err)

@@ -20,9 +20,11 @@ go -C examples run ./quickstart -name Ada
 # Hello, Ada!
 ```
 
-The [plan](contracts/plan.go) passes the greeter's draft to the formatter.
-In [main.go](main.go), `relay.Start` submits the workflow and `Wait` returns
-the finished greeting. Try changing the punctuation in `Render`.
+The [plan](contracts/plan.go) declares two operations with `relay.Op`.
+The second `relay.CallTask` takes the draft returned by the first.
+In [main.go](main.go), `relay.Bind` connects the operations to `compose` and
+`render`. Try changing the punctuation in `render` and rerun the command.
+There is no generation step.
 
 ## Run the services separately
 

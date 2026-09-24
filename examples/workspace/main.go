@@ -25,8 +25,13 @@ func main() {
 }
 
 func create(ctx context.Context, node *relay.Node, key relay.Key) error {
-	client := contracts.NewCreateClient(node, contracts.Creation)
-	run, err := client.Create(ctx, key, contracts.Request{Name: "Engineering", OwnerID: "user-001"})
+	run, err := relay.Start(
+		ctx,
+		node,
+		contracts.Creation,
+		key,
+		contracts.Request{Name: "Engineering", OwnerID: "user-001"},
+	)
 	if err != nil {
 		return err
 	}

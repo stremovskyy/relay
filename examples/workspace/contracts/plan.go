@@ -4,8 +4,9 @@ import "github.com/stremovskyy/relay"
 
 var Creation = MustCreate("workspace", "v2", func(p *CreatePlan) relay.Plan[Active] {
 	draft := p.Workspaces.Draft(p.Input)
-	files := p.Storage.Allocate(draft.ID())
-	index := p.Search.CreateIndex(draft.ID())
+	id := relay.Field[Draft, string](draft, "id")
+	files := p.Storage.Allocate(id)
+	index := p.Search.CreateIndex(id)
 	ready := p.Workspaces.Activate(draft, files, index)
 
 	return relay.Plan[Active]{

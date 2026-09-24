@@ -18,8 +18,8 @@ func main() {
 
 	local.RunOnce(
 		"quickstart", contracts.Welcome, greet,
-		contracts.BindGreeter(greeter{}),
-		contracts.BindFormatter(formatter{}),
+		relay.Provide("greeter", relay.Bind(contracts.Compose, compose)),
+		relay.Provide("formatter", relay.Bind(contracts.Render, render)),
 	)
 }
 
@@ -37,14 +37,10 @@ func greet(ctx context.Context, node *relay.Node, key relay.Key) error {
 	return local.Print(ctx, run, greeting.Text)
 }
 
-type greeter struct{}
-
-func (greeter) Compose(_ relay.Call, in contracts.Request) (contracts.Draft, error) {
+func compose(_ relay.Call, in contracts.Request) (contracts.Draft, error) {
 	return contracts.Draft{Text: "Hello, " + strings.TrimSpace(in.Name)}, nil
 }
 
-type formatter struct{}
-
-func (formatter) Render(_ relay.Call, in contracts.Draft) (contracts.Greeting, error) {
+func render(_ relay.Call, in contracts.Draft) (contracts.Greeting, error) {
 	return contracts.Greeting{Text: in.Text + "!"}, nil
 }

@@ -11,6 +11,10 @@ Run any of these commands from the repository root.
 | `make demo-workspace` | [Activate a workspace](workspace/README.md) after storage and search finish in parallel. |
 | `make demo-payment` | [Checkout](payment/README.md) recovers a lost response and issues a receipt while the notifier is offline. |
 
+[Quickstart](quickstart/contracts/plan.go) uses plain Go. [Payment](payment/contracts/plan.go)
+uses generated operations and bindings. [Workspace](workspace/README.md#generate-bindings)
+also uses generated plan methods. You can run all three without installing `relaygen`.
+
 The single-file test needs Go 1.23+. The Make commands need Go 1.26+,
 Make, Bash and local Docker with Compose v2+. They start MySQL and Redis
 on temporary loopback ports, generate a signing key and remove the containers

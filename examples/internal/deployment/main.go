@@ -149,7 +149,6 @@ func run() error {
 	}
 
 	mux := http.NewServeMux()
-	payments := contracts.NewPayClient(node, contracts.Payment)
 
 	if service == "banker" {
 		mux.HandleFunc("POST /payments", func(w http.ResponseWriter, r *http.Request) {
@@ -187,7 +186,13 @@ func run() error {
 				return
 			}
 
-			operation, err := payments.Pay(r.Context(), relay.Key{Tenant: tenant, Value: key}, request)
+			operation, err := relay.Start(
+				r.Context(),
+				node,
+				contracts.Payment,
+				relay.Key{Tenant: tenant, Value: key},
+				request,
+			)
 
 			if errors.Is(err, relay.ErrConflict) {
 				http.Error(w, "idempotency conflict", http.StatusConflict)

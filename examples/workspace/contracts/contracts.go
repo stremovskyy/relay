@@ -7,7 +7,7 @@ import (
 	"github.com/stremovskyy/relay"
 )
 
-//go:generate go run github.com/stremovskyy/relay/cmd/relaygen -file contracts.go -out relay_gen.go
+//go:generate go run github.com/stremovskyy/relay/cmd/relaygen
 //relay:plan Create Request Active
 
 //relay:service workspaces

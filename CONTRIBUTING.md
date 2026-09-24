@@ -24,8 +24,9 @@ Docker Compose and the integration services.
 
 ## Checks
 
-1. After editing [contracts](docs/API.md#contracts), run `make generate`
-   and commit the bindings with the contracts.
+1. After editing the [annotated contracts](docs/API.md#optional-code-generation)
+   in Payment or Workspace, run `make generate` and commit the bindings with
+   the contracts. Quickstart uses plain Go.
 2. Test failure, duplicate delivery and restart. For journal or routing
    changes, verify [recovery of pending runs](docs/OPERATIONS.md#deployment-versions).
 3. Run `make check` for core tests, lint, generation checks and compilation

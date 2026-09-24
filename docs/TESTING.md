@@ -7,7 +7,7 @@ Start in the repository root. Use the smallest check that covers your change.
 | `go test -v quickstart_test.go` | One workflow and a retry in memory | Go 1.23+ |
 | `make check-core` | Core tests, race detector, formatting, generated code, lint and documentation checks | Go, Bash, Make, Python 3.9+ and a C compiler |
 | `make check` | All of the above plus dependency verification, vet and test compilation in seven nested modules | Go 1.26+ and the pinned dependencies |
-| `make check-consumer` | Independent consumer and installed generator | Run `make check` first |
+| `make check-consumer` | Independent Quickstart test and installed generator check for Workspace | Run `make check` first |
 | `make check-security` | Toolchain and known vulnerabilities in all eight modules including tests | [Security prerequisites](#security) |
 | `make quickstart` | Temporary MySQL and Redis, two workers and process restart | Go 1.26+, Bash, Make and local Docker Compose |
 | `make examples` | Configured multi-process examples and local payment gateways | [Persistent setup](../examples/README.md#setup) |

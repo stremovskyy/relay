@@ -90,9 +90,10 @@ func TestVersion(t *testing.T) {{
         subprocess.run([go, *args], cwd=app, env=env, check=True)
 
     run('test', '-mod=mod', '-count=1', '.')
+    run('test', '-mod=readonly', '-count=1', str(ROOT / 'quickstart_test.go'))
     run('install', '-mod=readonly', MODULE + '/cmd/...')
     subprocess.run([work / 'bin/relaygen', '-file', 'contracts.go', '-out', 'relay_gen.go', '-check'],
-                   cwd=ROOT / 'examples/quickstart/contracts', env=env, check=True)
+                   cwd=ROOT / 'examples/workspace/contracts', env=env, check=True)
     run('mod', 'verify')
     print(f'PASS: {len(modules)} candidate modules at {version} without consumer replacements')
 

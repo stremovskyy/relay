@@ -51,8 +51,7 @@ func pay(ctx context.Context, node *relay.Node, key relay.Key) error {
 		return local.Snapshot(ctx, run)
 	}
 
-	client := contracts.NewPayClient(node, contracts.Payment)
-	run, err := client.Pay(ctx, key, contracts.Request{
+	run, err := relay.Start(ctx, node, contracts.Payment, key, contracts.Request{
 		PaymentID: *paymentID, CustomerID: "customer-001", MethodRef: *method,
 		AmountMinor: 25900, Currency: "UAH",
 		Items: []contracts.Item{{SKU: "service", Quantity: 1, UnitMinor: 25900}},

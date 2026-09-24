@@ -7,14 +7,7 @@ while IFS= read -r -d '' source; do
   if [[ -n "$(gofmt -l "$source")" ]]; then echo "gofmt required: $source" >&2; bad=1; fi
 done < <(find . -path './.git' -prune -o -name '*.go' -print0)
 [[ "$bad" == 0 ]] || exit 1
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
-# Build the generator from the root module. Checking generated sources does not
-# download or compile the separate examples module.
-go build -o "$work/relaygen" ./cmd/relaygen
-for project in quickstart payment workspace; do
-  (cd "examples/$project/contracts" && "$work/relaygen" -file contracts.go -out relay_gen.go -check)
-done
+./scripts/generate.sh -check
 python3 scripts/check-public.py
 python3 scripts/test_public.py
 python3 scripts/test_setup.py

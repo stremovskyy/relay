@@ -38,6 +38,7 @@ With Go 1.26+, Make, Bash and Docker Compose v2+ on your machine, run
 make quickstart
 ```
 
+The [Quickstart plan](examples/quickstart/contracts/plan.go) uses plain Go.
 Two workers print `Hello, Ada!`. The [restart example](examples/restart/README.md)
 then saves a step in MySQL and exits. A new process reopens the run by ID,
 finishes the second step and prints `RELAY / resumed`.
@@ -45,6 +46,8 @@ finishes the second step and prints `RELAY / resumed`.
 The command starts MySQL and Redis on temporary loopback ports and removes
 the containers and volumes on exit. It leaves `examples/.env` untouched.
 For repeated runs, see [setup](examples/README.md#setup).
+For optional code generation from shared interfaces, see
+[Workspace](examples/workspace/README.md#generate-bindings).
 
 ## Use Relay in a service
 
