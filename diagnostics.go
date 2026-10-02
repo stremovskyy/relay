@@ -122,7 +122,8 @@ func (g *diagnosticCounts) add(state phase, attempt int, code string, count int)
 // Even syntactically valid failure codes can contain customer identifiers.
 func diagnosticCode(code string) string {
 	switch code {
-	case "", "fanout_limit", "fanout_result_limit", "value_limit", signalExpired, signalPending,
+	case "", "fanout_limit", "fanout_result_limit", "value_limit", signalExpired, signalPending, timerPending,
+		"deadline_exceeded", "timer_not_resumed", "retry_budget_exhausted",
 		"invalid_input_binding", "invalid_fanout_input", "dependency_failed", "handler_version_missing",
 		"handler_panic", "atomic_handler_panic", "partial_step_effects", "partial_effects_require_business_recovery",
 		"missing_quiescence_proof", "unresolved_effects_before_rejection", "untracked_external_outcome":

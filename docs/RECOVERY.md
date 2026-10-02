@@ -61,6 +61,15 @@ operator can call `node.Resume(ctx, tenant, runID, stepID)` on the service that
 owns the waiting step. The handler can then read the late callback. Resuming
 while the signal is still missing leaves its original deadline in place.
 
+For [`AwaitUntil`](API.md#timers-and-business-deadlines), the store timestamps
+receipt even if a signal arrives before the handler runs. A signal recorded
+strictly before the deadline remains valid across downtime. At the deadline
+the handler can turn `relay.ErrDeadlineExceeded` into a business result.
+Propagating it unchanged puts the step in attention with `deadline_exceeded`.
+Once the deadline is registered, a new late signal returns `relay.ErrTooLate`.
+An identical replay of an already accepted signal remains idempotent.
+`Resume` cannot extend the deadline or turn a late signal into an on-time one.
+
 ## Explicit compensations
 
 In a hand-written plan, pass `relay.Reversible()` to `relay.Op`. Attach

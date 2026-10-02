@@ -95,12 +95,15 @@ with default concurrency, a matching fanout limit and integers cycling from
 a live consumer and protocol authentication. The `BenchmarkLargeEach` control
 uses a test transport. Local plans send no envelopes, so this comparison
 measures worker overhead. The distributed integration test checks
-delivery and ACKs across a sender restart. With the two disposable databases
-configured, run
+delivery and ACKs across a sender restart.
+The [timer test](../integration/sql/timer_test.go) parks a step, records an
+early callback and starts two replacement workers with independent connection
+pools. It checks the number of executions and lookups after recovery.
+With the two disposable databases configured, run
 
 ```sh
 go -C adapters/sql test -race -count=1 .
-go -C integration/sql test -race -count=1 -run '^TestSQLTransport' .
+go -C integration/sql test -race -count=1 -run '^TestSQL(Transport|Timer)' .
 go -C integration/sql test -tags relay_sqlite_test -run '^$' -bench '^Benchmark(Large|SQLTransport)Each$/^(mysql|postgres)$' -benchtime=1x -count=3 -benchmem -timeout 30m .
 ```
 

@@ -2,11 +2,8 @@ package relay
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"time"
 
 	"github.com/stremovskyy/relay/store"
@@ -47,34 +44,6 @@ func (n *Node) checkResultSize(s *runState, t *taskState, out json.RawMessage) e
 	}
 
 	return nil
-}
-
-func (n *Node) backoff(attempt int, key string) time.Duration {
-	d := n.cfg.RetryMin
-
-	for i := 1; i < attempt && d < n.cfg.RetryMax; i++ {
-		if d > n.cfg.RetryMax/2 {
-			d = n.cfg.RetryMax
-			break
-		}
-
-		d *= 2
-	}
-
-	if d > n.cfg.RetryMax {
-		d = n.cfg.RetryMax
-	}
-
-	// Deterministic full-range jitter in [50%,100%], stable across restarts.
-	h := sha256.Sum256([]byte(fmt.Sprintf("%s:%d", key, attempt)))
-	fraction := binary.BigEndian.Uint64(h[:8]) % 500001
-	delay := d/2 + time.Duration((int64(d)/1000000)*int64(fraction))
-
-	if delay < time.Millisecond {
-		delay = time.Millisecond
-	}
-
-	return delay
 }
 
 func (n *Node) execute(parent context.Context, key store.Key, a attempt) *taskResult {
@@ -357,7 +326,7 @@ func (n *Node) applyResult(s *runState, current *taskState, r *taskResult, now i
 	}
 
 	if r.err == nil {
-		r.err = pendingSignal(current, now)
+		r.err = pendingWait(current, now)
 	}
 
 	if r.err == nil {
@@ -381,7 +350,7 @@ func (n *Node) applyResult(s *runState, current *taskState, r *taskResult, now i
 	}
 
 	if (problem.Kind == Uncertain || problem.Kind == Pending) && !hasUncertainEffect(current) &&
-		len(current.WaitDeadlines) == 0 {
+		!trackedWait(current, problem) {
 		problem = &Failure{Kind: NeedsAttention, Code: "untracked_external_outcome"}
 	}
 
@@ -400,14 +369,9 @@ func (n *Node) applyResult(s *runState, current *taskState, r *taskResult, now i
 	default:
 		current.Phase = retrying
 
-		if !parkSignal(current, r.task.Signals, now) {
-			delay := problem.Delay
-
-			if delay <= 0 {
-				delay = n.backoff(current.Attempt, current.ID)
-			}
-
-			current.NextAt = now + min(delay, n.cfg.RetryMax).Milliseconds()
+		if !parkWait(current, r.task.Signals, now) {
+			spec, _ := s.Manifest.node(current.Node)
+			n.scheduleRetry(current, spec.Operation.Retry, now)
 		}
 
 		n.progress(s, current, now)

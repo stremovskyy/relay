@@ -266,6 +266,26 @@ func pendingEffect(t *taskState) *Failure {
 	return selected
 }
 
+// Only confirmed processing may wait without spending the retry budget.
+// An ambiguous result or a retry on another effect still needs a bounded retry.
+func awaitingProvider(t *taskState) bool {
+	pending := false
+
+	for _, e := range t.Effects {
+		if e.Phase == "succeeded" {
+			continue
+		}
+
+		if e.Phase != "uncertain" || e.Problem == nil || e.Problem.Kind != Pending {
+			return false
+		}
+
+		pending = true
+	}
+
+	return pending
+}
+
 func hasSuccessfulEffect(t *taskState) bool {
 	for _, e := range t.Effects {
 		if e.Phase == "succeeded" {

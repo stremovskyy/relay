@@ -39,12 +39,18 @@ func (n *Node) claimFrom(s *runState, now int64, limit int, ids []string) ([]att
 			continue
 		}
 
+		spec, ok := s.Manifest.node(t.Node)
+
+		if !ok {
+			return nil, errors.New("relay: task operation not in plan")
+		}
+
 		var parkCode string
 
 		switch {
-		case waitingForSignal(t) && signalDeadline(t) <= now:
+		case waitingForEvent(t) && signalDeadline(t) <= now:
 			parkCode = signalExpired
-		case t.Attempt-t.RetryBase >= n.cfg.MaxAttempts:
+		case t.Attempt-t.RetryBase >= n.cfg.retryPolicy(spec.Operation.Retry).MaxAttempts:
 			parkCode = "retry_budget_exhausted"
 		}
 
@@ -53,15 +59,9 @@ func (n *Node) claimFrom(s *runState, now int64, limit int, ids []string) ([]att
 			continue
 		}
 
-		spec, ok := s.Manifest.node(t.Node)
-
-		if !ok {
-			return nil, errors.New("relay: task operation not in plan")
-		}
-
 		binding := n.bindings[spec.Operation.Key()]
 
-		if binding == nil || binding.spec != spec.Operation {
+		if binding == nil || !binding.spec.matches(spec.Operation) {
 			n.parkTask(s, t, "handler_version_missing", now)
 			continue
 		}

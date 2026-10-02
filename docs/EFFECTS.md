@@ -35,6 +35,14 @@ Only an explicit `Retry` permits another `Execute` during ordinary processing.
 `Unknown` and `Awaiting` lead to `Resolve` on reentry. An uncertain effect
 parked for attention also needs reconciliation when resumed.
 
+Use `Awaiting` only for a confirmed pending state. A positive delay sets the
+polling interval, even above the retry cap. Zero selects exponential backoff.
+A pending poll preserves the remaining retry budget. An ambiguous
+`Unknown` consumes an attempt.
+A provider that always reports pending can keep a step open indefinitely.
+Use the business deadline and `Invocation.FirstAttemptAt` to decide when
+to escalate to `Attention`. A deadline alone cannot prove refusal.
+
 `EffectClient.MaximumExecuteAge` limits repeat execution from the first
 recorded intent. After that window, another `Execute` needs attention.
 Resolution remains possible. Zero disables this additional bound, including
@@ -70,5 +78,7 @@ A signal arriving after participant acceptance but before its handler is retaine
 For events arriving before acceptance, use a durable ingress inbox.
 Within a step, each signal name holds one event. Delivering the same key
 and JSON value again is safe. A different key or value returns `relay.ErrConflict`.
-A [timeout](RECOVERY.md#signal-deadlines) requires attention. The handler
-interprets the signal separately from any saved effect result.
+Expiry of `Await` [requires attention](RECOVERY.md#signal-deadlines).
+Use [`AwaitUntil`](API.md#timers-and-business-deadlines) to handle a missing
+signal as a business result. The handler interprets a signal separately from
+any saved effect result.

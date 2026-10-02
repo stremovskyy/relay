@@ -31,7 +31,7 @@ type Config struct {
 	AttemptTimeout  time.Duration // Per-handler context timeout, default 20 s.
 	RetryMin        time.Duration // Initial backoff before jitter, default 1 s.
 	RetryMax        time.Duration // Maximum retry delay, default 1 min.
-	MaxAttempts     int           // Attempts per step before attention, default 100.
+	MaxAttempts     int           // Attempts per step excluding managed waits, default 100.
 	MaxFanout       int           // Total items per Each, default 256.
 	MaxMessageBytes int           // Envelope limit, default 4 MiB.
 	MaxStateBytes   int           // Journal record size limit, default 32 MiB.

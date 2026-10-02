@@ -37,13 +37,15 @@ of the number of worker slots.
 | Combined JSON output of one `Each` | 75% of the message limit (3 MiB by default) |
 | Static graph nodes | 128 |
 | Named effects per step | 32 |
-| Await / Signal names per step | 32 / 64 |
+| Combined timer and wait names / signal names per step | 32 / 64 |
 
 Valid concurrency is 1–1024. Lease duration must be at least 30 ms,
 `MaxMessageBytes` at least 1024 and `MaxStateBytes` at least
-`MaxMessageBytes`. `RetryMax` must be at least `RetryMin`. A positive
-retry delay is capped at `RetryMax`. A pending signal preserves the
-[attempt budget](RECOVERY.md#signal-deadlines).
+`MaxMessageBytes`. `RetryMax` must be at least `RetryMin`. These are
+the default backoff base and retry cap. [`WithRetry`](API.md#operation-retries)
+overrides settings for one operation. A worker rejects an effective minimum
+above the maximum. Timers, signal waits and confirmed provider waits preserve
+the remaining attempt budget.
 
 `Concurrency` limits simultaneous handler attempts per node, including
 siblings within one `Each`. Handlers that share application state must be
@@ -85,8 +87,8 @@ and retain the run record and all its committed pages as one unit.
 
 Compare the final service's status with the affected worker's local view.
 `Snapshot` includes business result data and requires authorization. `Inspect`
-reports task/effect state, attempt, lease/token and pending outbox without the
-business result. See the [support guide](SUPPORT.md) for client responses,
+reports task/effect state, attempt, lease/token, the next wake time
+(`NextAt` in Unix milliseconds) and pending outbox without the business result. See the [support guide](SUPPORT.md) for client responses,
 trace correlation and reporting a reproducible problem.
 
 For a growing outbox, check the transport, queue or topic identity, signing keys,
@@ -138,6 +140,10 @@ Persisted plans retain exact manifests and operation schema fingerprints.
 A repeated key uses the first accepted workflow version. Keep namespace,
 tenant, workflow name and initiating service stable across a rollout.
 
+- Upgrade every journal writer and reader before enabling timers,
+  `AwaitUntil` or operation retry overrides. An older writer can drop new
+  fields when it rewrites a record. No SQL table change is required.
+  Keep defaults consistent across replicas sharing a service journal.
 - For a new plan, deploy matching definitions and handlers to receivers
   before accepting new runs. Keep older definitions and handlers available
   through main work, recovery, post-success delivery and outstanding retries.

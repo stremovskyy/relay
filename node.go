@@ -176,7 +176,11 @@ func (n *Node) loadDefinitions() error {
 				return fmt.Errorf("relay: unbound local operation %s", key)
 			}
 
-			if b.spec != s.Operation {
+			if !n.cfg.retryPolicy(s.Operation.Retry).valid() {
+				return fmt.Errorf("relay: retry policy conflicts with worker limits for %s", key)
+			}
+
+			if !b.spec.matches(s.Operation) {
 				return fmt.Errorf("relay: contract mismatch %s", key)
 			}
 		}

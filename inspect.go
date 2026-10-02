@@ -24,6 +24,7 @@ type LocalStep struct {
 	Attempt      int               `json:"attempt"`
 	FencingToken uint64            `json:"fencing_token"`
 	LeaseUntil   int64             `json:"lease_until,omitempty"`
+	NextAt       int64             `json:"next_at,omitempty"` // Scheduled retry or wake time in Unix milliseconds.
 	Code         string            `json:"code,omitempty"`
 	Effects      map[string]string `json:"effects"`
 }
@@ -230,6 +231,10 @@ func inspectStep(t *taskState) LocalStep {
 		FencingToken: t.Token,
 		LeaseUntil:   t.LeaseUntil,
 		Effects:      map[string]string{},
+	}
+
+	if t.Phase == retrying {
+		step.NextAt = t.NextAt
 	}
 
 	if t.Problem != nil {

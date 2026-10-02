@@ -13,6 +13,11 @@
 
 ### Workflows
 
+- [`Sleep`, `SleepUntil` and `AwaitUntil`](docs/API.md#timers-and-business-deadlines)
+  persist wake times in the shared journal. `Inspect` exposes `NextAt`.
+- [`WithRetry`](docs/API.md#operation-retries) sets a retry policy per operation.
+  A provider reporting `Awaiting` preserves the remaining attempt budget
+  and can request a polling interval longer than the retry cap.
 - `Each` processes 32 items at a time under one workflow ID. Workers
   keep completed windows on immutable journal pages and assemble results
   in input order. Large collections can exceed the [configured limits](docs/OPERATIONS.md#runtime-limits).

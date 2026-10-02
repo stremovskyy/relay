@@ -5,6 +5,8 @@ The [order test](../quickstart_test.go) uses `import "github.com/stremovskyy/rel
 | Task | API |
 |---|---|
 | Describe work | [Operations and plans](#plans) or [optional code generation](#optional-code-generation) |
+| Wait for a time or callback | [Timers and business deadlines](#timers-and-business-deadlines) |
+| Set a retry budget for an operation | [`WithRetry`](#operation-retries) |
 | Run a worker | `relay.New` and [`node.Serve`](#runtime) |
 | Accept work without running a worker in the same process | [`relay.NewClient`](#journal-only-clients) |
 | Submit, wait or reopen | [`relay.Start`, `run.Wait` and `relay.Get`](#start-observe-and-recover) |
@@ -115,6 +117,67 @@ from a managed provider adapter leaves the effect uncertain. See
 Plan dependencies provide parallelism. One handler should represent one external
 business effect or one local SQL unit. Unjournaled HTTP/SQL remains outside the
 runtime's guarantees.
+
+## Timers and business deadlines
+
+Return the wait error from a managed handler. Relay saves the wake time in
+the journal and releases the worker. Any replica of that service can claim
+the step when due. The handler runs again from the beginning, so use the
+same wait name on replay and journal side effects with [`Effect`](EFFECTS.md)
+or [`Local`](LOCAL_SQL.md).
+
+| Call | When the handler can continue |
+|---|---|
+| `relay.Sleep(call, "cooldown", time.Minute)` | One minute after the first call, measured by the store |
+| `relay.SleepUntil(call, "open", opensAt)` | At or after the given instant |
+| `relay.AwaitUntil[T](call, "approval", expiresAt)` | With a timely signal or `relay.ErrDeadlineExceeded` |
+| `relay.Await[T](call, "approval", time.Hour)` | With a signal. Expiry [requires operator review](RECOVERY.md#signal-deadlines) |
+
+For example, an invitation can expire as a normal outcome.
+
+```go
+func invitation(call relay.Call, expiresAt time.Time) (string, error) {
+    answer, err := relay.AwaitUntil[string](call, "reply", expiresAt)
+    if errors.Is(err, relay.ErrDeadlineExceeded) {
+        return "expired", nil
+    }
+    return answer, err
+}
+```
+
+Use a positive duration or a fixed timestamp from the input. Keep each name
+unique within a step. A completed timer stays complete on replay. Relay rounds
+wake times up to milliseconds. A worker can run later when all replicas are
+busy or offline. A timer releases its slot without holding a SQL transaction
+or a goroutine. Managed waits cannot run inside an atomic handler.
+
+## Operation retries
+
+A delivery that needs a long backoff can use its own policy.
+
+```go
+deliver := relay.Op[Event, Receipt]("delivery", "send", "v1",
+    relay.WithRetry(relay.RetryPolicy{
+        MaxAttempts: 700,
+        MinDelay:    time.Second,
+        MaxDelay:    time.Hour,
+    }),
+)
+```
+
+Here `relay.Retry("busy", 1024*time.Second)` schedules a retry in 1,024 seconds.
+A zero delay selects exponential backoff with jitter. The explicit bounds apply
+to either delay. Zero policy fields inherit the [worker settings](OPERATIONS.md#runtime-limits).
+Set the same defaults on all replicas. Each item of `Each` has its own budget.
+
+`MaxAttempts` includes the first attempt. A committed wait preserves the remaining
+budget. `Retry`, `Unknown` and attempts lost to lease expiry count against it.
+`call.Attempt()` still increases on every invocation. A provider can return
+[`Awaiting`](EFFECTS.md#result-classification) while it is processing a request.
+
+The policy belongs to the workflow manifest. Change the workflow version
+when changing a policy. The same binding can serve old and new plans.
+Outbox delivery continues to use the worker settings.
 
 ## Runtime
 

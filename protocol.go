@@ -461,7 +461,7 @@ func (n *Node) claimMessages(s *runState, now int64) []message {
 	for _, id := range ids[:min(32, len(ids))] {
 		out := s.Outbox[id]
 		out.Attempts++
-		out.NextAt = now + n.backoff(out.Attempts, id).Milliseconds()
+		out.NextAt = now + n.cfg.retryPolicy(nil).backoff(out.Attempts, id).Milliseconds()
 		batch = append(batch, out.Message)
 	}
 

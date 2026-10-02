@@ -80,10 +80,11 @@ type effectState struct {
 	Resolves  int             `json:"resolves"`
 }
 type signalState struct {
-	Key   string          `json:"key"`
-	Hash  string          `json:"hash"`
-	Value json.RawMessage `json:"value"`
-	Late  bool            `json:"late,omitempty"`
+	Key        string          `json:"key"`
+	Hash       string          `json:"hash"`
+	Value      json.RawMessage `json:"value"`
+	Late       bool            `json:"late,omitempty"`
+	ReceivedAt int64           `json:"received_at,omitempty"`
 }
 type taskState struct {
 	childrenChanged bool                    // transient, consumed by advance before commit
@@ -109,6 +110,7 @@ type taskState struct {
 	Effects         map[string]*effectState `json:"effects"`
 	Signals         map[string]signalState  `json:"signals"`
 	WaitDeadlines   map[string]int64        `json:"wait_deadlines"`
+	Timers          map[string]timerState   `json:"timers,omitempty"`
 }
 type outcome struct {
 	Node     string          `json:"node"`
@@ -402,7 +404,8 @@ func (n *Node) decodeState(row store.Record) (*runState, error) {
 	var children, links int
 
 	for id, t := range s.Tasks {
-		if t == nil || t.ID != id || t.Effects == nil || t.Signals == nil || t.WaitDeadlines == nil {
+		if t == nil || t.ID != id || t.Effects == nil || t.Signals == nil || t.WaitDeadlines == nil ||
+			t.RetryBase < 0 || t.RetryBase > t.Attempt || len(t.Timers)+len(t.WaitDeadlines) > maxWaits {
 			return bad()
 		}
 

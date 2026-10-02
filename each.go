@@ -330,7 +330,7 @@ func archivedWindow(parent string, offset int, tasks []*taskState) any {
 	for _, c := range tasks {
 		if c.Phase != success || !c.Started || len(c.Input) == 0 || len(c.Output) == 0 ||
 			c.Token != 1 || c.Attempt != 1 || c.Revision != 2 || c.RetryBase != 0 || c.Problem != nil ||
-			len(c.Effects)+len(c.Signals)+len(c.WaitDeadlines) != 0 {
+			len(c.Effects)+len(c.Signals)+len(c.WaitDeadlines)+len(c.Timers) != 0 {
 			return tasks
 		}
 	}

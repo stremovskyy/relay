@@ -108,6 +108,7 @@ or [reopen the run](docs/API.md#start-observe-and-recover) by ID.
 
 - [Examples](examples/README.md) include a duplicate webhook, a batch retry
   and a [payment](docs/PAYMENT.md) with a lost charge response.
+- [Timers and business deadlines](docs/API.md#timers-and-business-deadlines) · [Operation retries](docs/API.md#operation-retries)
 - [API and code generation](docs/API.md) · [Adapters](docs/ADAPTERS.md) · [Architecture](docs/ARCHITECTURE.md)
 - [Troubleshooting and diagnostics](docs/SUPPORT.md) · [Recovery](docs/RECOVERY.md) · [Operations](docs/OPERATIONS.md)
 - [Contributing](CONTRIBUTING.md) · [Testing](docs/TESTING.md) · [Releasing](docs/RELEASING.md) · [Changelog](CHANGELOG.md)

@@ -7,16 +7,17 @@ import (
 )
 
 var (
-	ErrClientOnly   = errors.New("relay: client-only node cannot execute or receive work")
-	ErrInvalidPlan  = errors.New("relay: invalid plan")
-	ErrConflict     = errors.New("relay: idempotency conflict")
-	ErrFenced       = errors.New("relay: stale or expired execution")
-	ErrInvalidRun   = errors.New("relay: invalid run")
-	ErrInvalidCall  = errors.New("relay: invalid or closed call scope")
-	ErrUnauthorized = errors.New("relay: unauthorized message")
-	ErrUnsupported  = errors.New("relay: unsupported operation")
-	ErrTooLate      = errors.New("relay: completion already owns the decision")
-	ErrCorruptState = errors.New("relay: invalid persisted state")
+	ErrClientOnly       = errors.New("relay: client-only node cannot execute or receive work")
+	ErrInvalidPlan      = errors.New("relay: invalid plan")
+	ErrConflict         = errors.New("relay: idempotency conflict")
+	ErrFenced           = errors.New("relay: stale or expired execution")
+	ErrInvalidRun       = errors.New("relay: invalid run")
+	ErrInvalidCall      = errors.New("relay: invalid or closed call scope")
+	ErrUnauthorized     = errors.New("relay: unauthorized message")
+	ErrUnsupported      = errors.New("relay: unsupported operation")
+	ErrTooLate          = errors.New("relay: completion already owns the decision")
+	ErrDeadlineExceeded = errors.New("relay: signal deadline exceeded")
+	ErrCorruptState     = errors.New("relay: invalid persisted state")
 )
 
 // ErrorKind describes how Relay should handle a failure.
@@ -56,7 +57,8 @@ func Unknown(code string, delay time.Duration) error {
 	return &Failure{Kind: Uncertain, Code: code, Delay: delay}
 }
 
-// Awaiting reports that the provider is still processing the original operation.
+// Awaiting reports confirmed processing inside Effect. Relay waits for delay
+// before Resolve without consuming a retry. Use Unknown for an ambiguous result.
 func Awaiting(code string, delay time.Duration) error {
 	return &Failure{Kind: Pending, Code: code, Delay: delay}
 }
@@ -92,6 +94,10 @@ func failure(err error, fallback ErrorKind) *Failure {
 		}
 
 		return &c
+	}
+
+	if errors.Is(err, ErrDeadlineExceeded) {
+		return &Failure{Kind: NeedsAttention, Code: "deadline_exceeded"}
 	}
 
 	return &Failure{Kind: fallback, Code: "unclassified_error"}

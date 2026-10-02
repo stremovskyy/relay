@@ -209,7 +209,9 @@ func (n *Node) advance(s *runState, now int64) error {
 }
 
 func (n *Node) advanceTask(s *runState, t *taskState, now int64) (bool, error) {
-	retryBeforeIntent := t.Phase == retrying && t.Problem != nil && t.Problem.Kind == Retryable && len(t.Effects) == 0
+	sleeping := len(t.Timers) != 0 && len(t.WaitDeadlines) == 0 && waitingForEvent(t)
+	retryBeforeIntent := t.Phase == retrying && t.Problem != nil && len(t.Effects) == 0 &&
+		(t.Problem.Kind == Retryable || sleeping)
 
 	if s.stopping(t) && !t.Phase.terminal() && (!t.Started || retryBeforeIntent) {
 		n.finish(s, t, skipped, nil, &Failure{Kind: Rejected, Code: "cancelled_before_start"}, now)

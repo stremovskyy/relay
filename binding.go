@@ -16,19 +16,27 @@ type (
 
 	// OperationSpec records the identity, schemas and execution mode of an operation.
 	OperationSpec struct {
-		Service    string `json:"service"`
-		Name       string `json:"name"`
-		Version    string `json:"version"`
-		InputType  string `json:"input_type"`
-		OutputType string `json:"output_type"`
-		Reversible bool   `json:"reversible,omitempty"`
-		ReadOnly   bool   `json:"read_only,omitempty"`
-		Atomic     bool   `json:"atomic,omitempty"`
+		Service    string       `json:"service"`
+		Name       string       `json:"name"`
+		Version    string       `json:"version"`
+		InputType  string       `json:"input_type"`
+		OutputType string       `json:"output_type"`
+		Reversible bool         `json:"reversible,omitempty"`
+		ReadOnly   bool         `json:"read_only,omitempty"`
+		Atomic     bool         `json:"atomic,omitempty"`
+		Retry      *RetryPolicy `json:"retry,omitempty"`
 	}
 )
 
 // Key returns the versioned service/name@version identity.
 func (s OperationSpec) Key() string { return s.Service + "/" + s.Name + "@" + s.Version }
+
+// The plan owns scheduling. One binding can serve workflows with different retry policies.
+func (s OperationSpec) matches(other OperationSpec) bool {
+	s.Retry, other.Retry = nil, nil
+
+	return s == other
+}
 
 func typeName[T any]() string {
 	t := reflect.TypeFor[T]()

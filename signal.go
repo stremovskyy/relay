@@ -19,7 +19,7 @@ const (
 // Signal persists a webhook-like result even before Await is called, provided
 // the participant has durably accepted the run. The HTTP application must
 // authenticate and authorize the webhook and derive tenant/run/step itself.
-// Late callbacks are retained for explicit recovery with Resume.
+// Await retains late callbacks for Resume. An armed AwaitUntil rejects them.
 // Signals never automatically overwrite a definitive external effect result.
 func (n *Node) Signal(ctx context.Context, tenant, id, step, name, key string, value any) error {
 	if !routing.ValidIdentifier(name) || key == "" || len(key) > 512 || !utf8.ValidString(key) {
@@ -59,7 +59,21 @@ func (n *Node) Signal(ctx context.Context, tenant, id, step, name, key string, v
 
 		now := tx.Now().UnixMilli()
 		deadline, awaited := t.WaitDeadlines[name]
-		t.Signals[name] = signalState{Key: key, Hash: digest(raw), Value: raw, Late: awaited && now >= deadline}
+		timer, armed := t.Timers[name]
+
+		if armed {
+			if !timer.Signal {
+				return ErrConflict
+			}
+
+			if timer.Done || now >= timer.At {
+				return ErrTooLate
+			}
+		}
+
+		t.Signals[name] = signalState{
+			Key: key, Hash: digest(raw), Value: raw, ReceivedAt: now, Late: awaited && now >= deadline,
+		}
 
 		if s.Tasks[step] == nil {
 			p := s.Tasks[t.Parent].Pages
@@ -71,7 +85,7 @@ func (n *Node) Signal(ctx context.Context, tenant, id, step, name, key string, v
 			p.Signals[step] = t.Signals
 		}
 
-		if awaited && waitingForSignal(t) {
+		if (awaited || armed) && waitingForEvent(t) {
 			t.NextAt = min(t.NextAt, now)
 		}
 
@@ -99,6 +113,10 @@ func await[O any](c Call, name string, timeout time.Duration) (O, error) {
 			return err
 		}
 
+		if _, used := t.Timers[name]; used {
+			return ErrConflict
+		}
+
 		if signal, ok := t.Signals[name]; ok {
 			if signal.Late {
 				return Attention(signalExpired)
@@ -115,7 +133,7 @@ func await[O any](c Call, name string, timeout time.Duration) (O, error) {
 		deadline, ok := t.WaitDeadlines[name]
 
 		if !ok {
-			if len(t.WaitDeadlines) >= 32 {
+			if len(t.WaitDeadlines)+len(t.Timers) >= maxWaits {
 				return Attention("wait_limit")
 			}
 
@@ -154,26 +172,51 @@ func signalDeadline(t *taskState) int64 {
 	return next
 }
 
-// A handler cannot accidentally report success after ignoring a pending Await.
-func pendingSignal(t *taskState, now int64) error {
+// A handler cannot report success while a registered wait is outstanding.
+func pendingWait(t *taskState, now int64) error {
 	if deadline := signalDeadline(t); deadline != store.Idle {
 		return waitUntilSignal(deadline, now)
+	}
+
+	for _, timer := range t.Timers {
+		if !timer.Done {
+			// A pending call already has a managed failure. Reaching this
+			// branch means the handler skipped the timer on replay.
+			return Attention("timer_not_resumed")
+		}
 	}
 
 	return nil
 }
 
-func waitingForSignal(t *taskState) bool {
-	return t.Phase == retrying && t.Problem != nil && t.Problem.Kind == Pending &&
-		t.Problem.Code == signalPending && pendingEffect(t) == nil
+func trackedWait(t *taskState, p *Failure) bool {
+	return p != nil && p.Kind == Pending &&
+		((p.Code == signalPending && len(t.WaitDeadlines) != 0) ||
+			(p.Code == timerPending && len(t.Timers) != 0))
 }
 
-func parkSignal(t *taskState, atClaim map[string]signalState, now int64) bool {
-	if !waitingForSignal(t) {
+func waitingForEvent(t *taskState) bool {
+	return t.Phase == retrying && trackedWait(t, t.Problem) && pendingEffect(t) == nil
+}
+
+func parkWait(t *taskState, atClaim map[string]signalState, now int64) bool {
+	if !waitingForEvent(t) {
 		return false
 	}
 
 	next := signalDeadline(t)
+
+	for name, timer := range t.Timers {
+		if timer.Done {
+			continue
+		}
+
+		next = min(next, timer.At)
+
+		if _, delivered := t.Signals[name]; timer.Signal && delivered {
+			next = min(next, now)
+		}
+	}
 
 	// Signal cannot wake an executing task. Recheck under the completion
 	// lock so a callback between Await and handler return is never lost.
