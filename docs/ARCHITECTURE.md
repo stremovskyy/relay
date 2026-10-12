@@ -42,6 +42,11 @@ monotonic fencing tokens. Heartbeats renew ownership. A stale attempt cannot
 commit a journal result under an expired token. Fencing does not recall an HTTP
 request already sent to a provider.
 
+The scheduler skips a run unless its exact plan hash is registered. It
+continues past full pages even when every run on the first page belongs
+to another version. SQL scans use the wake time, run ID and tenant as the
+cursor. Each pass of `Tick` reads one page.
+
 `Serve` shares the node's concurrency budget across due runs. In one transaction
 it can claim several independent tasks from the same run and reserve pending
 outbox deliveries. Handlers start only after commit. Their results can share a
@@ -49,7 +54,9 @@ journal update, with a separate lease and token check for every attempt.
 A slow sibling can keep running while other results commit. Each atomic SQL
 handler still commits its own business rows and result together.
 
-For a fresh `ReadOnly` collection, `Serve` can reserve up to four times
+With [shared tenant limits](OPERATIONS.md#shared-tenant-limits), the claim
+transaction also leases a tenant slot and admits one handler per run per pass.
+Without those limits, a fresh `ReadOnly` collection can reserve up to four times
 the available handler slots within the current 32-item window. Only free
 slots start handlers. The claim transaction assigns a separate fencing
 token to each reserved item and defers its next claim until lease expiry.

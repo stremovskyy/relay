@@ -14,6 +14,7 @@ type attempt struct {
 	binding           *Binding
 	workflow, version string
 	trace             map[string]string
+	timeout           time.Duration
 }
 
 func (n *Node) claimTasks(s *runState, now int64, limit int) ([]attempt, error) {
@@ -94,7 +95,10 @@ func (n *Node) claimFrom(s *runState, now int64, limit int, ids []string) ([]att
 			tasks = make([]attempt, 0, capacity)
 		}
 
-		tasks = append(tasks, attempt{t, binding, s.Manifest.Name, s.Manifest.Version, s.Trace})
+		tasks = append(
+			tasks,
+			attempt{t, binding, s.Manifest.Name, s.Manifest.Version, s.Trace, spec.Operation.AttemptTimeout},
+		)
 	}
 
 	return tasks, nil
@@ -108,7 +112,7 @@ func (n *Node) process(ctx context.Context, key store.Key, slots int, released c
 	err := n.update(ctx, key, nil, func(s *runState, tx store.Transaction) error {
 		now := tx.Now().UnixMilli()
 
-		if tx.Record().WakeAt > now {
+		if _, ok := n.definitions[s.Manifest.Hash]; !ok || tx.Record().WakeAt > now {
 			return errUnchanged
 		}
 
@@ -119,8 +123,28 @@ func (n *Node) process(ctx context.Context, key store.Key, slots int, released c
 			limit--
 		}
 
+		if n.cfg.TenantConcurrency > 0 {
+			// Never hold an outbox delivery behind a busy tenant. Limit the
+			// speculative claim to the one handler covered by admission.
+			if len(messages) > 0 {
+				return nil
+			}
+
+			limit = 1
+		}
+
 		var err error
 		tasks, err = n.claimTasks(s, now, limit)
+
+		if err == nil && len(tasks) > 0 && n.cfg.TenantConcurrency > 0 {
+			if err = n.acquireSlot(ctx, tx, tasks[0].task); errors.Is(err, errTenantBusy) {
+				tasks = nil
+
+				return errUnchanged
+			}
+
+			return err
+		}
 
 		if err == nil && released != nil && len(messages) == 0 {
 			tasks = reserveItems(s, now, limit, tasks)

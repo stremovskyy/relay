@@ -223,6 +223,20 @@ func (s *Store) Update(ctx context.Context, key store.Key, fn func(store.Transac
 	s.records.Commit(r) // rename may be visible even if directory fsync fails
 	s.schedule.Set(key, r.WakeAt)
 
+	if batch.Discarded > 0 {
+		// Only remove files after the tombstone has reached stable storage.
+		if err := s.dir.Sync(); err != nil {
+			return err
+		}
+
+		for i := range batch.Discarded {
+			if err := os.Remove(filepath.Join(s.path, pageName(key, i+1))); err != nil &&
+				!errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+		}
+	}
+
 	return s.dir.Sync()
 }
 
@@ -278,6 +292,17 @@ func writeSynced(f *os.File, data []byte) error {
 	}
 
 	return closeErr
+}
+
+func (s *Store) ScanRuns(ctx context.Context, q store.RunScan) ([]store.Record, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.closed {
+		return nil, errors.New("relay/file: closed")
+	}
+
+	return s.records.Scan(ctx, q)
 }
 
 func (s *Store) Due(ctx context.Context, ns, service string, limit int) ([]store.Key, error) {

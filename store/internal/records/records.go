@@ -5,6 +5,7 @@ package records
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"time"
 
 	"github.com/stremovskyy/relay/store"
@@ -54,6 +55,10 @@ func Apply(
 
 	if r.Key != key {
 		return store.ErrIdentityChanged
+	}
+
+	if batch.Discarded > 0 && len(batch.Pending) > 0 {
+		return errors.New("relay/store: cannot replace retired pages")
 	}
 
 	r.PageCount = batch.Total()

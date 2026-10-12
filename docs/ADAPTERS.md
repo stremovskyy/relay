@@ -165,6 +165,8 @@ if err != nil { return err }
 
 queue, err := relaysql.New(db, dialect, relaysql.Config{Namespace: namespace})
 if err != nil { return err }
+if err := journal.Check(ctx); err != nil { return err }
+if err := queue.Check(ctx); err != nil { return err }
 
 node, err := relay.New(relay.Config{
     Namespace:   namespace,
@@ -191,8 +193,16 @@ calling Relay. No database connection stays reserved during acceptance.
 The adapter deletes an accepted message only if its attempt still owns it.
 An interrupted or failed acceptance becomes eligible again after the lease
 (default 30 seconds). Set `Lease` to cover acceptance and ACK publication.
-Handlers execute later from the journal. Configure a supervisor to restart
-`Serve` on database errors.
+Handlers execute later from the journal. The consumer retries recognized
+connection and transaction failures with jittered backoff capped at five
+seconds. Schema, permission and unclassified errors reach the `Serve`
+supervisor. Fix the cause before restarting the worker.
+
+`queue.Check(ctx)` checks connectivity and columns without DDL. Verify
+write permissions with a delivery test. `queue.Health()` reports the last
+successful poll (including an empty queue), accepted and removed delivery,
+and failure as `LastPoll`, `LastDelivery` and `LastFailure`. These timestamps
+are local to the transport instance. Zero means the event has not occurred.
 
 Byte-identical publications to one queue share a pending row. After removal,
 a repeat publication can elicit a lost ACK. Delivery can repeat after a

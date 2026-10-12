@@ -241,3 +241,125 @@ func TestAwaitUntilUnhandledExpirySurvivesResume(t *testing.T) {
 		t.Fatal(s, err)
 	}
 }
+
+func TestRecheckReusesWakeAcrossSignals(t *testing.T) {
+	ctx := context.Background()
+	c, r, step := startSignalTest(t, 1, func(call Call, in string) (string, error) {
+		if call.Attempt() <= 65 {
+			return "", Recheck(call, time.Minute)
+		}
+
+		return in, nil
+	})
+	n := c.nodes[0]
+	c.pump(t, 1)
+
+	for range 2 {
+		if err := n.Signal(ctx, r.Tenant, r.ID, step, "done", "key", "hint"); err != nil {
+			t.Fatal(err)
+		}
+
+		c.pump(t, 1)
+	}
+
+	s, err := r.Snapshot(ctx)
+
+	if err != nil || s.Steps[step].Attempt != 2 {
+		t.Fatalf("duplicate wake: %+v %v", s, err)
+	}
+
+	key := n.key(r.Tenant, r.ID)
+	before, err := n.cfg.Store.Get(ctx, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for range 64 {
+		c.clock.Advance(time.Minute)
+		c.pump(t, 1)
+	}
+
+	after, err := n.cfg.Store.Get(ctx, key)
+
+	if err != nil || after.Revision-before.Revision != 128 {
+		t.Fatalf("journal writes: %d %v", after.Revision-before.Revision, err)
+	}
+
+	state, err := n.decodeState(after)
+
+	if err != nil || len(state.Tasks[step].Timers) != 0 || state.Snapshot.State != Succeeded {
+		t.Fatalf("recheck: %+v %v", state, err)
+	}
+}
+
+func TestNewSignalOnlyWakesConfirmedProviderPoll(t *testing.T) {
+	for _, when := range []string{"during", "parked", "unknown"} {
+		t.Run(when, func(t *testing.T) {
+			ctx := context.Background()
+			var signal func()
+			var key string
+			resolves := 0
+			adapter := AdapterFuncs[string, string]{
+				ExecuteFunc: func(_ context.Context, inv Invocation, _ string) (string, error) {
+					if key != "" {
+						t.Fatal("repeated Execute")
+					}
+
+					key = inv.Key
+
+					if when == "during" {
+						signal()
+					}
+
+					if when == "unknown" {
+						return "", Unknown("timeout", time.Hour)
+					}
+
+					return "", Awaiting("pending", time.Hour)
+				},
+				ResolveFunc: func(_ context.Context, inv Invocation, _ string) (string, error) {
+					resolves++
+
+					if inv.Key != key {
+						t.Fatal("new invocation key")
+					}
+
+					return "provider", nil
+				},
+			}
+			c, r, step := startSignalTest(
+				t,
+				2,
+				func(call Call, in string) (string, error) { return Effect(call, "charge", adapter, in) },
+			)
+			n := c.nodes[0]
+			signal = func() {
+				if err := n.Signal(ctx, r.Tenant, r.ID, step, "done", "key", "hint"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			c.pump(t, 1)
+
+			if when != "during" {
+				signal()
+			}
+
+			c.pump(t, 1)
+
+			if when == "unknown" {
+				if resolves != 0 {
+					t.Fatal("skipped retry backoff")
+				}
+
+				c.clock.Advance(time.Hour)
+				c.pump(t, 1)
+			}
+
+			result, err := r.Snapshot(ctx)
+
+			if err != nil || resolves != 1 || result.State != Succeeded || string(result.Result) != "\"provider\"" {
+				t.Fatalf("resolves %d, %+v %v", resolves, result, err)
+			}
+		})
+	}
+}

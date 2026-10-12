@@ -34,10 +34,12 @@ const (
 // Failure records a retry decision and code. The cause stays in memory.
 // Keep credentials, personal data and raw provider responses out of Code.
 type Failure struct {
-	Kind  ErrorKind     `json:"kind"`
-	Code  string        `json:"code"`
-	Delay time.Duration `json:"delay,omitempty"`
-	cause error
+	Kind        ErrorKind     `json:"kind"`
+	Code        string        `json:"code"`
+	Delay       time.Duration `json:"delay,omitempty"`
+	cause       error
+	interrupted bool
+	recheck     bool
 }
 
 func (f *Failure) Error() string { return fmt.Sprintf("relay: %s (%s)", f.Kind, f.Code) }

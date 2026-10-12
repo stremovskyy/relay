@@ -37,6 +37,12 @@ parked for attention also needs reconciliation when resumed.
 
 Use `Awaiting` only for a confirmed pending state. A positive delay sets the
 polling interval, even above the retry cap. Zero selects exponential backoff.
+A new, authenticated signal addressed to a polling step can bring its
+next `Resolve` forward. The adapter still checks the original invocation key.
+Signal data cannot confirm an effect. Deduplicated signals and ambiguous
+outcomes keep their scheduled delay. If a provider mandates a minimum
+interval, enforce it in the adapter before making a lookup.
+
 A pending poll preserves the remaining retry budget. An ambiguous
 `Unknown` consumes an attempt.
 A provider that always reports pending can keep a step open indefinitely.

@@ -55,6 +55,46 @@ type Store interface {
 	Due(context.Context, string, string, int) ([]Key, error)
 }
 
+// RunCursor identifies the last record read within a namespace and service.
+type RunCursor struct{ Tenant, ID string }
+
+// RunScan bounds both the number and size of journal reads.
+type RunScan struct {
+	Namespace, Service, Tenant string
+	After                      RunCursor
+	Limit, Prefix              int
+}
+
+// RunScanner lists record prefixes ordered by tenant and run ID. An empty
+// tenant selects the entire service. Pages are independent reads.
+type RunScanner interface {
+	ScanRuns(context.Context, RunScan) ([]Record, error)
+}
+
+// PagePruner is an optional transaction capability for retiring a whole
+// run. A pruned record must never reference or append another page.
+type PagePruner interface{ DiscardPages() }
+
+// TenantSlots serializes admission across replicas in the same journal
+// transaction as the task. Each entry maps a fenced owner to lease expiry
+// in Unix milliseconds. The callback must not retain the map.
+type TenantSlots interface {
+	UpdateSlots(context.Context, Transaction, func(map[string]int64) error) error
+}
+
+// DueCursor orders due entries by wake time, run and tenant. The zero value
+// starts a new sweep.
+type DueCursor struct {
+	WakeAt      int64
+	Run, Tenant string
+}
+
+// DuePager reads the next page strictly after the cursor. Stores without
+// this optimization use progressively larger prefixes of Store.Due.
+type DuePager interface {
+	DuePage(context.Context, string, string, DueCursor, int) ([]Key, DueCursor, error)
+}
+
 // PrefixReader lets status queries fetch metadata and at most limit bytes
 // from the start of Data. The returned record may be incomplete and must
 // never be used in an update. Stores without this optimization use Get.

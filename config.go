@@ -25,16 +25,18 @@ type Config struct {
 	Observer    Observer
 	Propagation Propagation
 
-	Concurrency     int           // Worker slots across runs, default 8.
-	PollInterval    time.Duration // Journal scan interval, default 100 ms.
-	Lease           time.Duration // Renewable ownership interval, default 30 s.
-	AttemptTimeout  time.Duration // Per-handler context timeout, default 20 s.
-	RetryMin        time.Duration // Initial backoff before jitter, default 1 s.
-	RetryMax        time.Duration // Maximum retry delay, default 1 min.
-	MaxAttempts     int           // Attempts per step excluding managed waits, default 100.
-	MaxFanout       int           // Total items per Each, default 256.
-	MaxMessageBytes int           // Envelope limit, default 4 MiB.
-	MaxStateBytes   int           // Journal record size limit, default 32 MiB.
+	TenantConcurrency int           // Shared active handler limit per service and tenant. Zero disables admission control.
+	Concurrency       int           // Worker slots across runs, default 8.
+	PollInterval      time.Duration // Journal scan interval, default 100 ms.
+	Lease             time.Duration // Renewable ownership interval, default 30 s.
+	DrainTimeout      time.Duration // Grace for in-flight handlers after Serve stops claiming. Zero cancels immediately.
+	AttemptTimeout    time.Duration // Per-handler context timeout, default 20 s.
+	RetryMin          time.Duration // Initial backoff before jitter, default 1 s.
+	RetryMax          time.Duration // Maximum retry delay, default 1 min.
+	MaxAttempts       int           // Attempts per step excluding managed waits, default 100.
+	MaxFanout         int           // Total items per Each, default 256.
+	MaxMessageBytes   int           // Envelope limit, default 4 MiB.
+	MaxStateBytes     int           // Journal record size limit, default 32 MiB.
 }
 
 func (c *Config) prepare(clientOnly bool) error {
@@ -81,8 +83,18 @@ func (c *Config) prepare(clientOnly bool) error {
 	setDefault(&c.MaxMessageBytes, 4<<20)
 	setDefault(&c.MaxStateBytes, 32<<20)
 
+	if c.TenantConcurrency < 0 || c.TenantConcurrency > 1024 {
+		return errors.New("relay: invalid tenant concurrency")
+	}
+
+	if !clientOnly && c.TenantConcurrency > 0 {
+		if _, ok := c.Store.(store.TenantSlots); !ok {
+			return errors.New("relay: tenant concurrency requires a store with tenant slots")
+		}
+	}
+
 	if c.Concurrency < 1 || c.Concurrency > 1024 || c.PollInterval <= 0 || c.Lease < 30*time.Millisecond ||
-		c.AttemptTimeout <= 0 ||
+		c.DrainTimeout < 0 || c.AttemptTimeout <= 0 ||
 		c.RetryMin <= 0 ||
 		c.RetryMax < c.RetryMin ||
 		c.MaxAttempts < 1 ||

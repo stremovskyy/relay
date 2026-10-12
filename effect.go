@@ -98,7 +98,7 @@ func performEffect[I, O any](c Call, name string, adapter Adapter[I, O], input I
 
 	inputHash := digest(raw)
 	var cached *effectState
-	var execute bool
+	var execute, poll bool
 	var inv Invocation
 	err = c.scope.node.update(c.Context(), c.scope.key, nil, func(s *runState, tx store.Transaction) error {
 		t, err := checkTask(s, c, tx.Now().UnixMilli())
@@ -141,13 +141,11 @@ func performEffect[I, O any](c Call, name string, adapter Adapter[I, O], input I
 			}
 
 			e.Attempts++
+		} else if e.Phase == "uncertain" && e.Problem != nil && e.Problem.Kind == Pending {
+			poll = true
 		} else {
 			e.Resolves++
 		}
-		// After this commit, a crash leaves the outcome unknown even if
-		// the process died before sending the request.
-		e.Phase = "uncertain"
-		e.Problem = &Failure{Kind: Uncertain, Code: "external_outcome_unknown"}
 		inv = Invocation{
 			Key:            c.OperationKey(name),
 			RunID:          s.ID,
@@ -157,6 +155,17 @@ func performEffect[I, O any](c Call, name string, adapter Adapter[I, O], input I
 			Attempt:        e.Attempts,
 			FirstAttemptAt: time.UnixMilli(e.BeganAt),
 		}
+
+		// Pending already has a durable intent and can only reenter Resolve.
+		// Count completed polls with the outcome, saving a journal rewrite.
+		if poll {
+			return errUnchanged
+		}
+
+		// A crash after this commit requires reconciliation, even if the
+		// process died before sending the request.
+		e.Phase = "uncertain"
+		e.Problem = &Failure{Kind: Uncertain, Code: "external_outcome_unknown"}
 
 		return nil
 	})
@@ -210,6 +219,10 @@ func performEffect[I, O any](c Call, name string, adapter Adapter[I, O], input I
 
 		if e == nil || e.InputHash != inputHash {
 			return ErrConflict
+		}
+
+		if poll {
+			e.Resolves++
 		}
 
 		if problem == nil {

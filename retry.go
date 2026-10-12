@@ -73,7 +73,7 @@ func (n *Node) scheduleRetry(t *taskState, override *RetryPolicy, now int64) {
 
 	attempt := t.Attempt - t.RetryBase
 
-	if t.Problem.Kind == Pending && awaitingProvider(t) {
+	if t.Problem.Kind == Pending && (t.Problem.recheck || awaitingProvider(t)) {
 		t.RetryBase++
 
 		if delay > 0 {

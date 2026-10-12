@@ -77,7 +77,8 @@ func (s *Store) nowQuery() string {
 func keyArgs(k store.Key) []any { return []any{k.Namespace, k.Service, k.Tenant, k.Run} }
 
 const (
-	recordKey    = " FROM relay_state WHERE namespace=? AND service=? AND tenant=? AND run_id=?"
+	recordWhere  = " WHERE namespace=? AND service=? AND tenant=? AND run_id=?"
+	recordKey    = " FROM relay_state" + recordWhere
 	selectRecord = "SELECT revision, page_count, wake_at, data" + recordKey
 )
 
@@ -220,6 +221,12 @@ func (s *Store) Update(ctx context.Context, k store.Key, fn func(store.Transacti
 		return err
 	}
 
+	if batch.Discarded > 0 {
+		if _, err = tx.ExecContext(ctx, s.query("DELETE FROM relay_pages"+recordWhere), keyArgs(k)...); err != nil {
+			return err
+		}
+	}
+
 	if err = s.appendPages(ctx, tx, k, batch); err != nil {
 		return err
 	}
@@ -246,16 +253,36 @@ func (s *Store) Update(ctx context.Context, k store.Key, fn func(store.Transacti
 }
 
 func (s *Store) Due(ctx context.Context, ns, service string, limit int) ([]store.Key, error) {
+	keys, _, err := s.DuePage(ctx, ns, service, store.DueCursor{}, limit)
+
+	return keys, err
+}
+
+// DuePage keeps scanning past runs owned by other plan versions.
+func (s *Store) DuePage(
+	ctx context.Context,
+	ns, service string,
+	after store.DueCursor,
+	limit int,
+) ([]store.Key, store.DueCursor, error) {
+	var last store.DueCursor
+
 	if limit <= 0 {
-		return nil, nil
+		return nil, last, nil
 	}
 
-	q := s.query(
-		"SELECT namespace,service,tenant,run_id FROM relay_state WHERE namespace=? AND service=? AND wake_at<=(" + s.nowQuery() + ") ORDER BY wake_at,run_id,tenant LIMIT ?",
-	)
-	rows, err := s.db.QueryContext(ctx, q, ns, service, limit)
+	q := "SELECT wake_at,run_id,tenant FROM relay_state WHERE namespace=? AND service=? AND wake_at<=(" + s.nowQuery() + ")"
+	args := []any{ns, service}
+
+	if after.Run != "" {
+		q += " AND (wake_at,run_id,tenant)>(?,?,?)"
+		args = append(args, after.WakeAt, after.Run, after.Tenant)
+	}
+
+	q += " ORDER BY wake_at,run_id,tenant LIMIT ?"
+	rows, err := s.db.QueryContext(ctx, s.query(q), append(args, limit)...)
 	if err != nil {
-		return nil, err
+		return nil, last, err
 	}
 
 	defer rows.Close()
@@ -263,25 +290,33 @@ func (s *Store) Due(ctx context.Context, ns, service string, limit int) ([]store
 	var keys []store.Key
 
 	for rows.Next() {
-		var key store.Key
-
-		if err = rows.Scan(&key.Namespace, &key.Service, &key.Tenant, &key.Run); err != nil {
-			return nil, err
+		if err = rows.Scan(&last.WakeAt, &last.Run, &last.Tenant); err != nil {
+			return nil, last, err
 		}
 
-		keys = append(keys, key)
+		keys = append(keys, store.Key{Namespace: ns, Service: service, Run: last.Run, Tenant: last.Tenant})
 	}
 
-	return keys, rows.Err()
+	return keys, last, rows.Err()
 }
 
 // Check verifies connectivity and the journal columns without running DDL or
 // scanning business payloads. It does not validate every index or SQL type.
 func (s *Store) Check(ctx context.Context) error {
-	for _, q := range []string{
+	return s.checkColumns(
+		ctx,
 		"SELECT namespace,service,tenant,run_id,revision,page_count,wake_at,data FROM relay_state WHERE 1=0",
 		"SELECT namespace,service,tenant,run_id,page_id,data FROM relay_pages WHERE 1=0",
-	} {
+	)
+}
+
+// CheckTenantSlots probes the optional admission table without changing data.
+func (s *Store) CheckTenantSlots(ctx context.Context) error {
+	return s.checkColumns(ctx, "SELECT namespace,service,tenant,leases FROM relay_slots WHERE 1=0")
+}
+
+func (s *Store) checkColumns(ctx context.Context, queries ...string) error {
+	for _, q := range queries {
 		rows, err := s.db.QueryContext(ctx, q)
 		if err != nil {
 			return fmt.Errorf("relay/sqlstore: journal schema check failed: %w", err)

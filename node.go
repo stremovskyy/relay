@@ -51,6 +51,9 @@ type Node struct {
 	definitions map[string]Manifest
 	serving     atomic.Bool
 	wake        chan struct{}
+	scanMu      sync.Mutex
+	after       store.DueCursor
+	offset      int
 	clientOnly  bool
 
 	waitMu  sync.Mutex
@@ -282,6 +285,33 @@ func (n *Node) notify() {
 	}
 }
 
+// A full page may consist entirely of incompatible plans or busy tenants.
+// Advance even when no claims were made. End the sweep on a short page
+// and wait for notification or the next poll before starting over.
+func (n *Node) scan(ctx context.Context) ([]store.Key, error) {
+	n.scanMu.Lock()
+	defer n.scanMu.Unlock()
+
+	cfg := &n.cfg
+	limit := cfg.Concurrency * 4
+	var keys []store.Key
+	var err error
+	if pager, ok := cfg.Store.(store.DuePager); ok {
+		keys, n.after, err = pager.DuePage(ctx, cfg.Namespace, cfg.Service, n.after, limit)
+	} else {
+		keys, err = cfg.Store.Due(ctx, cfg.Namespace, cfg.Service, n.offset+limit)
+		keys = keys[min(len(keys), n.offset):]
+		n.offset += len(keys)
+	}
+
+	if err != nil || len(keys) < limit {
+		n.after = store.DueCursor{}
+		n.offset = 0
+	}
+
+	return keys, err
+}
+
 // Serve processes work until cancellation or a worker error. Pending runs
 // survive shutdown. Close the database and transport client after Serve returns.
 func (n *Node) Serve(ctx context.Context) error {
@@ -320,7 +350,7 @@ loop:
 			free += <-released
 		}
 
-		for len(keys) > 0 && free > 0 {
+		for len(keys) > 0 && free > 0 && ctx.Err() == nil {
 			// Split the currently available slots across runs in scan order.
 			slots := max(1, free/len(keys))
 			key := keys[0]
@@ -347,7 +377,7 @@ loop:
 			free += slots
 		case <-wake:
 			var err error
-			keys, err = n.cfg.Store.Due(ctx, n.cfg.Namespace, n.cfg.Service, n.cfg.Concurrency*4)
+			keys, err = n.scan(ctx)
 			if err != nil {
 				keys = nil
 
@@ -394,7 +424,7 @@ func (n *Node) Tick(ctx context.Context) error {
 		return ErrClientOnly
 	}
 
-	keys, err := n.cfg.Store.Due(ctx, n.cfg.Namespace, n.cfg.Service, n.cfg.Concurrency*4)
+	keys, err := n.scan(ctx)
 	if err != nil {
 		return err
 	}

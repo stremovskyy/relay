@@ -8,14 +8,30 @@ import (
 )
 
 const (
-	maxWaits     = 32
-	timerPending = "timer_pending"
+	maxWaits       = 32
+	timerPending   = "timer_pending"
+	recheckPending = "recheck_pending"
 )
 
 type timerState struct {
 	At     int64 `json:"at"`
 	Signal bool  `json:"signal,omitempty"`
 	Done   bool  `json:"done,omitempty"`
+}
+
+// Recheck suspends a read-only step until delay or a new signal. Return
+// its error after a repeatable read. The next attempt reads again. Recheck
+// reuses the task deadline and does not allocate a named timer.
+func Recheck(c Call, delay time.Duration) error {
+	_, err := managed(c, func() (Unit, error) {
+		if delay <= 0 {
+			return Unit{}, ErrInvalidCall
+		}
+
+		return Unit{}, &Failure{Kind: Pending, Code: recheckPending, Delay: delay, recheck: true}
+	})
+
+	return err
 }
 
 // Sleep releases the worker until delay has elapsed on the journal clock.

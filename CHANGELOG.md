@@ -42,6 +42,15 @@
 
 ### Operations
 
+- Workers skip unregistered plans and honor `DrainTimeout` on shutdown.
+  `TenantConcurrency` optionally shares handler slots across replicas
+  with an [additional journal table](docs/OPERATIONS.md#shared-tenant-limits).
+- SQL consumers expose `Check` and `Health` and retry transient failures.
+- `WithAttemptTimeout` bounds an operation. `Recheck` schedules recurring
+  reads without retaining timers. New signals wake confirmed provider polls.
+- [`ListRuns` and `Prune`](docs/OPERATIONS.md#retention) support operator
+  searches and retirement of settled single-service payloads.
+
 - `Run.Status` reads progress without expanding collection history.
   `InspectPage` checks the journal revision between pages.
   [Diagnostic exports](docs/SUPPORT.md#report-a-problem) omit identifiers and payloads.

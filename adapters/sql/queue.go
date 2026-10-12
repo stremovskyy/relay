@@ -58,6 +58,18 @@ func newQueue(db *sql.DB, dialect Dialect, cfg Config) (*sqlQueue, error) {
 	return q, nil
 }
 
+func (q *sqlQueue) check(ctx context.Context) error {
+	rows, err := q.db.QueryContext(
+		ctx,
+		"SELECT id,namespace,service,digest,body,attempt,available_at FROM relay_messages WHERE 1=0",
+	)
+	if err != nil {
+		return err
+	}
+
+	return errors.Join(rows.Close(), rows.Err())
+}
+
 func (q *sqlQueue) publish(ctx context.Context, service string, body []byte) error {
 	hash := sha256.Sum256(body)
 	_, err := q.db.ExecContext(ctx, q.queries.publish, q.namespace, service, hash[:], body)

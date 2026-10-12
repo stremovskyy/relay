@@ -359,9 +359,13 @@ func controlOutcome(s *runState, t *taskState) outcome {
 func (n *Node) decodeState(row store.Record) (*runState, error) {
 	var s *runState
 
-	_, data, err := splitStatus(row.Data)
+	head, data, err := splitStatus(row.Data)
 	if err != nil {
 		return nil, err
+	}
+
+	if head != nil && len(data) == 1 && data[0] == prunedState {
+		return nil, ErrPruned
 	}
 
 	if err := unmarshalState(data, n.cfg.MaxStateBytes, &s); err != nil {

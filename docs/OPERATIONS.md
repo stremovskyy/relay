@@ -4,6 +4,7 @@
 
 1. Provision the [journal and transport](ADAPTERS.md) and check the
    journal on the writer with `journal.Check(ctx)` for SQL stores.
+   For SQL delivery check `queue.Check(ctx)` separately.
 2. Verify the namespace, service ID, [trusted keys](SECURITY.md) and
    workflow definitions on both sides of each handoff.
 3. Exercise a complete request on disposable services. Check the main
@@ -19,6 +20,8 @@ can have its own polling, lease and timeout settings.
 | Setting | Default |
 |---|---:|
 | `Concurrency` per node | 8 |
+| `TenantConcurrency` across replicas | Disabled |
+| `DrainTimeout` | 0 (immediate cancellation) |
 | `PollInterval` | 100 ms |
 | `Lease` | 30 s |
 | `AttemptTimeout` | 20 s |
@@ -83,6 +86,41 @@ Use a fresh journal with the supplied two-table schema. This build uses
 record schema 2. Run matching workers and clients together. Back up, restore
 and retain the run record and all its committed pages as one unit.
 
+## Shared tenant limits
+
+With SQL journals, set `TenantConcurrency` to 1–1024 to cap simultaneous
+handler leases for each namespace, service and tenant across replicas.
+Install `relay_slots` on the journal writer first. Use the
+[MySQL](../store/sqlstore/schema/slots/mysql.sql),
+[PostgreSQL](../store/sqlstore/schema/slots/postgres.sql) or
+[SQLite](../store/sqlstore/schema/slots/sqlite.sql) script. Give workers
+SELECT, INSERT and UPDATE privileges. Call `journal.CheckTenantSlots(ctx)`
+before starting workers. Enable the same limit on **every**
+worker after draining workers that ignore it.
+
+Admission, renewal and release use the task transaction. Expired owners
+lose their slots. A busy tenant keeps its attempt budget and the scan moves
+on to later runs. With this limit enabled, workers claim one handler per
+run per pass and skip speculative `Each` reservations. Budget for the extra
+SQL locking and measure with your tenant mix. This limits active leases.
+An external request can outlive its lease. Retain provider idempotency and
+enforce any request-per-second quota separately.
+
+## Worker shutdown
+
+Stop accepting traffic, cancel the `Serve` context and wait for its return
+before closing pools. Set `DrainTimeout` to give claimed work time to finish
+while heartbeats continue. The handler's own deadline still applies.
+Workers stop scanning and refilling `Each` batches when cancellation arrives.
+Allow additional time for commits, transport shutdown and handlers to return.
+Go cannot interrupt a handler that ignores its context.
+
+An interrupted handler returning the worker context error can be claimed
+again without spending its last retry. Relay checks the journal under the
+lease token before retrying an interrupted atomic write. A recorded external
+intent with an unknown outcome still requires `Resolve`. Use `run.Cancel`
+only for a business request to stop a workflow.
+
 ## Diagnosis
 
 Compare the final service's status with the affected worker's local view.
@@ -122,13 +160,26 @@ late callbacks and duplicate requests on the deployment topology.
 
 ## Retention
 
-Relay keeps journal data until you remove it. A successful run may still
-have pending notifications or messages in transit. Deleting an inbox entry,
-effect or request key too soon can cause a duplicate charge.
+Use `node.ListRuns(ctx, relay.RunQuery{Tenant: tenant, State: relay.RequiresAttention,
+UpdatedBefore: cutoff})` for operator searches. An empty tenant includes
+the entire local service. Authorize this view. It includes identifiers and
+failure codes. The limit bounds scanned records before filtering (default 50,
+maximum 256). Set `query.After = page.Next` until `page.Next.ID` is empty,
+including when a page contains no matches. Each page reflects a fresh read.
 
-Before pruning, check that every participant has finished and drained its
-outbox. Retain enough information to reject late duplicates. Test replay
-against the provider's key retention window.
+`node.Prune(ctx, tenant, runID, cutoff)` permanently removes payloads,
+effects and pages from one settled single-service run. Use a nonzero
+cutoff in the past. Relay checks the last journal update under lock,
+including writes after the main result. It refuses distributed runs,
+pending `AfterSuccess` work, unresolved effects and undrained messages.
+A local projection cannot prove all peers have finished.
+
+Choose a retention window covering support, recovery and provider replay.
+After pruning, `Status` and `ListRuns` retain identifiers, counts and the
+final state with `Pruned` set. The failure code is cleared. Result reads
+and another `Start` with the same identity return `relay.ErrPruned`.
+Keep that record to block late duplicates. Backups and external systems
+have their own retention periods.
 
 Restoring an old database backup differs from normal process restart. It may
 remove accepted-message or confirmed-effect records while external effects still
@@ -140,9 +191,13 @@ Persisted plans retain exact manifests and operation schema fingerprints.
 A repeated key uses the first accepted workflow version. Keep namespace,
 tenant, workflow name and initiating service stable across a rollout.
 
+- Workers claim only registered manifest hashes. Other versions stay due
+  until a compatible worker runs. Monitor overdue records and keep at least
+  one compatible replica serving each live version.
 - Upgrade every journal writer and reader before enabling timers,
-  `AwaitUntil` or operation retry overrides. An older writer can drop new
-  fields when it rewrites a record. No SQL table change is required.
+  `Recheck`, pruning or operation timeout and retry overrides. An older writer
+  can drop new fields when it rewrites a record. Only the optional tenant
+  limit needs an additional SQL table.
   Keep defaults consistent across replicas sharing a service journal.
 - For a new plan, deploy matching definitions and handlers to receivers
   before accepting new runs. Keep older definitions and handlers available

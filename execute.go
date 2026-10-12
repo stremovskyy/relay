@@ -67,7 +67,7 @@ func (n *Node) execute(parent context.Context, key store.Key, a attempt) *taskRe
 
 		c.scope.closed.Store(true)
 
-		return &taskResult{task: t, err: err, end: finish}
+		return &taskResult{task: t, err: c.workerError(err), end: finish}
 	}
 
 	result, err := safeInvoke(binding, c, t.Input, t.Undo)
@@ -75,9 +75,34 @@ func (n *Node) execute(parent context.Context, key store.Key, a attempt) *taskRe
 	return &taskResult{task: t, output: result, err: c.closeHandler(err), end: finish}
 }
 
+var errAttemptTimeout = errors.New("relay: attempt timed out")
+
+// Claims and speculative dispatch use parent directly. Only work already
+// claimed gets a grace period, including its lease heartbeat.
+func attemptContext(parent context.Context, timeout, grace time.Duration) (context.Context, context.CancelFunc) {
+	if grace == 0 {
+		return context.WithTimeoutCause(parent, timeout, errAttemptTimeout)
+	}
+
+	ctx, cancel := context.WithTimeoutCause(context.WithoutCancel(parent), timeout, errAttemptTimeout)
+	stop := context.AfterFunc(parent, func() {
+		timer := time.NewTimer(grace)
+		defer timer.Stop()
+
+		select {
+		case <-ctx.Done():
+		case <-timer.C:
+			cancel()
+		}
+	})
+
+	return ctx, func() { stop(); cancel() }
+}
+
 func (n *Node) beginCall(parent context.Context, key store.Key, a attempt) (Call, func(error)) {
 	t := a.task
-	ctx, cancel := context.WithTimeout(parent, n.cfg.AttemptTimeout)
+	setDefault(&a.timeout, n.cfg.AttemptTimeout)
+	ctx, cancel := attemptContext(parent, a.timeout, n.cfg.DrainTimeout)
 	info := AttemptInfo{
 		Namespace:    n.cfg.Namespace,
 		Service:      n.cfg.Service,
@@ -103,7 +128,7 @@ func (n *Node) beginCall(parent context.Context, key store.Key, a attempt) (Call
 		}
 	}
 
-	scope := &callScope{node: n, key: key, task: t.ID, token: t.Token, ctx: ctx, info: info}
+	scope := &callScope{node: n, key: key, task: t.ID, token: t.Token, ctx: ctx, worker: parent, info: info}
 	scope.active.Store(true)
 	c := Call{scope}
 	heartbeatStop := make(chan struct{})
@@ -161,7 +186,7 @@ func (n *Node) renewLease(c Call) error {
 
 		current.LeaseUntil = tx.Now().UnixMilli() + n.cfg.Lease.Milliseconds()
 
-		return nil
+		return n.updateSlot(beatCtx, tx, current, current.LeaseUntil)
 	})
 }
 
@@ -194,7 +219,7 @@ func (n *Node) executeAtomic(c Call, binding *Binding) error {
 
 		n.finish(s, current, success, result, nil, tx.Now().UnixMilli())
 
-		return nil
+		return n.updateSlot(c.Context(), tx, current, 0)
 	})
 }
 
@@ -269,6 +294,10 @@ func (n *Node) commitGroup(
 				current.startAttempt()
 			}
 
+			if err := n.updateSlot(finishCtx, tx, current, 0); err != nil {
+				return err
+			}
+
 			n.applyResult(s, current, r, now)
 			refill = refill && current.Phase == success && current.Parent == parent
 			changed = true
@@ -341,6 +370,15 @@ func (n *Node) applyResult(s *runState, current *taskState, r *taskResult, now i
 
 	problem := failure(r.err, NeedsAttention)
 
+	if problem.interrupted {
+		if pending := pendingEffect(current); pending != nil {
+			problem = pending
+		} else {
+			current.RetryBase++
+			problem.Delay = time.Millisecond
+		}
+	}
+
 	if problem.Kind == Rejected && hasUncertainEffect(current) {
 		problem = &Failure{Kind: NeedsAttention, Code: "unresolved_effects_before_rejection"}
 	}
@@ -349,7 +387,15 @@ func (n *Node) applyResult(s *runState, current *taskState, r *taskResult, now i
 		problem = &Failure{Kind: NeedsAttention, Code: "partial_step_effects"}
 	}
 
-	if (problem.Kind == Uncertain || problem.Kind == Pending) && !hasUncertainEffect(current) &&
+	if problem.recheck {
+		spec, _ := s.Manifest.node(current.Node)
+
+		if !spec.Operation.ReadOnly || len(current.Effects) > 0 || pendingWait(current, now) != nil {
+			problem = &Failure{Kind: NeedsAttention, Code: "invalid_recheck"}
+		}
+	}
+
+	if !problem.recheck && (problem.Kind == Uncertain || problem.Kind == Pending) && !hasUncertainEffect(current) &&
 		!trackedWait(current, problem) {
 		problem = &Failure{Kind: NeedsAttention, Code: "untracked_external_outcome"}
 	}
@@ -372,6 +418,10 @@ func (n *Node) applyResult(s *runState, current *taskState, r *taskResult, now i
 		if !parkWait(current, r.task.Signals, now) {
 			spec, _ := s.Manifest.node(current.Node)
 			n.scheduleRetry(current, spec.Operation.Retry, now)
+
+			if polling(current) && len(current.Signals) > len(r.task.Signals) {
+				current.NextAt = now
+			}
 		}
 
 		n.progress(s, current, now)

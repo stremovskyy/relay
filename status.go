@@ -16,6 +16,7 @@ import (
 // and skipped items. A later collection may increase the total.
 type RunStatus struct {
 	State                 Status `json:"state"`
+	Pruned                bool   `json:"pruned,omitempty"`
 	Sequence              uint64 `json:"sequence"`
 	UpdatedAt             int64  `json:"updated_at"`
 	Code                  string `json:"code,omitempty"`
@@ -45,18 +46,24 @@ func (n *Node) Status(ctx context.Context, tenant, id string) (RunStatus, error)
 	var err error
 	if reader, ok := n.cfg.Store.(store.PrefixReader); ok {
 		row, err = reader.GetPrefix(ctx, key, statusReadLimit)
-
-		// A plain record without an index must be read in full if the
-		// prefix ends before the payload (for example after a restart).
-		if err == nil && len(row.Data) == statusReadLimit && row.Data[0] != indexedState {
-			row, err = n.cfg.Store.Get(ctx, key)
-		}
 	} else {
 		row, err = n.cfg.Store.Get(ctx, key)
 	}
 
 	if err != nil {
 		return RunStatus{}, err
+	}
+
+	return n.recordStatus(ctx, row)
+}
+
+func (n *Node) recordStatus(ctx context.Context, row store.Record) (RunStatus, error) {
+	if len(row.Data) == statusReadLimit && row.Data[0] != indexedState {
+		var err error
+		row, err = n.cfg.Store.Get(ctx, row.Key)
+		if err != nil {
+			return RunStatus{}, err
+		}
 	}
 
 	head, _, err := splitStatus(row.Data)
@@ -67,7 +74,7 @@ func (n *Node) Status(ctx context.Context, tenant, id string) (RunStatus, error)
 	if head != nil {
 		var h statusIndex
 
-		if json.Unmarshal(head, &h) != nil || h.ID != id || h.Tenant != tenant || !h.State.valid() ||
+		if json.Unmarshal(head, &h) != nil || h.ID != row.Key.Run || h.Tenant != row.Key.Tenant || !h.State.valid() ||
 			h.ItemsCompleted < 0 ||
 			h.ItemsCompleted > h.ItemsTotal {
 			return RunStatus{}, ErrCorruptState
@@ -192,7 +199,11 @@ type statusIndex struct {
 }
 
 func (s *runState) statusHeader() ([]byte, error) {
-	raw, err := json.Marshal(statusIndex{ID: s.ID, Tenant: s.Tenant, RunStatus: s.runStatus()})
+	return encodeStatus(s.ID, s.Tenant, s.runStatus())
+}
+
+func encodeStatus(id, tenant string, status RunStatus) ([]byte, error) {
+	raw, err := json.Marshal(statusIndex{ID: id, Tenant: tenant, RunStatus: status})
 	if err != nil {
 		return nil, err
 	}

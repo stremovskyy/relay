@@ -96,6 +96,10 @@ func (s *Store) Update(ctx context.Context, key store.Key, fn func(store.Transac
 		return err
 	}
 
+	if batch.Discarded > 0 {
+		delete(s.pages, key)
+	}
+
 	if len(batch.Pending) > 0 {
 		s.pages[key] = append(s.pages[key], batch.Pending...)
 	}
@@ -104,6 +108,13 @@ func (s *Store) Update(ctx context.Context, key store.Key, fn func(store.Transac
 	s.schedule.Set(key, r.WakeAt)
 
 	return nil
+}
+
+func (s *Store) ScanRuns(ctx context.Context, q store.RunScan) ([]store.Record, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return s.records.Scan(ctx, q)
 }
 
 func (s *Store) Due(ctx context.Context, ns, service string, limit int) ([]store.Key, error) {

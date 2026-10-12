@@ -18,6 +18,7 @@ type callScope struct {
 	task          string
 	token         uint64
 	ctx           context.Context
+	worker        context.Context
 	active        atomic.Bool
 	closed        atomic.Bool
 	managed       atomic.Bool
@@ -120,7 +121,7 @@ func (c Call) recordFailure(err error) {
 		return
 	}
 
-	next := failure(err, NeedsAttention)
+	next := failure(c.workerError(err), NeedsAttention)
 
 	for {
 		old := c.scope.fault.Load()
@@ -135,6 +136,24 @@ func (c Call) recordFailure(err error) {
 	}
 }
 
+// Only a worker shutdown interrupts a claim. A handler deadline, an explicit
+// decision, a lost lease and a workflow cancellation keep their own semantics.
+func (c Call) workerError(err error) error {
+	if err == nil || c.scope.worker == nil || c.scope.worker.Err() == nil || c.Context().Err() == nil ||
+		context.Cause(c.Context()) == errAttemptTimeout {
+		return err
+	}
+
+	var f *Failure
+
+	if errors.As(err, &f) ||
+		(!errors.Is(err, c.Context().Err()) && !(c.scope.atomicHandler && errors.Is(err, sql.ErrTxDone))) {
+		return err
+	}
+
+	return &Failure{Kind: Retryable, Code: "worker_stopped", interrupted: true}
+}
+
 // Close the handler's access while the worker still holds the lease to commit its result.
 func (c Call) closeHandler(err error) error {
 	c.scope.closed.Store(true)
@@ -142,6 +161,8 @@ func (c Call) closeHandler(err error) error {
 	if c.scope.managed.Load() {
 		c.recordFailure(Attention("managed_operation_outlived_handler"))
 	}
+
+	err = c.workerError(err)
 
 	if f := c.scope.fault.Load(); f != nil {
 		if err == nil || failurePriority(f) > failurePriority(failure(err, NeedsAttention)) {

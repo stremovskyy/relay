@@ -160,14 +160,9 @@ func TestPendingRunRejectsChangedUnderlyingType(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		if s, err := r.Snapshot(ctx); err != nil || s.State != RequiresAttention ||
-			s.Code != "handler_version_missing" {
+		if s, err := r.Snapshot(ctx); err != nil || s.State.Terminal() || s.State == RequiresAttention {
 			t.Fatalf("snapshot=%+v err=%v", s, err)
 		}
-	}
-
-	if err := n.Resume(ctx, r.Tenant, r.ID, w.Definition().Result); err != nil {
-		t.Fatal(err)
 	}
 
 	c.pump(t, 2)

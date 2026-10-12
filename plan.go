@@ -567,6 +567,10 @@ func validateManifest(m Manifest) error {
 			return bad("invalid operation identity")
 		}
 
+		if o.AttemptTimeout < 0 {
+			return bad("invalid attempt timeout for %s", o.Key())
+		}
+
 		if o.Retry != nil && !o.Retry.valid() {
 			return bad("invalid retry policy for %s", o.Key())
 		}

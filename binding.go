@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
+	"time"
 )
 
 // Unit represents a successful operation with no result fields.
@@ -16,15 +17,16 @@ type (
 
 	// OperationSpec records the identity, schemas and execution mode of an operation.
 	OperationSpec struct {
-		Service    string       `json:"service"`
-		Name       string       `json:"name"`
-		Version    string       `json:"version"`
-		InputType  string       `json:"input_type"`
-		OutputType string       `json:"output_type"`
-		Reversible bool         `json:"reversible,omitempty"`
-		ReadOnly   bool         `json:"read_only,omitempty"`
-		Atomic     bool         `json:"atomic,omitempty"`
-		Retry      *RetryPolicy `json:"retry,omitempty"`
+		Service        string        `json:"service"`
+		Name           string        `json:"name"`
+		Version        string        `json:"version"`
+		InputType      string        `json:"input_type"`
+		OutputType     string        `json:"output_type"`
+		Reversible     bool          `json:"reversible,omitempty"`
+		ReadOnly       bool          `json:"read_only,omitempty"`
+		Atomic         bool          `json:"atomic,omitempty"`
+		AttemptTimeout time.Duration `json:"attempt_timeout,omitempty"`
+		Retry          *RetryPolicy  `json:"retry,omitempty"`
 	}
 )
 
@@ -34,6 +36,7 @@ func (s OperationSpec) Key() string { return s.Service + "/" + s.Name + "@" + s.
 // The plan owns scheduling. One binding can serve workflows with different retry policies.
 func (s OperationSpec) matches(other OperationSpec) bool {
 	s.Retry, other.Retry = nil, nil
+	s.AttemptTimeout, other.AttemptTimeout = 0, 0
 
 	return s == other
 }
@@ -115,6 +118,11 @@ func Op[I, O any](service, name, version string, options ...OperationOption) Ope
 
 // OperationOption configures an operation at declaration time.
 type OperationOption func(*OperationSpec)
+
+// WithAttemptTimeout sets a plan-specific handler deadline. Zero uses Config.AttemptTimeout.
+func WithAttemptTimeout(timeout time.Duration) OperationOption {
+	return func(s *OperationSpec) { s.AttemptTimeout = timeout }
+}
 
 // Reversible requires a matching compensation handler.
 func Reversible() OperationOption { return func(s *OperationSpec) { s.Reversible = true } }

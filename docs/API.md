@@ -6,7 +6,8 @@ The [order test](../quickstart_test.go) uses `import "github.com/stremovskyy/rel
 |---|---|
 | Describe work | [Operations and plans](#plans) or [optional code generation](#optional-code-generation) |
 | Wait for a time or callback | [Timers and business deadlines](#timers-and-business-deadlines) |
-| Set a retry budget for an operation | [`WithRetry`](#operation-retries) |
+| Bound attempts and retries | [`WithAttemptTimeout` and `WithRetry`](#operation-retries) |
+| Find runs or retire old payloads | [`ListRuns` and `Prune`](OPERATIONS.md#retention) |
 | Run a worker | `relay.New` and [`node.Serve`](#runtime) |
 | Accept work without running a worker in the same process | [`relay.NewClient`](#journal-only-clients) |
 | Submit, wait or reopen | [`relay.Start`, `run.Wait` and `relay.Get`](#start-observe-and-recover) |
@@ -151,12 +152,22 @@ wake times up to milliseconds. A worker can run later when all replicas are
 busy or offline. A timer releases its slot without holding a SQL transaction
 or a goroutine. Managed waits cannot run inside an atomic handler.
 
+For a recurring read, declare the operation `relay.ReadOnly()` and return
+`relay.Recheck(call, 20*time.Second)` while a fresh lookup is still needed.
+Each suspension reuses the step's next wake time, consumes no retry and
+keeps no timer history. Any new signal to that step wakes the read early.
+Repeated delivery of the same signal leaves the schedule unchanged.
+Check a business deadline on each read. Use `AwaitUntil` when no
+intermediate checks are needed. Keep mutations and managed effects
+out of a rechecking step.
+
 ## Operation retries
 
 A delivery that needs a long backoff can use its own policy.
 
 ```go
 deliver := relay.Op[Event, Receipt]("delivery", "send", "v1",
+    relay.WithAttemptTimeout(35*time.Second),
     relay.WithRetry(relay.RetryPolicy{
         MaxAttempts: 700,
         MinDelay:    time.Second,
@@ -165,6 +176,10 @@ deliver := relay.Op[Event, Receipt]("delivery", "send", "v1",
 )
 ```
 
+Each invocation gets up to 35 seconds, including work done by adapters.
+A zero timeout inherits `Config.AttemptTimeout`. Handlers must respect
+`call.Context()`. A deadline does not establish the outcome of a request.
+
 Here `relay.Retry("busy", 1024*time.Second)` schedules a retry in 1,024 seconds.
 A zero delay selects exponential backoff with jitter. The explicit bounds apply
 to either delay. Zero policy fields inherit the [worker settings](OPERATIONS.md#runtime-limits).
@@ -172,6 +187,9 @@ Set the same defaults on all replicas. Each item of `Each` has its own budget.
 
 `MaxAttempts` includes the first attempt. A committed wait preserves the remaining
 budget. `Retry`, `Unknown` and attempts lost to lease expiry count against it.
+A lost response followed by a lookup that authorizes another send can use
+two attempts per send. Check the business expiry before sending. An attempt
+limit alone cannot guarantee a delivery window.
 `call.Attempt()` still increases on every invocation. A provider can return
 [`Awaiting`](EFFECTS.md#result-classification) while it is processing a request.
 
@@ -188,8 +206,8 @@ the [SQL](ADAPTERS.md#sql-transport) or [Asynq](ADAPTERS.md#asynq) setup.
 `relay.New(Config, Service...)` validates bindings, handler modes, compensators
 and registered manifests. It runs no DDL. `node.Serve(ctx)` runs
 transport acceptance, outbox delivery and journal workers. Canceling its
-context stops the worker. Accepted runs stay in the journal. Close clients
-and databases after `Serve` returns.
+context stops claims and starts [shutdown](OPERATIONS.md#worker-shutdown).
+Accepted runs stay in the journal. Close clients and databases after `Serve` returns.
 
 With `relayasynq.NewWithServer`, the application constructs the native client
 and server. `Serve` starts and shuts down the server. Queue names

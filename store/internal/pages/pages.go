@@ -8,11 +8,18 @@ import (
 )
 
 type Batch struct {
-	Count uint64
+	Count     uint64
+	Discarded uint64
 
 	Load func(uint64) ([]byte, error)
 
 	Pending [][]byte
+}
+
+func (b *Batch) DiscardPages() {
+	b.Discarded += b.Count
+	b.Count = 0
+	b.Pending = nil
 }
 
 func (b *Batch) AppendPage(data []byte) uint64 {

@@ -85,12 +85,19 @@ func (n *Node) Signal(ctx context.Context, tenant, id, step, name, key string, v
 			p.Signals[step] = t.Signals
 		}
 
-		if (awaited || armed) && waitingForEvent(t) {
+		if ((awaited || armed) && waitingForEvent(t)) || polling(t) {
 			t.NextAt = min(t.NextAt, now)
 		}
 
 		return nil
 	})
+}
+
+// A new signal only asks the worker to check again. In particular it
+// cannot confirm an effect or bypass backoff for an ambiguous outcome.
+func polling(t *taskState) bool {
+	return t.Phase == retrying && t.Problem != nil && t.Problem.Kind == Pending &&
+		(awaitingProvider(t) || (t.Problem.Code == recheckPending && len(t.Effects) == 0))
 }
 
 // Await parks the task until delivery or its original deadline without blocking

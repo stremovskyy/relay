@@ -70,6 +70,10 @@ func TestTransport(t *testing.T) {
 					t.Fatal(err)
 				}
 
+				if err := q.Check(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+
 				return q
 			}
 

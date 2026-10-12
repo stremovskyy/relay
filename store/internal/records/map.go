@@ -2,6 +2,7 @@ package records
 
 import (
 	"context"
+	"sort"
 	"time"
 
 	"github.com/stremovskyy/relay/store"
@@ -35,6 +36,51 @@ func (m Map) Read(key store.Key, revision uint64, limit int) (store.Record, erro
 	}
 
 	return clone(r), nil
+}
+
+// Scan copies only the selected prefixes under the store lock.
+func (m Map) Scan(ctx context.Context, q store.RunScan) ([]store.Record, error) {
+	if q.Limit <= 0 || q.Prefix < 0 {
+		return nil, nil
+	}
+
+	var keys []store.Key
+
+	for key := range m {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+
+		if key.Namespace != q.Namespace || key.Service != q.Service || (q.Tenant != "" && key.Tenant != q.Tenant) {
+			continue
+		}
+
+		if key.Tenant < q.After.Tenant || (key.Tenant == q.After.Tenant && key.Run <= q.After.ID) {
+			continue
+		}
+
+		keys = append(keys, key)
+	}
+
+	sort.Slice(keys, func(i, j int) bool {
+		if keys[i].Tenant != keys[j].Tenant {
+			return keys[i].Tenant < keys[j].Tenant
+		}
+
+		return keys[i].Run < keys[j].Run
+	})
+	var rows []store.Record
+
+	for _, key := range keys[:min(len(keys), q.Limit)] {
+		r, err := m.Read(key, 0, q.Prefix)
+		if err != nil {
+			return nil, err
+		}
+
+		rows = append(rows, r)
+	}
+
+	return rows, nil
 }
 
 // Stage leaves the committed record untouched until the store calls Commit.

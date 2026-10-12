@@ -7,6 +7,8 @@ import (
 	"database/sql"
 	"errors"
 	"log/slog"
+	"math/rand/v2"
+	"sync"
 	"time"
 
 	"github.com/stremovskyy/relay"
@@ -32,8 +34,10 @@ type Config struct {
 
 // Transport delivers Relay envelopes through a shared relay_messages table.
 type Transport struct {
-	queue queue
-	cfg   Config
+	queue  queue
+	cfg    Config
+	mu     sync.Mutex
+	health Health
 }
 
 type delivery struct {
@@ -42,6 +46,7 @@ type delivery struct {
 }
 
 type queue interface {
+	check(context.Context) error
 	publish(context.Context, string, []byte) error
 	claim(context.Context, string) (delivery, bool, error)
 	remove(context.Context, delivery) error
@@ -84,13 +89,39 @@ func (t *Transport) Publish(ctx context.Context, service string, body []byte) er
 	return t.queue.publish(ctx, service, body)
 }
 
+// Check probes queue connectivity and columns. It does not run DDL or test write privileges.
+func (t *Transport) Check(ctx context.Context) error {
+	return t.queue.check(ctx)
+}
+
+// Health contains local consumer timestamps. Zero means no such event yet.
+type Health struct {
+	LastPoll     time.Time // Successful claim query, including an empty queue.
+	LastDelivery time.Time // Accepted and removed.
+	LastFailure  time.Time // Queue or receiver error.
+}
+
+// Health returns the most recent consumer observations without probing the writer.
+func (t *Transport) Health() Health {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	return t.health
+}
+
+func (t *Transport) mark(field *time.Time) {
+	t.mu.Lock()
+	*field = time.Now()
+	t.mu.Unlock()
+}
+
 func (t *Transport) Consume(ctx context.Context, service string, accept func(context.Context, []byte) error) error {
 	if !routing.ValidIdentifier(service) || accept == nil {
 		return errors.New("relay/sql: valid service and receiver required")
 	}
 
-	ticker := time.NewTicker(t.cfg.PollInterval)
-	defer ticker.Stop()
+	const initial = 100 * time.Millisecond
+	backoff := initial
 
 	for ctx.Err() == nil {
 		found, err := t.deliver(ctx, service, accept)
@@ -99,15 +130,29 @@ func (t *Transport) Consume(ctx context.Context, service string, accept func(con
 			return nil
 		}
 
+		delay := t.cfg.PollInterval
 		if err != nil {
-			return err
+			t.mark(&t.health.LastFailure)
+
+			if !transient(err) {
+				return err
+			}
+
+			// Back off the scan. A claimed message remains fenced by its delivery attempt.
+			delay = backoff/2 + rand.N(backoff/2)
+			backoff = min(5*time.Second, backoff*2)
+		} else {
+			backoff = initial
+
+			if found {
+				continue
+			}
 		}
 
-		if !found {
-			select {
-			case <-ctx.Done():
-			case <-ticker.C:
-			}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(delay):
 		}
 	}
 
@@ -121,18 +166,29 @@ func (t *Transport) deliver(
 ) (bool, error) {
 	d, found, err := t.queue.claim(ctx, service)
 
+	if err == nil {
+		t.mark(&t.health.LastPoll)
+	}
+
 	if err != nil || !found {
 		return false, err
 	}
 
 	err = accept(ctx, d.body)
 	if err == nil {
-		return true, t.queue.remove(ctx, d)
+		err = t.queue.remove(ctx, d)
+		if err == nil {
+			t.mark(&t.health.LastDelivery)
+		}
+
+		return true, err
 	}
 
 	if ctx.Err() != nil {
 		return false, ctx.Err()
 	}
+
+	t.mark(&t.health.LastFailure)
 
 	if errors.Is(err, relay.ErrUnauthorized) {
 		// Keep rejected bytes for investigation without blocking the queue.
