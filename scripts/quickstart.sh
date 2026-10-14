@@ -53,8 +53,8 @@ run() { go -C examples run -mod=readonly "$@"; }
 run ./internal/setup
 case "${1:-quickstart}" in
   quickstart)
-    echo "Greeting with two workers"
-    run ./quickstart -name Ada
+    echo "Computing the sum of squares with two workers"
+    run ./quickstart
 
     echo "Starting a run with the publisher offline"
     go -C examples build -mod=readonly -o "$work/restart" ./restart

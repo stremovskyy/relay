@@ -4,8 +4,8 @@ Run any of these commands from the repository root.
 
 | Command | Expected result |
 |---|---|
-| `go test -v quickstart_test.go` | [One Go file](../quickstart_test.go). Pricing runs once, rendering twice. |
-| `make quickstart` | [Two workers](quickstart/README.md) say hello, then a [new process](restart/README.md) finishes a saved run. |
+| `go test -v quickstart_test.go` | [One Go file](../quickstart_test.go). Only the sum retries. The two squares run once each. |
+| `make quickstart` | [Two workers](quickstart/README.md) compute 3² + 4² = 25, then a [new process](restart/README.md) finishes a saved run. |
 | `make demo-batch` | [Each](batch/main.go) retries one item and keeps the input order. |
 | `make demo-webhook` | [Await and Signal](webhook/main.go) accept a duplicate approval once. |
 | `make demo-workspace` | [Activate a workspace](workspace/README.md) after storage and search finish in parallel. |
@@ -33,7 +33,7 @@ This creates a new module in a temporary directory and copies one test.
   version="v$(cat VERSION)"
   cd "$(mktemp -d)"
   pwd
-  go mod init example.com/shop
+  go mod init example.com/calculator
   go mod edit -require="github.com/stremovskyy/relay@$version"
   go mod edit -replace="github.com/stremovskyy/relay=$src"
   cp "$src/quickstart_test.go" .
@@ -57,7 +57,7 @@ variables first. `make setup` creates tables in the database selected by
 
 ```sh
 make setup
-go -C examples run ./quickstart -name Ada  # Hello, Ada!
+go -C examples run ./quickstart -a 3 -b 4  # 3² + 4² = 25
 ```
 
 Setup creates a private `examples/.env` on the first run. The other examples
@@ -78,7 +78,7 @@ run each payment worker and the client separately.
 
 Use `-service NAME` to run one worker and `-client` to submit through MySQL
 with workers running separately. Client commands print a JSON snapshot.
-The greeting client waits for completion. The payment client prints the
+The Quickstart client waits for completion. The payment client prints the
 current state and exits. Use `-key` with identical input to reopen a request.
 Keep the namespace, tenant and initiating service unchanged. The short
 unkeyed demos use fresh queues. Restart keeps a stable namespace.

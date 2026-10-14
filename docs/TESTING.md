@@ -197,7 +197,7 @@ See the [release process](RELEASING.md).
 ## Clean checkout
 
 The [native examples workflow](../.github/workflows/examples.yml) checks
-the greeting, resumed result and cleanup of the temporary stack on a fresh
+the squares, their sum, the resumed result and cleanup of the temporary stack on a fresh
 checkout. It verifies that `make quickstart` leaves no `examples/.env` and
 that repeating `make setup-env` preserves the generated signing key after
 `make setup`. It then runs `make examples` without exported application

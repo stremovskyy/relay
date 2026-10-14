@@ -1,6 +1,6 @@
 # API
 
-The [order test](../quickstart_test.go) uses `import "github.com/stremovskyy/relay"`.
+The [sum of squares test](../quickstart_test.go) uses `import "github.com/stremovskyy/relay"`.
 
 | Task | API |
 |---|---|
@@ -17,7 +17,8 @@ The [order test](../quickstart_test.go) uses `import "github.com/stremovskyy/rel
 ## Contracts
 
 Start with ordinary Go. In [Quickstart](../examples/quickstart/contracts/plan.go),
-`relay.Op` declares each operation and `relay.CallTask` connects the results.
+`relay.Op` declares each operation. `relay.Each` squares the numbers independently,
+then `relay.CallTask` passes the saved squares to `Sum`.
 The [worker](../examples/quickstart/main.go) binds each function with
 `relay.Bind` and groups bindings by service with `relay.Provide`.
 

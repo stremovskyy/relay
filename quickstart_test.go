@@ -2,7 +2,7 @@ package relay_test
 
 import (
 	"context"
-	"fmt"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -13,64 +13,70 @@ import (
 
 // Run from the repository root with go test -v quickstart_test.go.
 func TestQuickstart(t *testing.T) {
-	price := relay.Op[int, int]("orders", "price", "v1", relay.ReadOnly())
-	render := relay.Op[int, string]("orders", "render", "v1", relay.ReadOnly())
+	square := relay.Op[int, int]("math", "square", "v1", relay.ReadOnly())
+	sum := relay.Op[[]int, int]("math", "sum", "v1", relay.ReadOnly())
 
-	quote := relay.MustDefine("quote", "v1", func(b *relay.Builder, quantity relay.Ref[int]) relay.Plan[string] {
-		total := relay.CallTask(b, price, quantity)
-		text := relay.CallTask(b, render, total)
+	flow := relay.MustDefine("sum-of-squares", "v1", func(b *relay.Builder, numbers relay.Ref[[]int]) relay.Plan[int] {
+		squares := relay.Each(b, square, numbers)
+		total := relay.CallTask(b, sum, squares)
 
-		return relay.Plan[string]{Result: text}
+		return relay.Plan[int]{Result: total}
 	})
 
-	orders := relay.Provide(
-		"orders",
-		relay.Bind(price, func(_ relay.Call, quantity int) (int, error) {
-			t.Logf("Pricing %d items at $10 each", quantity)
+	numbers := []int{3, 4}
+	var squareCalls atomic.Int32
+	service := relay.Provide(
+		"math",
+		relay.Bind(square, func(_ relay.Call, n int) (int, error) {
+			squareCalls.Add(1)
 
-			return quantity * 10, nil
+			return n * n, nil
 		}),
-		relay.Bind(render, func(call relay.Call, total int) (string, error) {
+		relay.Bind(sum, func(call relay.Call, squares []int) (int, error) {
 			if call.Attempt() == 1 {
-				t.Log("Template busy, retrying render")
+				t.Logf("square %v -> %v", numbers, squares)
+				t.Log("sum failed, retrying only sum")
 
-				return "", relay.Retry("template_busy", time.Millisecond)
+				return 0, relay.Retry("busy", time.Millisecond)
 			}
 
-			return fmt.Sprintf("Total $%d", total), nil
+			total := 0
+
+			for _, value := range squares {
+				total += value
+			}
+
+			t.Logf("sum %v -> %d", squares, total)
+
+			return total, nil
 		}),
 	)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	node := testWorker(t, ctx, quote, orders)
-	key := relay.Key{Tenant: "shop", Value: "order-42"}
-	run, err := relay.Start(ctx, node, quote, key, 3)
+	node := testWorker(t, ctx, flow, service)
+	key := relay.Key{Tenant: "demo", Value: "calculation-1"}
+	run, err := relay.Start(ctx, node, flow, key, numbers)
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	result, err := run.Wait(ctx)
 
-	if err != nil || result != "Total $30" {
+	if err != nil || result != 25 {
 		t.Fatal(result, err)
 	}
-
-	t.Log(result)
 
 	snapshot, err := run.Snapshot(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	steps := quote.Definition().Nodes
-	priced := snapshot.Steps[steps[0].ID].Attempt
-	rendered := snapshot.Steps[steps[1].ID].Attempt
-	t.Logf("Attempts: price=%d render=%d", priced, rendered)
+	sumAttempts := snapshot.Steps[flow.Definition().Result].Attempt
 
-	if priced != 1 || rendered != 2 {
-		t.Fatal("expected only rendering to retry")
+	if squareCalls.Load() != 2 || sumAttempts != 2 {
+		t.Fatalf("expected two squares and one retry of sum, got square=%d sum=%d", squareCalls.Load(), sumAttempts)
 	}
 }
 

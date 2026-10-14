@@ -4,7 +4,8 @@
 
 ### Contracts
 
-- [Quickstart](examples/quickstart/README.md) uses plain Go. The optional
+- [Quickstart](examples/quickstart/README.md) uses `Each` to square two numbers
+  and passes the results to a second worker for addition. The optional
   [generator](docs/API.md#optional-code-generation) emits operations and
   bindings by default. Add `//relay:plan` for typed plan methods.
 - Generated methods now use `relay.Ref[T]`. Call `relay.Start`, `relay.StartAtomic`,

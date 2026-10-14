@@ -21,14 +21,14 @@ go test -v quickstart_test.go
 ```
 
 ```text
-Pricing 3 items at $10 each
-Template busy, retrying render
-Total $30
-Attempts: price=1 render=2
+square [3 4] -> [9 16]
+sum failed, retrying only sum
+sum [9 16] -> 25
 ```
 
-The first render fails. The second attempt reuses the saved price. The
-journal and queue live in memory for this test.
+The test computes 3² + 4². It deliberately fails the first addition.
+Relay retries the sum using the saved squares. The test checks that each
+number was squared once. Its journal and queue live in memory.
 
 ## Run an example
 
@@ -38,10 +38,18 @@ With Go 1.26+, Make, Bash and Docker Compose v2+ on your machine, run
 make quickstart
 ```
 
-The [Quickstart plan](examples/quickstart/contracts/plan.go) uses plain Go.
-Two workers print `Hello, Ada!`. The [restart example](examples/restart/README.md)
-then saves a step in MySQL and exits. A new process reopens the run by ID,
-finishes the second step and prints `RELAY / resumed`.
+The [Quickstart](examples/quickstart/README.md) runs the calculation across
+two workers. The first squares each number independently. The second gets
+the squares in input order and adds them.
+
+```text
+square [3 4] -> [9 16]
+sum [9 16] -> 25
+```
+
+The separate [restart example](examples/restart/README.md) then saves a step
+in MySQL and exits. A new process reopens the run by ID, finishes the second
+step and prints `RELAY / resumed`.
 
 The command starts MySQL and Redis on temporary loopback ports and removes
 the containers and volumes on exit. It leaves `examples/.env` untouched.
@@ -51,37 +59,37 @@ For optional code generation from shared interfaces, see
 
 ## Use Relay in a service
 
-Import `github.com/stremovskyy/relay`. In the [order test](quickstart_test.go),
-`price` takes a quantity and returns a total. `render` needs that total, so
-the plan passes the result of the first call to the second.
+Import `github.com/stremovskyy/relay`. In the [single-file test](quickstart_test.go),
+`Each` schedules one square per input. `CallTask` waits for all the results
+before scheduling the sum.
 
 ```go
-price := relay.Op[int, int]("orders", "price", "v1", relay.ReadOnly())
-render := relay.Op[int, string]("orders", "render", "v1", relay.ReadOnly())
+square := relay.Op[int, int]("math", "square", "v1", relay.ReadOnly())
+sum := relay.Op[[]int, int]("math", "sum", "v1", relay.ReadOnly())
 
-quote := relay.MustDefine("quote", "v1", func(b *relay.Builder, quantity relay.Ref[int]) relay.Plan[string] {
-    total := relay.CallTask(b, price, quantity)
-    text := relay.CallTask(b, render, total)
-    return relay.Plan[string]{Result: text}
+flow := relay.MustDefine("sum-of-squares", "v1", func(b *relay.Builder, numbers relay.Ref[[]int]) relay.Plan[int] {
+    squares := relay.Each(b, square, numbers)
+    total := relay.CallTask(b, sum, squares)
+    return relay.Plan[int]{Result: total}
 })
 ```
 
 Bind each operation to a Go function with `relay.Bind`. Group the bindings
-with `relay.Provide("orders", ...)` and start a worker with `relay.New` and
+with `relay.Provide("math", ...)` and start a worker with `relay.New` and
 `node.Serve(ctx)`. Configure [signing keys](docs/SECURITY.md) and a journal.
 [MySQL or PostgreSQL](docs/ADAPTERS.md#sql-transport) can also deliver work
 between services. [Asynq](docs/ADAPTERS.md#asynq) and [Kafka](docs/ADAPTERS.md#kafka)
 are separate transport options.
 
-Submit the order on the worker or a [journal-only client](docs/API.md#journal-only-clients)
+Submit the calculation on the worker or a [journal-only client](docs/API.md#journal-only-clients)
 connected to the same database. Derive the tenant from the authenticated
-caller and reuse the order key across retries.
+caller and reuse the request key across retries.
 
 ```go
-key := relay.Key{Tenant: "shop", Value: "order-42"}
-run, err := relay.Start(ctx, node, quote, key, 3)
+key := relay.Key{Tenant: "demo", Value: "calculation-1"}
+run, err := relay.Start(ctx, node, flow, key, []int{3, 4})
 if err != nil {
-    return "", err
+    return 0, err
 }
 return run.Wait(ctx)
 ```

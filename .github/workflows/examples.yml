@@ -28,7 +28,8 @@ jobs:
         run: |
           test ! -e examples/.env
           make quickstart | tee "$RUNNER_TEMP/quickstart.log"
-          grep -Fx 'Hello, Ada!' "$RUNNER_TEMP/quickstart.log"
+          grep -Fx 'square [3 4] -> [9 16]' "$RUNNER_TEMP/quickstart.log"
+          grep -Fx 'sum [9 16] -> 25' "$RUNNER_TEMP/quickstart.log"
           grep -Fx 'RELAY / resumed' "$RUNNER_TEMP/quickstart.log"
           test ! -e examples/.env
           test -z "$(docker ps -aq --filter name=relay-quickstart-)"

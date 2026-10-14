@@ -7,11 +7,13 @@ import (
 )
 
 func ExampleDefine() {
-	format := relay.Op[string, string]("greetings", "format", "v1", relay.ReadOnly())
-	flow, err := relay.Define("welcome", "v1", func(b *relay.Builder, name relay.Ref[string]) relay.Plan[string] {
-		greeting := relay.CallTask(b, format, name)
+	square := relay.Op[int, int]("math", "square", "v1", relay.ReadOnly())
+	sum := relay.Op[[]int, int]("math", "sum", "v1", relay.ReadOnly())
+	flow, err := relay.Define("sum-of-squares", "v1", func(b *relay.Builder, numbers relay.Ref[[]int]) relay.Plan[int] {
+		squares := relay.Each(b, square, numbers)
+		total := relay.CallTask(b, sum, squares)
 
-		return relay.Plan[string]{Result: greeting}
+		return relay.Plan[int]{Result: total}
 	})
 	if err != nil {
 		panic(err)
@@ -19,5 +21,5 @@ func ExampleDefine() {
 
 	// Inspecting the plan does not invoke the handler.
 	fmt.Println(flow.Definition().Result)
-	// Output: greetings/format@v1#1
+	// Output: math/sum@v1#1
 }

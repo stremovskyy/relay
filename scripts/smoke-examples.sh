@@ -55,19 +55,19 @@ namespace quickstart
 (cd examples/quickstart && "$work/bin/quickstart" -check)
 # The normal examples print just the answer. Separate clients return the
 # journal snapshot so that we can check the run identity and attempts.
-[[ "$("$work/bin/quickstart")" == "Hello, World!" ]]
-[[ "$(cd examples/quickstart && "$work/bin/quickstart" -name Ada)" == "Hello, Ada!" ]]
+[[ "$("$work/bin/quickstart")" == $'square [3 4] -> [9 16]\nsum [9 16] -> 25' ]]
+[[ "$(cd examples/quickstart && "$work/bin/quickstart" -a -5 -b 12)" == $'square [-5 12] -> [25 144]\nsum [25 144] -> 169' ]]
 
 if env REDIS_URL= RELAY_HMAC_KEY= MYSQL_DSN= "$work/bin/quickstart" >"$work/logs/missing.log" 2>&1; then
   echo 'FAIL: missing infrastructure accepted' >&2; exit 1
 fi
 grep -q 'MYSQL_DSN, REDIS_URL, RELAY_HMAC_KEY' "$work/logs/missing.log"
 
-worker quickstart greeter
-worker quickstart formatter
-run quickstart env REDIS_URL= RELAY_HMAC_KEY= "$work/bin/quickstart" -client -key greeting
-run quickstart-repeat "$work/bin/quickstart" -client -key greeting
-if "$work/bin/quickstart" -client -key greeting -name Different >"$work/logs/conflict.log" 2>&1; then
+worker quickstart squares
+worker quickstart totals
+run quickstart env REDIS_URL= RELAY_HMAC_KEY= "$work/bin/quickstart" -client -key calculation
+run quickstart-repeat "$work/bin/quickstart" -client -key calculation
+if "$work/bin/quickstart" -client -key calculation -a 5 >"$work/logs/conflict.log" 2>&1; then
   echo 'FAIL: conflicting idempotency key accepted' >&2; exit 1
 fi
 grep -q 'idempotency conflict' "$work/logs/conflict.log"
@@ -77,11 +77,13 @@ import json,pathlib,sys
 p=pathlib.Path(sys.argv[1])
 a=json.loads((p/'quickstart.json').read_text())
 b=json.loads((p/'quickstart-repeat.json').read_text())
-if a['state']!='SUCCEEDED' or a['result']!={'text':'Hello, World!'} or not a['id'] or a['id']!=b['id']:
+if a['state']!='SUCCEEDED' or a['result']!={'squares':[9,16],'total':25} or not a['id'] or a['id']!=b['id']:
     raise SystemExit('FAIL: quickstart result or idempotency')
-if len(a['steps'])!=2 or any(s['state']!='succeeded' for s in a['steps'].values()):
-    raise SystemExit('FAIL: expected both greeting steps')
-print(a['result']['text'])
+if len(a['steps'])!=4 or any(s['state']!='succeeded' for s in a['steps'].values()):
+    raise SystemExit('FAIL: expected the collection, both squares and their sum')
+if b['result']!=a['result'] or b['steps']!=a['steps']:
+    raise SystemExit('FAIL: replay changed the calculation')
+print(a['result'])
 PY
 
 namespace simple
