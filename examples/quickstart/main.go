@@ -11,20 +11,22 @@ import (
 	queue "github.com/stremovskyy/relay/transport/memory"
 )
 
+// Define the operations that will be used in the flow.
+var square = relay.Op[int, int]("math", "square", "v1", relay.ReadOnly())
+var sum = relay.Op[[]int, int]("math", "sum", "v1", relay.ReadOnly())
+
+// Define the flow that describes how to compute the sum of squares.
+var flow = relay.MustDefine("sum-of-squares", "v1", func(b *relay.Builder, input relay.Ref[[]int]) relay.Plan[int] {
+	squares := relay.Each(b, square, input)
+	total := relay.CallTask(b, sum, squares)
+
+	return relay.Plan[int]{Result: total}
+})
+
 func main() {
 	numbers := []int{5, 12}
 
-	square := relay.Op[int, int]("math", "square", "v1", relay.ReadOnly())
-	sum := relay.Op[[]int, int]("math", "sum", "v1", relay.ReadOnly())
-
-	flow := relay.MustDefine("sum-of-squares", "v1", func(b *relay.Builder, input relay.Ref[[]int]) relay.Plan[int] {
-		squares := relay.Each(b, square, input)
-		total := relay.CallTask(b, sum, squares)
-
-		return relay.Plan[int]{Result: total}
-	})
-
-	service := relay.Provide(
+	mathService := relay.Provide(
 		"math",
 		relay.Bind(square, func(_ relay.Call, n int) (int, error) {
 			return n * n, nil
@@ -42,12 +44,13 @@ func main() {
 
 	node, err := relay.New(relay.Config{
 		Namespace:         "quickstart",
-		Service:           service.Name,
+		Service:           mathService.Name,
 		Store:             memory.New(),
 		Transport:         queue.New(),
 		UnsafeDevelopment: true, // Only for this isolated, in-memory example.
 		Definitions:       []relay.Definition{flow},
-	}, service)
+	}, mathService,
+	)
 	if err != nil {
 		log.Fatal(err)
 	}
