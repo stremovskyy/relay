@@ -7,8 +7,7 @@ from urllib.parse import unquote, urlsplit
 
 from package import EXCLUDED_DIRS
 
-ROLES = ('quickstart', 'payment', 'workspace', 'batch', 'webhook', 'restart')
-BLOCKED_IMPORTS = ('/internal/demoutil', '/internal/sim', '/transport/memory', '/store/memory', '/store/file')
+BLOCKED_IMPORTS = ('/internal/demoutil', '/internal/sim', '/examples/internal', '/store/file')
 
 
 def headings(text: str) -> set[str]:
@@ -62,30 +61,17 @@ def check_examples(root: Path) -> list[str]:
             errors.append(f'unexpected directory: {path}')
 
     examples = root / 'examples'
-
-    def require(path, kind, tokens):
-        if not path.is_file():
-            errors.append(f'missing {kind}: {path.relative_to(root)}')
-            return
-        source = path.read_text()
-        for token in tokens:
-            if token not in source:
-                errors.append(f'{path.relative_to(root)}: missing {kind} wiring {token}')
-
-    for name in ROLES:
-        launch = 'local.Run(' if name in ('payment', 'restart') else 'local.RunOnce('
-        require(examples / name / 'main.go', 'example', (
-            '"github.com/stremovskyy/relay/examples/internal/local"', 'local.Parse(', launch,
-        ))
-    for name in ('internal/local/worker.go', 'internal/deployment/main.go'):
-        require(examples / name, 'native', (
-            'asynq.NewClient(', 'asynq.NewServer(', 'relayasynq.NewWithServer(', 'sqlstore.New(', '.Serve(',
-        ))
+    quickstart = examples / 'quickstart/main.go'
+    if not quickstart.is_file():
+        errors.append('missing examples/quickstart/main.go')
     for path in examples.rglob('*.go'):
         if path.name.endswith('_test.go'):
             continue
         source = path.read_text()
-        for token in BLOCKED_IMPORTS + ('UnsafeDevelopment:',):
+        blocked = BLOCKED_IMPORTS
+        if path != quickstart:
+            blocked += ('/transport/memory', '/store/memory', 'UnsafeDevelopment:')
+        for token in blocked:
             if token in source:
                 errors.append(f'{path.relative_to(root)}: forbidden application dependency {token}')
     return errors

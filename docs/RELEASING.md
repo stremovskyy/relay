@@ -8,7 +8,7 @@ checksums. Keep evidence for each check separate from the source package.
 
 Use a current security patch of Go 1.26 or 1.27. The [security check](TESTING.md#security)
 requires at least 1.26.12 or 1.27.5 respectively. Verify the source, the
-consumer build and all eight modules from the same checkout.
+consumer build and all seven modules from the same checkout.
 
 ```sh
 RELAY_SQLITE_TEST=1 make check
@@ -16,15 +16,9 @@ make check-consumer
 make check-security
 ```
 
-Then exercise both sets of backends. Use separate shells for these steps
-unless you configured one disposable environment for both.
-
-1. Follow [external setup](TESTING.md#external-modules) and run `make external`
-   with Redis, Kafka, MySQL and PostgreSQL.
-2. Follow [example setup](../examples/README.md#setup), run
-   `make examples-doctor` and `make examples`. The payment test uses local
-   HTTP servers. Check [approved provider sandboxes](../examples/payment/README.md#use-an-authorized-provider-sandbox)
-   separately.
+Follow [external setup](TESTING.md#external-modules) and run `make external`
+with Redis, Kafka, MySQL and PostgreSQL. Check provider integrations
+separately in approved sandboxes.
 
 Checks leave module files unchanged. Integration tests write to disposable
 services. Record the toolchain, dependency and service versions, commands
@@ -55,13 +49,10 @@ The [release script](../scripts/release-check.sh) runs both suites in
 one shell. Export the following variables.
 
 - `MYSQL_DSN` and `POSTGRES_DSN` for the disposable databases.
-- `REDIS_ADDR` and `REDIS_URL` for the test broker, plus `KAFKA_BROKERS`.
-- `RELAY_HMAC_KEY` for example workers (at least 32 random bytes).
-  Use `RELAY_ENV_FILE=-` for process-only configuration.
+- `REDIS_ADDR` and `KAFKA_BROKERS` for the test brokers.
 
-After checking the endpoints, run `make setup-existing` to create the example
-tables in that MySQL database. Install the reviewed `govulncheck` tool and
-record its version and database.
+Check the endpoints, install the reviewed `govulncheck` tool and record its
+version and database.
 Only after an authorized maintainer approves the domain and operational
 review, set `RELAY_DOMAIN_REVIEW_APPROVED` to the exact contents of
 `VERSION` without a leading `v`. Keep that approval scoped to this build.
@@ -71,22 +62,23 @@ make release-check
 ```
 
 The script runs the security scan first. After checking prerequisites and
-approval, it runs the core suite with SQLite, examples, external integrations
+approval, it runs the core suite with SQLite, Quickstart, external integrations
 and consumer build. Tagging and publication are separate steps.
 
 ## Module publication
 
 The root module uses `v<VERSION>`. Nested adapters use directory-prefixed tags,
 for example `adapters/asynq/v<VERSION>`. Publish compatible core tags before
-adapters. `examples` and `integration/sql` are development modules, not required
-public dependencies of the library.
+adapters. `integration/sql` is a development module. Quickstart belongs
+to the root module.
 
 Before tagging, run `make check-consumer` after `make check`. The check
 stages the core and adapter sources in a temporary file proxy. It builds an
-independent Go module with an isolated module cache and runs the single-file
-Quickstart test. It then installs the CLI tools and checks the Workspace
-bindings with the installed `relaygen`. It reads
-third-party dependencies from the Go download cache populated by `make check`.
+independent Go module with an isolated module cache and runs Quickstart
+and the retry test. It then installs the CLI tools, generates bindings for
+a temporary interface with `relaygen`, verifies the output and compiles it.
+The check reads third-party dependencies from the Go download cache
+populated by `make check`.
 The candidate's module files and the consumer's module cache stay separate.
 
 After publication, repeat installation from the public module source in a
@@ -95,7 +87,7 @@ that every adapter tag resolves to the intended core version.
 
 ## Source packages
 
-Use a clean checkout without `examples/.env`, `.relay-keys` or private files.
+Use a clean checkout without `.env`, `.relay-keys` or private files.
 Run the following from the repository root. Output goes to a sibling
 directory. `shasum` verifies the ZIP against its companion checksum.
 

@@ -7,12 +7,11 @@ while IFS= read -r -d '' source; do
   if [[ -n "$(gofmt -l "$source")" ]]; then echo "gofmt required: $source" >&2; bad=1; fi
 done < <(find . -path './.git' -prune -o -name '*.go' -print0)
 [[ "$bad" == 0 ]] || exit 1
-./scripts/generate.sh -check
 python3 scripts/check-public.py
 python3 scripts/test_public.py
-python3 scripts/test_setup.py
 go vet ./...
-go run ./cmd/relaylint ./examples/payment/services ./examples/workspace/services
+go run ./cmd/relaylint ./examples/quickstart
+GOPROXY=off CGO_ENABLED=0 go run ./examples/quickstart
 go test -race ./...
 if [[ "${RELAY_SQLITE_TEST:-0}" == 1 ]]; then
   go test -race -tags relay_sqlite_test ./...

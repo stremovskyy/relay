@@ -1,6 +1,6 @@
 # API
 
-The [sum of squares test](../quickstart_test.go) uses `import "github.com/stremovskyy/relay"`.
+The [sum of squares example](../examples/quickstart/main.go) uses `import "github.com/stremovskyy/relay"`.
 
 | Task | API |
 |---|---|
@@ -16,17 +16,15 @@ The [sum of squares test](../quickstart_test.go) uses `import "github.com/stremo
 
 ## Contracts
 
-Start with ordinary Go. In [Quickstart](../examples/quickstart/contracts/plan.go),
-`relay.Op` declares each operation. `relay.Each` squares the numbers independently,
-then `relay.CallTask` passes the saved squares to `Sum`.
-The [worker](../examples/quickstart/main.go) binds each function with
-`relay.Bind` and groups bindings by service with `relay.Provide`.
+In [Quickstart](../examples/quickstart/main.go), `relay.Op` declares each
+operation. `relay.Each` squares the inputs independently, then `relay.CallTask`
+passes the saved squares to `sum`. The worker binds each function with
+`relay.Bind` and groups the bindings with `relay.Provide`.
 
 ### Optional code generation
 
 If several workers share Go interfaces, `relaygen` can derive their operations
-and bindings from one file. The [payment contract](../examples/payment/contracts/contracts.go)
-contains this declaration.
+and bindings from one file. Consider a payment service with one method.
 
 ```go
 //relay:service banker
@@ -35,16 +33,13 @@ type Banker interface {
 }
 ```
 
-This generates `BankerChargeOperation` for the [plan](../examples/payment/contracts/plan.go)
-and `BindBanker` for the [worker](../examples/payment/worker/bind.go).
+This generates `BankerChargeOperation` for the plan and `BindBanker` for the worker.
 The default operation ID is `banker/charge@v1`. Only the first letter of the
 method name is lowercased.
 
-The [workspace contract](../examples/workspace/contracts/contracts.go) adds
-`//relay:plan Create Request Active` to generate plan methods.
-The [workspace plan](../examples/workspace/contracts/plan.go) uses `MustCreate`
-and calls `p.Workspaces.Activate(draft, files, index)`. The generator combines
-the three inputs into one typed object. Methods return `relay.Ref[T]`.
+Add `//relay:plan Create Request Active` to generate plan methods.
+For a service method with several arguments, the generator combines the
+inputs into one typed object. Methods return `relay.Ref[T]`.
 Use `relay.Field` to select a JSON field. For a collection of workspace
 IDs, `relay.Each(p.Builder, StorageAllocateOperation, ids)` uses the same
 builder as `p.Storage.Allocate`. Start any workflow with `relay.Start`
@@ -72,7 +67,7 @@ go run github.com/stremovskyy/relay/cmd/relaygen -check
 ```
 
 Commit the generated file with its contract. Consumers can build it with
-`go build`. In this repository, `make generate` updates Payment and Workspace.
+`go build`.
 
 ## Plans
 
@@ -87,7 +82,7 @@ references and incompatible object fields.
 
 Independent steps can execute concurrently. Combine inputs with `Object`,
 project a field with `Field` and add a fixed value with `Const`. For a
-variable-length input, [`relay.Each`](../examples/batch/main.go) processes
+variable-length input, [`relay.Each`](../examples/quickstart/main.go) processes
 a collection under one workflow ID.
 
 The worker opens at most 32 children at a time for each collection. Later
@@ -301,7 +296,7 @@ history without the result. Keep both views private.
 To check the example handlers, run
 
 ```sh
-go run ./cmd/relaylint ./examples/payment/services ./examples/workspace/services
+go run ./cmd/relaylint ./examples/quickstart
 ```
 
 `relaylint` checks handler syntax for ignored managed errors and goroutines.

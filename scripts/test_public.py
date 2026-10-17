@@ -15,33 +15,24 @@ class PublicPolicyTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         self.page = self.root / 'README.md'
-        for name in policy.ROLES:
-            path = self.root / 'examples' / name / 'main.go'
-            path.parent.mkdir(parents=True)
-            path.write_text('"github.com/stremovskyy/relay/examples/internal/local"\n'
-                            'local.Parse()\nlocal.Run(\nlocal.RunOnce(')
-        for name in ('internal/local/worker.go', 'internal/deployment/main.go'):
-            path = self.root / 'examples' / name
-            path.parent.mkdir(parents=True)
-            path.write_text('asynq.NewClient(\nasynq.NewServer(\nrelayasynq.NewWithServer(\n'
-                            'sqlstore.New(\nnode.Serve(\n')
+        self.quickstart = self.root / 'examples/quickstart/main.go'
+        self.quickstart.parent.mkdir(parents=True)
+        self.quickstart.write_text('package main')
 
-    def test_native_connections_required(self):
-        path = self.root / 'examples/internal/local/worker.go'
-        path.write_text(path.read_text().replace('asynq.NewServer(', ''))
-        self.assertIn('missing native wiring asynq.NewServer', '\n'.join(policy.check(self.root)))
+    def test_quickstart_required(self):
+        self.quickstart.unlink()
+        self.assertIn('missing examples/quickstart/main.go', policy.check(self.root))
 
-    def test_example_must_use_shared_connections(self):
-        (self.root / 'examples/batch/main.go').write_text('package main')
-        self.assertIn('missing example wiring', '\n'.join(policy.check(self.root)))
+    def test_quickstart_is_self_contained(self):
+        self.quickstart.write_text('import "github.com/stremovskyy/relay/examples/internal/local"')
+        self.assertIn('forbidden application', '\n'.join(policy.check(self.root)))
 
-    def test_example_dependencies(self):
-        path = self.root / 'examples/batch/main.go'
-        source = path.read_text()
-        for dep in ('internal/demoutil', 'internal/sim', 'transport/memory', 'store/memory', 'store/file'):
-            with self.subTest(dep=dep):
-                path.write_text(source + f'\n"github.com/project/{dep}"')
-                self.assertIn('forbidden application', '\n'.join(policy.check(self.root)))
+    def test_in_memory_demo(self):
+        source = 'import "github.com/stremovskyy/relay/store/memory"'
+        self.quickstart.write_text(source)
+        self.assertEqual(policy.check(self.root), [])
+        (self.root / 'examples/worker.go').write_text(source)
+        self.assertIn('forbidden application', '\n'.join(policy.check(self.root)))
 
     def test_links(self):
         self.page.write_text('[Examples](examples) [Go](https://go.dev) [Email](mailto:dev@example.org)')

@@ -68,10 +68,9 @@ Express parallel work in the plan.
 
 ## HTTP gateway example
 
-The [payment gateway](../examples/payment/gateway/HTTP.md) sends a POST to
-create an operation and a GET to look it up. A 404 keeps the operation
-uncertain. Your gateway must translate the provider's responses into that
-contract.
+A [payment](PAYMENT.md) gateway might send a POST to create a charge and
+a GET to look it up by key. If the provider can return 404 while processing
+a charge, keep the operation uncertain and repeat the lookup.
 
 ## Signals
 

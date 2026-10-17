@@ -1,24 +1,18 @@
 # Payment workflow
 
-Run `make demo-payment` from the repository root to follow this case
-with [local test gateways](../examples/payment/README.md#try-it-locally).
-
-The [client](../examples/payment/main.go) submits a checkout to the banker.
-The [plan](../examples/payment/contracts/plan.go) connects three
-[handlers](../examples/payment/services/services.go).
+In this design, a client submits a checkout to the banker. The plan
+connects three handlers.
 
 1. `Banker.Charge` returns `Charged` with the provider payment ID and items.
-2. `Receipts.Register` returns [`Completed`](../examples/payment/contracts/contracts.go)
-   with the application payment ID, customer ID, receipt ID, amount in
-   minor units and currency. The payment is now complete.
+2. `Receipts.Register` returns `Completed` with the application payment ID,
+   customer ID, receipt ID, amount in minor units and currency. The payment is now complete.
 3. `Notifier.PaymentSucceeded` sends a notification independently.
 
 ## External integration
 
-Each [worker](../examples/payment/worker/bind.go) uses an authenticated
-[gateway](../examples/payment/gateway/HTTP.md). Check how the provider
-deduplicates requests and looks up an operation by key before sending a
-sandbox payment.
+Use an authenticated [gateway](EFFECTS.md#http-gateway-example) for each
+provider. Before sending a sandbox payment, check how the provider
+deduplicates requests and looks up an operation by key.
 
 Authorize the payer and payment method before submission. Load prices and
 receipt items from a trusted source. Assign a stable ID to each payment
@@ -29,8 +23,8 @@ attempt and keep the original items for retries.
 | Identifier | Purpose |
 |---|---|
 | Application payment ID | Link the workflow to the checkout record |
-| Request key (`-key` or `Idempotency-Key` on the incoming API) | Retry submission with the same input on the banker |
-| Run ID (`id` in the CLI snapshot, `operation_id` in the HTTP response) | Read that workflow again |
+| Request key (e.g. an incoming `Idempotency-Key`) | Retry submission with the same input on the banker |
+| Run ID (`run.ID`) | Read that workflow again |
 | `Invocation.Key` | Resolve one provider operation, such as charging or registering a receipt |
 
 ## Failure policy

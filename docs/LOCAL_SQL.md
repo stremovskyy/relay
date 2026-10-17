@@ -58,10 +58,9 @@ The optional [generator](API.md#optional-code-generation) selects it from the me
 For the final step, Relay commits the business rows, workflow result and
 outgoing messages together.
 
-The [workspace store](../examples/workspace/mysql/store.go)
-updates `workspace_records.state` from `PROVISIONING` to `ACTIVE` with dependency
-identities and ownership checks. The generated `Activate` binding uses
-`BindAtomic`. A failure rolls back both activation and completion.
+For example, an `Activate` handler can verify ownership and update a
+workspace from `PROVISIONING` to `ACTIVE`. If the transaction fails, both
+activation and workflow completion roll back.
 For GORM, [bind the session](ADAPTERS.md#gorm-and-opentelemetry) to the supplied transaction.
 
 Calling `Effect`, `Local` or `Await` inside an atomic handler or `StartAtomic`

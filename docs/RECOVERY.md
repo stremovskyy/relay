@@ -85,8 +85,7 @@ Allocate(relay.Call, Request) (Resource, error)
 Release(relay.Call, relay.Compensation[Request, Resource]) (relay.Unit, error)
 ```
 
-The [workspace plan](../examples/workspace/contracts/plan.go) uses the
-same `OnFailure` policy. For reversible SQL work, use `Local` inside a managed handler.
+For reversible SQL work, use `Local` inside a managed handler.
 The generator rejects `//relay:undo` on a `relay.Transaction` method.
 
 Once all required services have responded, Relay checks that every step

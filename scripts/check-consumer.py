@@ -38,7 +38,6 @@ def check(work):
     env.update(GOTOOLCHAIN='local', GOMODCACHE=str(work / 'cache'), GOBIN=str(work / 'bin'),
                GOPROXY=f'{proxy.as_uri()},{cached.as_uri()}', GONOPROXY='none', GONOSUMDB=MODULE)
 
-    # Example setup can leave a local .env file. Read only build inputs.
     def build_input(path):
         return path.name in {'go.mod', 'go.sum', 'LICENSE'} or path.suffix in {'.go', '.sql'}
 
@@ -91,9 +90,23 @@ func TestVersion(t *testing.T) {{
 
     run('test', '-mod=mod', '-count=1', '.')
     run('test', '-mod=readonly', '-count=1', str(ROOT / 'quickstart_test.go'))
+    run('run', '-mod=readonly', str(ROOT / 'examples/quickstart/main.go'))
     run('install', '-mod=readonly', MODULE + '/cmd/...')
-    subprocess.run([work / 'bin/relaygen', '-file', 'contracts.go', '-out', 'relay_gen.go', '-check'],
-                   cwd=ROOT / 'examples/workspace/contracts', env=env, check=True)
+    contracts = app / 'contracts'
+    contracts.mkdir()
+    (contracts / 'contracts.go').write_text(f"""package contracts
+
+import "{MODULE}"
+
+//relay:service math
+type Math interface {{
+    Square(relay.Call, int) (int, error)
+}}
+""")
+    generator = work / 'bin/relaygen'
+    subprocess.run([generator], cwd=contracts, env=env, check=True)
+    subprocess.run([generator, '-check'], cwd=contracts, env=env, check=True)
+    run('build', '-mod=readonly', './contracts')
     run('mod', 'verify')
     print(f'PASS: {len(modules)} candidate modules at {version} without consumer replacements')
 

@@ -1,67 +1,79 @@
-// Quickstart squares two numbers independently, then adds the saved results.
 package main
 
 import (
 	"context"
-	"flag"
 	"fmt"
-	"math"
+	"log"
+	"time"
 
 	"github.com/stremovskyy/relay"
-	"github.com/stremovskyy/relay/examples/internal/local"
-	"github.com/stremovskyy/relay/examples/quickstart/contracts"
-)
-
-var (
-	a = flag.Int64("a", 3, "first integer")
-	b = flag.Int64("b", 4, "second integer")
+	"github.com/stremovskyy/relay/store/memory"
+	queue "github.com/stremovskyy/relay/transport/memory"
 )
 
 func main() {
-	local.Parse()
+	numbers := []int{5, 12}
 
-	local.RunOnce(
-		"quickstart", contracts.SumOfSquares, calculate,
-		relay.Provide("squares", relay.Bind(contracts.Square, square)),
-		relay.Provide("totals", relay.Bind(contracts.Sum, sum)),
+	square := relay.Op[int, int]("math", "square", "v1", relay.ReadOnly())
+	sum := relay.Op[[]int, int]("math", "sum", "v1", relay.ReadOnly())
+
+	flow := relay.MustDefine("sum-of-squares", "v1", func(b *relay.Builder, input relay.Ref[[]int]) relay.Plan[int] {
+		squares := relay.Each(b, square, input)
+		total := relay.CallTask(b, sum, squares)
+
+		return relay.Plan[int]{Result: total}
+	})
+
+	service := relay.Provide(
+		"math",
+		relay.Bind(square, func(_ relay.Call, n int) (int, error) {
+			return n * n, nil
+		}),
+		relay.Bind(sum, func(_ relay.Call, squares []int) (int, error) {
+			total := 0
+
+			for _, n := range squares {
+				total += n
+			}
+
+			return total, nil
+		}),
 	)
-}
 
-func calculate(ctx context.Context, node *relay.Node, key relay.Key) error {
-	numbers := []int64{*a, *b}
-	run, err := relay.Start(ctx, node, contracts.SumOfSquares, key, numbers)
+	node, err := relay.New(relay.Config{
+		Namespace:         "quickstart",
+		Service:           service.Name,
+		Store:             memory.New(),
+		Transport:         queue.New(),
+		UnsafeDevelopment: true, // Only for this isolated, in-memory example.
+		Definitions:       []relay.Definition{flow},
+	}, service)
 	if err != nil {
-		return err
+		log.Fatal(err)
 	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	key := relay.Key{Tenant: "demo", Value: "calculation-1"}
+	run, err := relay.Start(ctx, node, flow, key, numbers)
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	done := make(chan error, 1)
+	go func() { done <- node.Serve(ctx) }()
 
 	result, err := run.Wait(ctx)
+	cancel()
+
+	if workerErr := <-done; workerErr != nil {
+		log.Fatal(workerErr)
+	}
+
 	if err != nil {
-		return err
+		log.Fatal(err)
 	}
 
-	return local.Print(ctx, run, fmt.Sprintf("square %v -> %v\nsum %v -> %d",
-		numbers, result.Squares, result.Squares, result.Total))
-}
-
-func square(_ relay.Call, n int64) (int64, error) {
-	// Two squares in this range always fit in a signed 64-bit sum.
-	if n < -math.MaxInt32 || n > math.MaxInt32 {
-		return 0, relay.Reject("number_out_of_range")
-	}
-
-	return n * n, nil
-}
-
-func sum(_ relay.Call, squares []int64) (contracts.Result, error) {
-	var total int64
-
-	for _, value := range squares {
-		if value > math.MaxInt64-total {
-			return contracts.Result{}, relay.Reject("sum_overflow")
-		}
-
-		total += value
-	}
-
-	return contracts.Result{Squares: squares, Total: total}, nil
+	fmt.Printf("Sum of squares of %v = %d\n", numbers, result)
 }

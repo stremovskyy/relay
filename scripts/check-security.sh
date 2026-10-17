@@ -18,5 +18,5 @@ root=$(go env GOROOT)
 export GOROOT="$root" PATH="$root/bin:$PATH" GOTOOLCHAIN=local
 for module in . "${RELAY_EXTERNAL_MODULES[@]}"; do
   echo "=== scanning $module ($version) ==="
-  (cd "$module"; govulncheck -show version -test -tags relay_sqlite_test,relay_payment_integration ./...)
+  (cd "$module"; govulncheck -show version -test -tags relay_sqlite_test ./...)
 done

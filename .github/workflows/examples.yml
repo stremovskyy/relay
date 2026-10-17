@@ -1,4 +1,4 @@
-name: relay-native-examples
+name: relay-quickstart
 on:
   push:
   pull_request:
@@ -9,9 +9,9 @@ concurrency:
   group: relay-examples-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  fresh-setup:
+  quickstart:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
@@ -24,33 +24,11 @@ jobs:
         with:
           go-version: ${{ matrix.go }}
           cache: false
-      - name: Run quickstart on a clean checkout
+      - name: Run Quickstart offline
+        env:
+          GOPROXY: 'off'
+          CGO_ENABLED: '0'
         run: |
-          test ! -e examples/.env
-          make quickstart | tee "$RUNNER_TEMP/quickstart.log"
-          grep -Fx 'square [3 4] -> [9 16]' "$RUNNER_TEMP/quickstart.log"
-          grep -Fx 'sum [9 16] -> 25' "$RUNNER_TEMP/quickstart.log"
-          grep -Fx 'RELAY / resumed' "$RUNNER_TEMP/quickstart.log"
-          test ! -e examples/.env
-          test -z "$(docker ps -aq --filter name=relay-quickstart-)"
-          test -z "$(docker volume ls -q --filter name=relay-quickstart-)"
-        shell: bash
-      - name: Start MySQL and Redis
-        run: make setup
-      - name: Repeat setup without rotating the signing key
-        run: |
-          before=$(sha256sum examples/.env)
-          make setup-env
-          after=$(sha256sum examples/.env)
-          test "$before" = "$after"
-      - name: Run examples using examples/.env
-        run: env -u MYSQL_DSN -u REDIS_URL -u RELAY_HMAC_KEY make examples
-      - name: Verify example dependencies and run tests
-        run: |
-          git diff --exit-code -- examples/go.mod examples/go.sum
-          cd examples
-          GOWORK=off go mod verify
-          GOWORK=off go test -mod=readonly -race ./...
-      - name: Remove test containers and volumes
-        if: always()
-        run: cd examples && docker compose --env-file /dev/null -f compose.yaml down -v
+          output=$(make quickstart)
+          echo "$output"
+          test "$output" = 'Sum of squares of [5 12] = 169'

@@ -55,16 +55,5 @@ func TestLayerImports(t *testing.T) {
 	)
 	check("adapters/*/*.go", root+"examples")
 	check("adapters/sql/*.go", root+"store")
-	infra := []string{
-		"database/sql",
-		"net/http",
-		"os",
-		root + "adapters",
-		root + "store",
-		root + "examples/internal",
-		root + "examples/payment/gateway",
-		root + "examples/workspace/mysql",
-	}
-	check("examples/*/services/*.go", infra...)
-	check("examples/*/contracts/*.go", infra...)
+	check("examples/quickstart/*.go", "flag", root+"examples")
 }

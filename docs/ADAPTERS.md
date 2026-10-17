@@ -14,7 +14,7 @@ or the [Kafka adapter](#kafka). Each adapter is a Go 1.26+ module under
 | `adapters/gorm` | GORM binding to the active SQL transaction |
 | `adapters/otel` | OpenTelemetry observation and trace propagation |
 
-For a [local checkout](../examples/README.md#use-a-separate-go-module), add a
+For a [local checkout](../README.md#use-relay-in-a-service), add a
 [`replace` directive](https://go.dev/ref/mod#go-mod-file-replace) for each
 module you use.
 
@@ -33,8 +33,8 @@ For example, `sales.eu` and `worker` map to
 
 Create the [Asynq](https://github.com/hibiken/asynq) client and server
 in your application. Import `github.com/stremovskyy/relay/adapters/asynq`
-as `relayasynq`. The [example worker](../examples/internal/local/worker.go)
-supplies the journal, signing keys, workflow and service binding.
+as `relayasynq`. Supply the journal, signing keys, workflow and service binding
+when creating the worker.
 
 ```go
 redisOpt := asynq.RedisClientOpt{
@@ -130,7 +130,8 @@ benchmarking a revised index.
 
 ### Test and development stores
 
-Use the in-memory transport and store only in tests.
+Use the in-memory transport and store only in tests and isolated examples
+such as [Quickstart](../examples/quickstart/main.go).
 The file store requires a Unix-like system and holds an exclusive directory
 lock for a single development process.
 Use a SQL journal for multiple replicas. Both local stores keep

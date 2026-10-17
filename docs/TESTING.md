@@ -5,12 +5,11 @@ Start in the repository root. Use the smallest check that covers your change.
 | Check | What it exercises | Prerequisites |
 |---|---|---|
 | `go test -v quickstart_test.go` | One workflow and a retry in memory | Go 1.23+ |
-| `make check-core` | Core tests, race detector, formatting, generated code, lint and documentation checks | Go, Bash, Make, Python 3.9+ and a C compiler |
-| `make check` | All of the above plus dependency verification, vet and test compilation in seven nested modules | Go 1.26+ and the pinned dependencies |
-| `make check-consumer` | Independent Quickstart test and installed generator check for Workspace | Run `make check` first |
-| `make check-security` | Toolchain and known vulnerabilities in all eight modules including tests | [Security prerequisites](#security) |
-| `make quickstart` | Temporary MySQL and Redis, two workers and process restart | Go 1.26+, Bash, Make and local Docker Compose |
-| `make examples` | Configured multi-process examples and local payment gateways | [Persistent setup](../examples/README.md#setup) |
+| `make check-core` | Core tests, race detector, formatting, Quickstart, lint and documentation checks | Go, Bash, Make, Python 3.9+ and a C compiler |
+| `make check` | All of the above plus dependency verification, vet and test compilation in six nested modules | Go 1.26+ and the pinned dependencies |
+| `make check-consumer` | Quickstart, retry test and installed generator in a separate module | Run `make check` first |
+| `make check-security` | Toolchain and known vulnerabilities in all seven modules including tests | [Security prerequisites](#security) |
+| `make quickstart` | [Sum of squares](../examples/quickstart/main.go) in one process | Go 1.23+ and Make |
 | `make external` | Integration tests with the race detector, rejecting skipped backend tests | [Four disposable services](#external-modules) |
 
 ## Core
@@ -41,7 +40,7 @@ make check-security
 ```
 
 Run with CGO, SQLite headers and network access to the Go vulnerability
-database. The scanner loads tests including the SQLite and payment tags
+database. The scanner loads tests with the SQLite tag
 without running them. No backend credentials are needed. Keep the recorded
 scanner, Go and database versions with the candidate. Repeat for every
 production target and check the built binaries with `govulncheck -mode=binary`.
@@ -58,10 +57,9 @@ lists the images, ports, Kafka settings and database names used in CI.
 The tests create records, queues, topics and tables. The GORM check also
 drops its own temporary table. Use disposable databases with those permissions.
 
-Export these settings in the shell running `make external`. This target
-does **not** load `examples/.env`. The values below illustrate the local
-ports and disposable credentials in the workflow. Adapt them to your
-own test services first.
+Export these settings in the shell running `make external`.
+The values below match the ports and disposable credentials in CI.
+Adapt them to your own test services first.
 
 ```sh
 export REDIS_ADDR=127.0.0.1:6379
@@ -70,10 +68,6 @@ export MYSQL_DSN='root:integration-only@tcp(127.0.0.1:3306)/relaytest?parseTime=
 export POSTGRES_DSN='postgres://postgres:integration-only@127.0.0.1:5432/relaytest?sslmode=disable'
 make external
 ```
-
-Run the [examples](#examples) in a separate shell so the integration
-database does not override their local configuration. `make setup` starts
-only MySQL and Redis and publishes different host ports.
 
 Verification uses read-only module mode. For an intentional dependency
 update, `make bootstrap-external` runs `go mod tidy` and `go mod verify`
@@ -155,38 +149,13 @@ For the execution interval alone, sample process CPU at `Start` and after
 by subtracting the initial reading. Measure database and broker processes
 separately. Keep concurrency, Go version, memory limit and input identical.
 
-Use the [batch benchmark](../examples/batch/README.md#measure-the-scheduler)
-to compare worker and separate client waits with MySQL and Redis.
-
-## Examples
-
-Use a fresh shell with the [example prerequisites](../examples/README.md#setup).
-Verify any existing database settings before creating the tables.
-
-```sh
-make setup
-make examples-doctor
-make examples
-```
-
-The script builds all commands. It runs the short examples, checks quickstart
-from two working directories, verifies replay and conflicts across processes
-and exercises batch retries, SQL activation, post-success notifications,
-duplicate webhooks and process restart. A tagged test runs the three payment
-roles with Asynq, Redis, MySQL and loopback HTTP gateways. The
-[HTTP deployment](../examples/internal/deployment/README.md) is compiled separately.
-
-Run the gateway and payment recovery tests with `go -C examples test ./payment/...`.
-Local HTTP servers in `_test.go` files exercise request and response handling.
-Review each third-party gateway separately before deployment.
-
 ## Publication checks
 
 `python3 scripts/check-public.py` checks Markdown links, heading fragments
 and paired code fences. Use relative paths for local links. Targets must
 stay inside the repository and outside directories excluded from packaging.
-The script skips HTTP, HTTPS and email links. It also checks worker setup
-and rejects test-only dependencies in example applications.
+The script skips HTTP, HTTPS and email links. It also checks example imports and
+matches the Go version constant to `VERSION`.
 
 Packaging tests cover checksums, permissions, symlinks and secret files.
 
@@ -196,13 +165,6 @@ See the [release process](RELEASING.md).
 
 ## Clean checkout
 
-The [native examples workflow](../.github/workflows/examples.yml) checks
-the squares, their sum, the resumed result and cleanup of the temporary stack on a fresh
-checkout. It verifies that `make quickstart` leaves no `examples/.env` and
-that repeating `make setup-env` preserves the generated signing key after
-`make setup`. It then runs `make examples` without exported application
-credentials and exercises a journal-only client with no broker settings.
-
-The dotenv tests check file discovery, explicit paths, precedence, permissions,
-key preservation and redacted parser errors. Use `make examples-doctor` to
-check connections and journal columns.
+The [Quickstart workflow](../.github/workflows/examples.yml) runs
+`make quickstart` with `GOPROXY=off` and `CGO_ENABLED=0` on a clean
+checkout. It checks that the sum of 5² and 12² is 169.

@@ -8,60 +8,42 @@ When it comes back, it registers the receipt using the saved charge. If the
 customer submits the same order again, the same request key reopens the
 original run. A notification can finish later.
 
-Relay is unreleased. To use it in another module, [point Go at a local checkout](examples/README.md#use-a-separate-go-module).
-The core uses only the Go standard library. [MIT license](LICENSE).
+Relay is unreleased. The core uses only the Go standard library.
+[MIT license](LICENSE).
 
-## Try it with Go
+## Quickstart
 
-From the repository root, run this [single-file test](quickstart_test.go)
-with Go 1.23 or later.
+From the repository root with Go 1.23 or later, run
 
 ```sh
-go test -v quickstart_test.go
+go run ./examples/quickstart
 ```
 
 ```text
-square [3 4] -> [9 16]
-sum failed, retrying only sum
-sum [9 16] -> 25
+Sum of squares of [5 12] = 169
 ```
 
-The test computes 3² + 4². It deliberately fails the first addition.
-Relay retries the sum using the saved squares. The test checks that each
-number was squared once. Its journal and queue live in memory.
+Open [main.go](examples/quickstart/main.go) and change `numbers` to try other
+inputs. `Each` squares 5 and 12 independently. `CallTask` passes both results
+to `sum`, which adds 25 and 144. The same file defines the two handlers,
+starts the worker and waits for the result.
 
-## Run an example
-
-With Go 1.26+, Make, Bash and Docker Compose v2+ on your machine, run
-
-```sh
-make quickstart
-```
-
-The [Quickstart](examples/quickstart/README.md) runs the calculation across
-two workers. The first squares each number independently. The second gets
-the squares in input order and adds them.
-
-```text
-square [3 4] -> [9 16]
-sum [9 16] -> 25
-```
-
-The separate [restart example](examples/restart/README.md) then saves a step
-in MySQL and exits. A new process reopens the run by ID, finishes the second
-step and prints `RELAY / resumed`.
-
-The command starts MySQL and Redis on temporary loopback ports and removes
-the containers and volumes on exit. It leaves `examples/.env` untouched.
-For repeated runs, see [setup](examples/README.md#setup).
-For optional code generation from shared interfaces, see
-[Workspace](examples/workspace/README.md#generate-bindings).
+The worker and its queue and journal live in one process. The example uses
+`UnsafeDevelopment` for this isolated run. When the process exits, the
+journal is gone. To see Relay retry just the addition, run
+`go test -v quickstart_test.go` and read the [retry test](quickstart_test.go).
 
 ## Use Relay in a service
 
-Import `github.com/stremovskyy/relay`. In the [single-file test](quickstart_test.go),
-`Each` schedules one square per input. `CallTask` waits for all the results
-before scheduling the sum.
+To use a local checkout in another Go module, adjust the path below and
+run these commands in that module.
+
+```sh
+go mod edit -replace github.com/stremovskyy/relay=../relay
+go get github.com/stremovskyy/relay
+```
+
+Import `github.com/stremovskyy/relay` and define the dependencies between steps.
 
 ```go
 square := relay.Op[int, int]("math", "square", "v1", relay.ReadOnly())
@@ -87,7 +69,7 @@ caller and reuse the request key across retries.
 
 ```go
 key := relay.Key{Tenant: "demo", Value: "calculation-1"}
-run, err := relay.Start(ctx, node, flow, key, []int{3, 4})
+run, err := relay.Start(ctx, node, flow, key, []int{5, 12})
 if err != nil {
     return 0, err
 }
@@ -114,8 +96,7 @@ or [reopen the run](docs/API.md#start-observe-and-recover) by ID.
 
 ## Documentation
 
-- [Examples](examples/README.md) include a duplicate webhook, a batch retry
-  and a [payment](docs/PAYMENT.md) with a lost charge response.
+- [Quickstart source](examples/quickstart/main.go) · [Payment workflow](docs/PAYMENT.md)
 - [Timers and business deadlines](docs/API.md#timers-and-business-deadlines) · [Operation retries](docs/API.md#operation-retries)
 - [API and code generation](docs/API.md) · [Adapters](docs/ADAPTERS.md) · [Architecture](docs/ARCHITECTURE.md)
 - [Troubleshooting and diagnostics](docs/SUPPORT.md) · [Recovery](docs/RECOVERY.md) · [Operations](docs/OPERATIONS.md)

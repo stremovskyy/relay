@@ -13,13 +13,13 @@ source, destination, tenant, run, plan hash and payload.
 
 | Constructor | Who can sign for a service? | Example |
 |---|---|---|
-| `security.NewEd25519` | Holders of that service’s private key. Receivers need only its public key. | [Separate payment services](../examples/internal/deployment/README.md) |
-| `security.NewHMAC` | Anyone with its signing or verification secret. Use at least 32 bytes per secret. | [Local workers](../examples/internal/local/worker.go) in one trust domain |
+| `security.NewEd25519` | Holders of that service’s private key. Receivers need only its public key. | Separate payment services |
+| `security.NewHMAC` | Anyone with its signing or verification secret. Use at least 32 bytes per secret. | Workers in one trust domain |
 
-Both constructors take trusted keys indexed by service and key ID. The
-local CLI workers share a generated HMAC secret. No default signing secret
-or private key ships with the SDK. Reserve `UnsafeDevelopment` for isolated
-tests such as the [Go-only introduction](../quickstart_test.go).
+Both constructors take trusted keys indexed by service and key ID.
+The SDK ships without a signing secret or private key. Reserve
+`UnsafeDevelopment` for isolated tests and single-process demos such as
+[Quickstart](../examples/quickstart/main.go).
 
 Signatures provide no confidentiality or availability. Protect broker
 and database connections, credentials, stored data and backups. A broker
@@ -38,7 +38,7 @@ service and ID. Ed25519 also checks the private key's embedded public half.
    Relay signs pending outbox messages on send. Messages already queued
    can still have older signatures.
 
-Use `relaykeys` only for [local development](../examples/internal/deployment/README.md#start).
+Use `relaykeys` only for local development.
 Manage production keys through the deployment’s secret management process.
 
 ## API authorization
@@ -66,7 +66,6 @@ credential. Authenticate callback senders before recording a [signal](EFFECTS.md
 
 ## Payment gateway example
 
-Configure the [gateway](../examples/payment/gateway/HTTP.md) with a trusted
-base URL and token. The [HTTP deployment](../examples/internal/deployment/README.md#http-interface)
-uses a single bearer token for one configured tenant. Implement per-user
-authorization and trusted pricing before exposing a checkout to customers.
+Configure the [gateway](EFFECTS.md#http-gateway-example) with a trusted
+base URL and token. Implement per-user authorization and trusted pricing
+before exposing a checkout to customers.

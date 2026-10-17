@@ -4,8 +4,8 @@
 
 ### Contracts
 
-- [Quickstart](examples/quickstart/README.md) uses `Each` to square two numbers
-  and passes the results to a second worker for addition. The optional
+- [Quickstart](examples/quickstart/main.go) runs a sum of squares in one
+  Go file using an in-memory worker. The optional
   [generator](docs/API.md#optional-code-generation) emits operations and
   bindings by default. Add `//relay:plan` for typed plan methods.
 - Generated methods now use `relay.Ref[T]`. Call `relay.Start`, `relay.StartAtomic`,
@@ -57,7 +57,5 @@
   [Diagnostic exports](docs/SUPPORT.md#report-a-problem) omit identifiers and payloads.
 - An uninitialized run returns `relay.ErrInvalidRun`, including from `Cancel`.
 - Workers reject mismatched signing and verification keys at startup.
-  The [HTTP example](examples/internal/deployment/README.md) requires
-  `RELAY_KEY_ID` and a complete trust bundle. It listens on loopback by default.
-- `make check-security` checks the Go patch level and scans all eight modules.
+- `make check-security` checks the Go patch level and scans all seven modules.
   `make check-consumer` builds a separate module against the local sources.
