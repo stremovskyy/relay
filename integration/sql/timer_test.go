@@ -40,7 +40,7 @@ func TestSQLTimerRecoveryAcrossReplicas(t *testing.T) {
 				},
 			}
 			deadline := time.Now().Add(time.Hour)
-			binding := relay.Provide(service, relay.Bind(op, func(c relay.Call, input int) (int, error) {
+			binding := relay.NewService(service, relay.Bind(op, func(c relay.Call, input int) (int, error) {
 				calls.Add(1)
 
 				if err := relay.Sleep(c, "start", 150*time.Millisecond); err != nil {
@@ -65,12 +65,12 @@ func TestSQLTimerRecoveryAcrossReplicas(t *testing.T) {
 				return cfg
 			}
 
-			first, err := relay.New(config(), binding)
+			first, err := relay.NewNode(config(), binding)
 			if err != nil {
 				t.Fatal(err)
 			}
 
-			run, err := relay.Start(ctx, first, flow, relay.Key{Tenant: "tenant", Value: "request"}, 1)
+			run, err := flow.On(first).ForTenant("tenant").Submit(ctx, "request", 1)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -103,7 +103,7 @@ func TestSQLTimerRecoveryAcrossReplicas(t *testing.T) {
 
 			// Independent pools share the writer and compete for the same wakeup.
 			for range 2 {
-				worker, err := relay.New(config(), binding)
+				worker, err := relay.NewNode(config(), binding)
 				if err != nil {
 					t.Fatal(err)
 				}

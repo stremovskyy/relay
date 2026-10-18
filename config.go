@@ -10,11 +10,11 @@ import (
 	"github.com/stremovskyy/relay/store"
 )
 
-// Config identifies one service in a namespace. New and NewClient copy it.
+// Config identifies one service in a namespace. [NewNode] and [NewClient] copy it.
 // Zero limits and durations select the defaults below.
 type Config struct {
 	Namespace         string
-	Service           string
+	Service           string                 // Optional for NewNode with a single service.
 	Store             store.Store            // Shared writer journal for all replicas of this service.
 	Transport         Transport              // Required for workers.
 	Auth              security.Authenticator // Signs and verifies service messages.

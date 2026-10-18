@@ -47,7 +47,7 @@ func TestInspectionPageAcrossWindowsAndRevisions(t *testing.T) {
 	items := numberedItems(3*eachWindow + 3)
 	c, w := batchWorker(t, func(_ Call, i int) (int, error) { return i, nil })
 	n := c.nodes[0]
-	r, err := Start(ctx, n, w, Key{"tenant", "paged-inspection"}, items)
+	r, err := w.On(n).ForTenant("tenant").Submit(ctx, "paged-inspection", items)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,11 +187,11 @@ func TestStatusIndexAndRestart(t *testing.T) {
 
 		return v.String()
 	}
-	c := newCluster(t, []Definition{w}, Provide("worker", Bind(op, func(_ Call, i int) (string, error) {
+	c := newCluster(t, []Definition{w}, NewService("worker", Bind(op, func(_ Call, i int) (string, error) {
 		return value(i), nil
 	})))
 	n := c.nodes[0]
-	r, err := Start(ctx, n, w, Key{"tenant", "index"}, numberedItems(size))
+	r, err := w.On(n).ForTenant("tenant").Submit(ctx, "index", numberedItems(size))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -288,7 +288,7 @@ func TestDiagnosticsUsesOnlyAllowlistedFields(t *testing.T) {
 		"v1",
 		func(b *Builder, in Ref[[]int]) Plan[[]int] { return Plan[[]int]{Result: Each(b, op, in)} },
 	)
-	c := newCluster(t, []Definition{w}, Provide("privateService", Bind(op, func(call Call, i int) (int, error) {
+	c := newCluster(t, []Definition{w}, NewService("privateService", Bind(op, func(call Call, i int) (int, error) {
 		if i == 1 && call.Attempt() == 1 {
 			return 0, Retry("customer-secret", 0)
 		}
@@ -300,7 +300,7 @@ func TestDiagnosticsUsesOnlyAllowlistedFields(t *testing.T) {
 		return i, nil
 	})))
 	n := c.nodes[0]
-	r, err := Start(ctx, n, w, Key{"private-tenant", "private-key"}, numberedItems(2*eachWindow+1))
+	r, err := w.On(n).ForTenant("private-tenant").Submit(ctx, "private-key", numberedItems(2*eachWindow+1))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -372,12 +372,12 @@ func TestDiagnosticsAfterSuccessIndependent(t *testing.T) {
 
 		return Plan[[]int]{Result: result, AfterSuccess: []Action{Each(b, notify, result)}}
 	})
-	c := newCluster(t, []Definition{w}, Provide(
+	c := newCluster(t, []Definition{w}, NewService(
 		"worker",
 		Bind(main, func(_ Call, i int) (int, error) { return i, nil }),
 		Bind(notify, func(_ Call, i int) (int, error) { return 0, Attention("private-notifier") }),
 	))
-	r, err := Start(ctx, c.nodes[0], w, Key{"t", "notify"}, numberedItems(3))
+	r, err := w.On(c.nodes[0]).ForTenant("t").Submit(ctx, "notify", numberedItems(3))
 	if err != nil {
 		t.Fatal(err)
 	}

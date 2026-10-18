@@ -2,6 +2,8 @@ package relay
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,78 +14,104 @@ import (
 	"github.com/stremovskyy/relay/store"
 )
 
-// Key identifies a logical request within a namespace, initiating service and workflow name.
-// Reuse it with the same input when the outcome of Start is unknown.
-type Key struct {
-	Tenant string
-	Value  string
+// WorkflowClient submits one typed workflow on a node. Its methods use value
+// receivers so a shared client can be scoped to each request independently.
+type WorkflowClient[I, O any] struct {
+	node   *Node
+	hash   string
+	tenant string
 }
 
-func (k Key) validate() error {
-	if strings.TrimSpace(k.Tenant) == "" || len(k.Tenant) > 128 || strings.TrimSpace(k.Value) == "" ||
-		len(k.Value) > 512 {
-		return errors.New("relay: tenant and idempotency key are required and bounded")
+// On selects the worker or journal-only client that accepts this workflow.
+func (w Workflow[I, O]) On(node *Node) WorkflowClient[I, O] {
+	return WorkflowClient[I, O]{node: node, hash: w.manifest.Hash}
+}
+
+// ForTenant returns a copy scoped to the authorized tenant. Submissions require a tenant.
+func (c WorkflowClient[I, O]) ForTenant(tenant string) WorkflowClient[I, O] {
+	c.tenant = tenant
+
+	return c
+}
+
+func validateRequest(tenant, key string) error {
+	if strings.TrimSpace(tenant) == "" || len(tenant) > 128 {
+		return errors.New("relay: ForTenant requires a nonblank tenant of at most 128 bytes")
+	}
+
+	if strings.TrimSpace(key) == "" || len(key) > 512 {
+		return errors.New("relay: request key must be nonblank and at most 512 bytes")
 	}
 
 	// JSON replaces malformed byte sequences with U+FFFD. Distinct keys
 	// would then hash to the same run, or change tenant on a journal read.
-	if !utf8.ValidString(k.Tenant) || !utf8.ValidString(k.Value) {
+	if !utf8.ValidString(tenant) || !utf8.ValidString(key) {
 		return errors.New("relay: tenant and idempotency key must be valid UTF-8")
 	}
 
 	return nil
 }
 
-// Run is a typed handle returned by Start or Get. Its zero value returns ErrInvalidRun.
+// Run identifies a submitted workflow and exposes its result and progress.
+// A zero Run returns [ErrInvalidRun].
 type Run[O any] struct {
 	ID     string
 	Tenant string
 	node   *Node
 }
 
-// Start durably accepts a run in the initiating service's local database.
-// The caller's context controls acceptance, never the business run lifetime.
-func Start[I, O any](ctx context.Context, n *Node, w Workflow[I, O], key Key, input I) (Run[O], error) {
-	return start(ctx, n, w, key, input, nil)
+// Submit records a request and returns its run handle without waiting for a worker.
+// Retry with the same key and input to reopen the accepted run.
+func (c WorkflowClient[I, O]) Submit(ctx context.Context, key string, input I) (Run[O], error) {
+	return c.submit(ctx, key, input, nil)
 }
 
-// StartAtomic commits a new run and the SQL writes in prepare together.
+// SubmitNew creates a distinct run on every call, including retries.
+// Use [WorkflowClient.Submit] when resubmission must not repeat the work.
+func (c WorkflowClient[I, O]) SubmitNew(ctx context.Context, input I) (Run[O], error) {
+	var id [16]byte
+
+	if _, err := rand.Read(id[:]); err != nil {
+		return Run[O]{}, fmt.Errorf("relay: generate request key: %w", err)
+	}
+
+	return c.Submit(ctx, hex.EncodeToString(id[:]), input)
+}
+
+// SubmitAtomic commits the request and the SQL writes in prepare together.
 // Duplicate requests skip prepare. Use only tx.SQL() in the callback
 // and leave commit and rollback to Relay.
-func StartAtomic[I, O any](
+func (c WorkflowClient[I, O]) SubmitAtomic(
 	ctx context.Context,
-	n *Node,
-	w Workflow[I, O],
-	key Key,
+	key string,
 	input I,
 	prepare func(Transaction) error,
 ) (Run[O], error) {
 	if prepare == nil {
-		return Run[O]{}, errors.New("relay: nil start preparation")
+		return Run[O]{}, errors.New("relay: nil submission preparation")
 	}
 
-	return start(ctx, n, w, key, input, prepare)
+	return c.submit(ctx, key, input, prepare)
 }
 
-func start[I, O any](
+func (c WorkflowClient[I, O]) submit(
 	ctx context.Context,
-	n *Node,
-	w Workflow[I, O],
-	key Key,
+	key string,
 	input I,
 	prepare func(Transaction) error,
 ) (Run[O], error) {
 	var run Run[O]
+	n := c.node
 
 	if n == nil {
 		return run, errors.New("relay: nil node")
 	}
 
-	if err := key.validate(); err != nil {
+	if err := validateRequest(c.tenant, key); err != nil {
 		return run, err
 	}
 
-	m, ok := n.definitions[w.manifest.Hash]
+	m, ok := n.definitions[c.hash]
 
 	if !ok {
 		return run, fmt.Errorf("%w: workflow not allowed on this node", ErrUnsupported)
@@ -98,11 +126,11 @@ func start[I, O any](
 		return run, errors.New("relay: input exceeds value limit; use an immutable object reference")
 	}
 
-	identity, _ := json.Marshal([]string{n.cfg.Namespace, n.cfg.Service, key.Tenant, m.Name, key.Value})
+	identity, _ := json.Marshal([]string{n.cfg.Namespace, n.cfg.Service, c.tenant, m.Name, key})
 	id := digest(identity)
 	inputHash := digest(raw)
-	err = n.update(ctx, n.key(key.Tenant, id), func(now int64) *runState {
-		s := newState(id, key.Tenant, n.cfg.Service, m, n.cfg.Service, now)
+	err = n.update(ctx, n.key(c.tenant, id), func(now int64) *runState {
+		s := newState(id, c.tenant, n.cfg.Service, m, n.cfg.Service, now)
 		s.InputHash = inputHash
 
 		if n.cfg.Propagation != nil {
@@ -128,7 +156,7 @@ func start[I, O any](
 				return err
 			}
 
-			scope := &callScope{node: n, key: n.key(key.Tenant, id), ctx: ctx, atomicHandler: true}
+			scope := &callScope{node: n, key: n.key(c.tenant, id), ctx: ctx, atomicHandler: true}
 			scope.active.Store(true)
 			defer scope.active.Store(false)
 
@@ -139,7 +167,7 @@ func start[I, O any](
 			}
 		}
 
-		// Start retries retain the first accepted manifest, including across a
+		// Retries retain the first accepted manifest, including across a
 		// deployment of a newer workflow version with the same request key.
 		s.Input = raw
 
@@ -170,7 +198,7 @@ func start[I, O any](
 		return run, err
 	}
 
-	return Run[O]{ID: id, Tenant: key.Tenant, node: n}, nil
+	return Run[O]{ID: id, Tenant: c.tenant, node: n}, nil
 }
 
 // Get constructs a handle without I/O. Use the original result type and an authorized tenant.

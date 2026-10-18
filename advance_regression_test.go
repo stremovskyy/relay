@@ -18,7 +18,7 @@ func TestResumeRechecksFanoutBeforeExecutingItems(t *testing.T) {
 		return Plan[[]int]{Result: Each(b, op, in)}
 	})
 	var calls []int
-	svc := Provide("worker", Bind(op, func(_ Call, in int) (int, error) {
+	svc := NewService("worker", Bind(op, func(_ Call, in int) (int, error) {
 		calls = append(calls, in)
 
 		return 2 * in, nil
@@ -26,7 +26,7 @@ func TestResumeRechecksFanoutBeforeExecutingItems(t *testing.T) {
 	c := newCluster(t, []Definition{w}, svc)
 	n := c.nodes[0]
 	n.cfg.MaxFanout = 1
-	run, err := Start(ctx, n, w, Key{"tenant", "items"}, []int{3, 7})
+	run, err := w.On(n).ForTenant("tenant").Submit(ctx, "items", []int{3, 7})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +47,7 @@ func TestResumeRechecksFanoutBeforeExecutingItems(t *testing.T) {
 	// A compatible worker with a larger limit can expand the original array.
 	cfg := n.cfg
 	cfg.MaxFanout = 2
-	c.nodes[0], err = New(cfg, svc)
+	c.nodes[0], err = NewNode(cfg, svc)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,12 +73,12 @@ func TestResumeRechecksMissingBinding(t *testing.T) {
 	w := MustDefine("missing-binding", "v1", func(b *Builder, in Ref[request]) Plan[string] {
 		return Plan[string]{Result: CallTask(b, op, Field[request, string](in, "name"))}
 	})
-	c := newCluster(t, []Definition{w}, Provide("worker", Bind(op, func(Call, string) (string, error) {
+	c := newCluster(t, []Definition{w}, NewService("worker", Bind(op, func(Call, string) (string, error) {
 		t.Error("handler received unbound input")
 
 		return "", nil
 	})))
-	run, err := Start(ctx, c.nodes[0], w, Key{"t", "k"}, request{})
+	run, err := w.On(c.nodes[0]).ForTenant("t").Submit(ctx, "k", request{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,10 +105,10 @@ func TestObjectProjectionAndEmptyObjectSurvivePlanCloning(t *testing.T) {
 
 		return Plan[string]{Result: CallTask(b, use, Field[pair, string](obj, "left"))}
 	})
-	c := newCluster(t, []Definition{w}, Provide("worker",
+	c := newCluster(t, []Definition{w}, NewService("worker",
 		Bind(seed, func(Call, Unit) (string, error) { return "selected", nil }),
 		Bind(use, func(_ Call, in string) (string, error) { return in, nil })))
-	run, err := Start(ctx, c.nodes[0], w, Key{"t", "k"}, "other")
+	run, err := w.On(c.nodes[0]).ForTenant("t").Submit(ctx, "k", "other")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,8 +142,8 @@ func TestDelayedUndoProgressCannotClearAttention(t *testing.T) {
 		return Unit{}, nil
 	})
 	c := newCluster(t, []Definition{w},
-		Provide("authority", Bind(finish, func(Call, int) (int, error) { return 0, Reject("failed") })),
-		Provide("worker", work))
+		NewService("authority", Bind(finish, func(Call, int) (int, error) { return 0, Reject("failed") })),
+		NewService("worker", work))
 	authority := c.nodes[0]
 	var delayed []byte
 	c.bus.Filter(func(p memoryTransport.Packet) (int, error) {
@@ -157,7 +157,7 @@ func TestDelayedUndoProgressCannotClearAttention(t *testing.T) {
 
 		return 1, nil
 	})
-	run, err := Start(ctx, authority, w, Key{"t", "k"}, 1)
+	run, err := w.On(authority).ForTenant("t").Submit(ctx, "k", 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,8 +193,8 @@ func TestDelayedUndoProgressCannotClearAttention(t *testing.T) {
 }
 
 func TestKeyRejectsLossyJSONEncoding(t *testing.T) {
-	for _, key := range []Key{{Tenant: "tenant", Value: "\xff"}, {Tenant: "\xff", Value: "key"}} {
-		if err := key.validate(); err == nil {
+	for _, key := range []struct{ tenant, value string }{{"tenant", "\xff"}, {"\xff", "key"}} {
+		if err := validateRequest(key.tenant, key.value); err == nil {
 			t.Fatalf("accepted invalid UTF-8 in key %+v", key)
 		}
 	}
@@ -209,10 +209,10 @@ func TestDecodeStateRejectsInvalidRecoveryIndexAndChildCycles(t *testing.T) {
 	c := newCluster(
 		t,
 		[]Definition{w},
-		Provide("worker", Bind(op, func(_ Call, in int) (int, error) { return in, nil })),
+		NewService("worker", Bind(op, func(_ Call, in int) (int, error) { return in, nil })),
 	)
 	n := c.nodes[0]
-	run, err := Start(ctx, n, w, Key{"t", "k"}, []int{1})
+	run, err := w.On(n).ForTenant("t").Submit(ctx, "k", []int{1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -273,8 +273,8 @@ func TestEachRemoteDeliveryPreservesCompensationData(t *testing.T) {
 
 		return Unit{}, nil
 	})
-	c := newCluster(t, []Definition{w}, Provide("worker", work),
-		Provide("owner", Bind(join, func(_ Call, out []string) (int, error) {
+	c := newCluster(t, []Definition{w}, NewService("worker", work),
+		NewService("owner", Bind(join, func(_ Call, out []string) (int, error) {
 			joins++
 
 			if len(out) != 9 {
@@ -294,7 +294,7 @@ func TestEachRemoteDeliveryPreservesCompensationData(t *testing.T) {
 		n.cfg.MaxMessageBytes = 32 << 10
 	}
 
-	r, err := Start(ctx, c.nodes[0], w, Key{"tenant", "batch"}, []int{0, 1, 2, 3, 4, 5, 6, 7, 8})
+	r, err := w.On(c.nodes[0]).ForTenant("tenant").Submit(ctx, "batch", []int{0, 1, 2, 3, 4, 5, 6, 7, 8})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -314,14 +314,14 @@ func TestEachResultLimitCanResume(t *testing.T) {
 		return Plan[[]string]{Result: Each(b, op, in)}
 	})
 	var calls [7]int
-	c := newCluster(t, []Definition{w}, Provide("worker", Bind(op, func(_ Call, i int) (string, error) {
+	c := newCluster(t, []Definition{w}, NewService("worker", Bind(op, func(_ Call, i int) (string, error) {
 		calls[i]++
 
 		return strings.Repeat("x", 500), nil
 	})))
 	n := c.nodes[0]
 	n.cfg.MaxMessageBytes = 4096
-	run, err := Start(ctx, n, w, Key{"tenant", "limit"}, []int{0, 1, 2, 3, 4, 5, 6})
+	run, err := w.On(n).ForTenant("tenant").Submit(ctx, "limit", []int{0, 1, 2, 3, 4, 5, 6})
 	if err != nil {
 		t.Fatal(err)
 	}

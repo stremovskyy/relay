@@ -6,7 +6,7 @@ operator for the tenant and action.
 
 | Situation | Where to act | Action |
 |---|---|---|
-| `Start` returned no reliable response | Initiating service | Retry the same key and input |
+| `Submit` returned no reliable response | Initiating service | Retry the same key and input |
 | `Wait` timed out | Initiating service | Reopen the run with `relay.Get` |
 | Customer requests cancellation | Initiating service | Call `run.Cancel(ctx)` and observe the decision |
 | One step is in `attention` | Worker service owning that step | Review the cause, then call `node.Resume(ctx, tenant, runID, stepID)` |

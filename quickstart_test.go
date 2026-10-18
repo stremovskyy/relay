@@ -25,7 +25,7 @@ func TestQuickstart(t *testing.T) {
 
 	numbers := []int{3, 4}
 	var squareCalls atomic.Int32
-	service := relay.Provide(
+	service := relay.NewService(
 		"math",
 		relay.Bind(square, func(_ relay.Call, n int) (int, error) {
 			squareCalls.Add(1)
@@ -55,14 +55,27 @@ func TestQuickstart(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	node := testWorker(t, ctx, flow, service)
-	key := relay.Key{Tenant: "demo", Value: "calculation-1"}
-	run, err := relay.Start(ctx, node, flow, key, numbers)
+	node, err := relay.NewNode(relay.Config{
+		Namespace:         "test",
+		Store:             memory.New(),
+		Transport:         queue.New(),
+		UnsafeDevelopment: true,
+		Definitions:       []relay.Definition{flow},
+	}, service)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	result, err := run.Wait(ctx)
+	run, err := flow.On(node).ForTenant("demo").Submit(ctx, "calculation-1", numbers)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	workerCtx, stopWorker := node.ServeAsync(ctx)
+	result, err := run.Wait(workerCtx)
+	if err := stopWorker(); err != nil {
+		t.Fatal(err)
+	}
 
 	if err != nil || result != 25 {
 		t.Fatal(result, err)
@@ -78,29 +91,4 @@ func TestQuickstart(t *testing.T) {
 	if squareCalls.Load() != 2 || sumAttempts != 2 {
 		t.Fatalf("expected two squares and one retry of sum, got square=%d sum=%d", squareCalls.Load(), sumAttempts)
 	}
-}
-
-func testWorker(t *testing.T, ctx context.Context, flow relay.Definition, service relay.Service) *relay.Node {
-	t.Helper()
-	node, err := relay.New(relay.Config{
-		Namespace:         "test",
-		Service:           service.Name,
-		Store:             memory.New(),
-		Transport:         queue.New(),
-		UnsafeDevelopment: true,
-		Definitions:       []relay.Definition{flow},
-	}, service)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	done := make(chan error, 1)
-	go func() { done <- node.Serve(ctx) }()
-	t.Cleanup(func() {
-		if err := <-done; err != nil {
-			t.Error(err)
-		}
-	})
-
-	return node
 }

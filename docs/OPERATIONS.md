@@ -177,7 +177,7 @@ A local projection cannot prove all peers have finished.
 Choose a retention window covering support, recovery and provider replay.
 After pruning, `Status` and `ListRuns` retain identifiers, counts and the
 final state with `Pruned` set. The failure code is cleared. Result reads
-and another `Start` with the same identity return `relay.ErrPruned`.
+and another `Submit` with the same identity return `relay.ErrPruned`.
 Keep that record to block late duplicates. Backups and external systems
 have their own retention periods.
 

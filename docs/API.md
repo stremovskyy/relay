@@ -8,9 +8,9 @@ The [sum of squares example](../examples/quickstart/main.go) uses `import "githu
 | Wait for a time or callback | [Timers and business deadlines](#timers-and-business-deadlines) |
 | Bound attempts and retries | [`WithAttemptTimeout` and `WithRetry`](#operation-retries) |
 | Find runs or retire old payloads | [`ListRuns` and `Prune`](OPERATIONS.md#retention) |
-| Run a worker | `relay.New` and [`node.Serve`](#runtime) |
+| Run a worker | `relay.NewNode` with [`node.Serve` or `node.ServeAsync`](#runtime) |
 | Accept work without running a worker in the same process | [`relay.NewClient`](#journal-only-clients) |
-| Submit, wait or reopen | [`relay.Start`, `run.Wait` and `relay.Get`](#start-observe-and-recover) |
+| Submit, wait or reopen | [`Submit`, `run.Wait` and `relay.Get`](#submit-observe-and-recover) |
 | Read progress or diagnose a failure | [`Status`, `InspectPage` and `ExportDiagnostics`](#observing-large-runs) |
 | Stop work or retry a parked step | [`run.Cancel` and `node.Resume`](RECOVERY.md) |
 
@@ -19,7 +19,7 @@ The [sum of squares example](../examples/quickstart/main.go) uses `import "githu
 In [Quickstart](../examples/quickstart/main.go), `relay.Op` declares each
 operation. `relay.Each` squares the inputs independently, then `relay.CallTask`
 passes the saved squares to `sum`. The worker binds each function with
-`relay.Bind` and groups the bindings with `relay.Provide`.
+`relay.Bind` and groups the bindings with `relay.NewService`.
 
 ### Optional code generation
 
@@ -42,8 +42,8 @@ For a service method with several arguments, the generator combines the
 inputs into one typed object. Methods return `relay.Ref[T]`.
 Use `relay.Field` to select a JSON field. For a collection of workspace
 IDs, `relay.Each(p.Builder, StorageAllocateOperation, ids)` uses the same
-builder as `p.Storage.Allocate`. Start any workflow with `relay.Start`
-or [`relay.StartAtomic`](LOCAL_SQL.md#atomic-acceptance).
+builder as `p.Storage.Allocate`. [Submit the workflow](#submit-observe-and-recover)
+through its typed client.
 
 | Directive | Where to put it | Meaning |
 |---|---|---|
@@ -199,31 +199,54 @@ A worker needs a namespace, a service ID, a store, a transport, protocol
 authentication, allowed workflow definitions and its local bindings. Use
 the [SQL](ADAPTERS.md#sql-transport) or [Asynq](ADAPTERS.md#asynq) setup.
 
-`relay.New(Config, Service...)` validates bindings, handler modes, compensators
-and registered manifests. It runs no DDL. `node.Serve(ctx)` runs
-transport acceptance, outbox delivery and journal workers. Canceling its
+`relay.NewService(name, bindings...)` groups the handlers for a service.
+`relay.NewNode(config, service)` infers `config.Service` when omitted.
+For multiple binding groups, specify the service ID explicitly. Every group
+must belong to that service. Construction validates the bindings, handler
+modes, compensators and registered manifests. It runs no DDL.
+`node.Serve(ctx)` runs the transport, outbox and journal workers. Canceling its
 context stops claims and starts [shutdown](OPERATIONS.md#worker-shutdown).
 Accepted runs stay in the journal. Close clients and databases after `Serve` returns.
+
+For a background worker in the same process, use `node.ServeAsync(ctx)`
+as in [Quickstart](../examples/quickstart/main.go). The returned context
+is canceled when the worker exits. Pass it to `run.Wait` so a worker
+failure interrupts the wait. Call the returned stop function to wait for
+shutdown and check the worker error, even if the context was canceled.
 
 With `relayasynq.NewWithServer`, the application constructs the native client
 and server. `Serve` starts and shuts down the server. Queue names
 must match `relayasynq.Queue(namespace, service)`. For tests and external
 schedulers, `Tick` performs one bounded scheduling pass.
 
-## Start, observe and recover
+## Submit, observe and recover
 
-Submit a request on the initiating service. Use the tenant from the authorized
-application context and a stable business request key.
+`flow.On(node)` binds a workflow to a worker or [journal-only client](#journal-only-clients).
+`ForTenant` returns a copy scoped to the authorized tenant. Both calls are
+safe to reuse and perform no I/O. Always derive the tenant from authenticated
+application context.
 
-| Field of `relay.Key` | Requirement |
+```go
+orders := checkout.On(node).ForTenant(tenant)
+run, err := orders.Submit(ctx, orderID, input)
+if err != nil {
+    return err
+}
+```
+
+`Submit` returns a typed `Run` after the initiating journal accepts the
+request. The worker can pick it up later. Save `run.ID` to return immediately,
+or call `run.Wait(ctx)` for the result.
+
+| Method | When to use it |
 |---|---|
-| `Tenant` | Nonblank UTF-8, at most 128 bytes |
-| `Value` | Nonblank UTF-8, at most 512 bytes |
+| `Submit(ctx, key, input)` | A retry should reopen the same run. Reuse the key and input if the response is lost. |
+| `SubmitNew(ctx, input)` | Every call should create a new run. Relay generates a random key. Retrying can repeat the work. |
+| [`SubmitAtomic(ctx, key, input, prepare)`](LOCAL_SQL.md#atomic-acceptance) | A business row and a request must commit together. Retries skip `prepare` after acceptance. |
 
-`relay.Start(ctx, node, workflow, key, input)` returns a typed run after local
-acceptance. Use [`StartAtomic`](LOCAL_SQL.md#atomic-acceptance) to commit an
-application row with acceptance. If the caller loses the response, submit the
-same input and key on the same service.
+Tenant and key must be nonblank UTF-8 strings, up to 128 and 512 bytes
+respectively. An empty key is an error. Use a stable business key for
+payments and other effects that must survive submission retries.
 
 The identity includes namespace, initiating service, tenant, workflow name
 and key value. The workflow version is excluded. A duplicate keeps the first
@@ -324,6 +347,6 @@ if err != nil {
 The client can submit work, read results and submit authorized control
 requests using the local journal. It needs no handlers, broker connection
 or signing key. `Serve`, `Tick` and `Receive` return `relay.ErrClientOnly`.
-A separate `relay.New` worker must run to process accepted work and deliver
+A separate `relay.NewNode` worker must run to process accepted work and deliver
 outgoing messages. The host application must authorize callers, enforce
 tenant scope and protect SQL writer credentials.

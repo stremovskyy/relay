@@ -125,10 +125,10 @@ func TestPendingRunRejectsChangedUnderlyingType(t *testing.T) {
 	w := MustDefine("record", "v1", func(b *Builder, in Ref[Amount]) Plan[int64] {
 		return Plan[int64]{Result: CallTask(b, op, in)}
 	})
-	svc := Provide("bank", Bind(op, func(_ Call, in Amount) (int64, error) { return int64(in), nil }))
+	svc := NewService("bank", Bind(op, func(_ Call, in Amount) (int64, error) { return int64(in), nil }))
 	c := newCluster(t, []Definition{w}, svc)
 	n := c.nodes[0]
-	r, err := Start(ctx, n, w, Key{"tenant", "pending"}, original)
+	r, err := w.On(n).ForTenant("tenant").Submit(ctx, "pending", original)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,7 +147,7 @@ func TestPendingRunRejectsChangedUnderlyingType(t *testing.T) {
 
 		cfg := n.cfg
 		cfg.Definitions = []Definition{next}
-		replacement, err := New(cfg, Provide("bank", Bind(changed, func(_ Call, in Amount) (int64, error) {
+		replacement, err := NewNode(cfg, NewService("bank", Bind(changed, func(_ Call, in Amount) (int64, error) {
 			t.Fatal("incompatible binding received a pending request")
 
 			return int64(in), nil

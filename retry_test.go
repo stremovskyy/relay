@@ -41,16 +41,16 @@ func TestRetryPolicyFollowsAcceptedPlan(t *testing.T) {
 			return 0, Retry("delivery", 24*time.Hour)
 		}
 	}
-	c := newCluster(t, []Definition{old, current}, Provide("worker", Bind(custom, deliver)))
+	c := newCluster(t, []Definition{old, current}, NewService("worker", Bind(custom, deliver)))
 	n := c.nodes[0]
 	n.cfg.MaxAttempts = 1
 	start := c.clock.Now()
-	first, err := Start(ctx, n, old, Key{"tenant", "old"}, 1)
+	first, err := old.On(n).ForTenant("tenant").Submit(ctx, "old", 1)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	run, err := Start(ctx, n, current, Key{"tenant", "new"}, 1)
+	run, err := current.On(n).ForTenant("tenant").Submit(ctx, "new", 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +74,7 @@ func TestRetryPolicyFollowsAcceptedPlan(t *testing.T) {
 	check(run, 1, wake)
 
 	// Another replica can serve both versions with the original binding.
-	replacement, err := New(n.cfg, Provide("worker", Bind(plain, deliver)))
+	replacement, err := NewNode(n.cfg, NewService("worker", Bind(plain, deliver)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +115,7 @@ func TestRetryPolicyValidation(t *testing.T) {
 		}
 	}
 
-	c := newCluster(t, nil, Provide("worker"))
+	c := newCluster(t, nil, NewService("worker"))
 	op := Op[int, int]("worker", "send", "v1", WithRetry(RetryPolicy{MinDelay: time.Minute}))
 	flow := MustDefine("delivery", "v1", func(b *Builder, in Ref[int]) Plan[int] {
 		return Plan[int]{Result: CallTask(b, op, in)}
@@ -123,7 +123,7 @@ func TestRetryPolicyValidation(t *testing.T) {
 	cfg := c.nodes[0].cfg
 	cfg.Definitions = []Definition{flow}
 
-	if _, err := New(cfg, Provide("worker", Bind(op, func(Call, int) (int, error) { return 0, nil }))); err == nil {
+	if _, err := NewNode(cfg, NewService("worker", Bind(op, func(Call, int) (int, error) { return 0, nil }))); err == nil {
 		t.Fatal("accepted minimum above inherited maximum")
 	}
 }

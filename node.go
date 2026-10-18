@@ -44,7 +44,7 @@ func traceHeaders(in map[string]string) map[string]string {
 	return out
 }
 
-// Node hosts one service or a journal-only client. Construct it with New or NewClient.
+// Node hosts one service or a journal-only client. Construct it with [NewNode] or [NewClient].
 type Node struct {
 	cfg         Config
 	bindings    map[string]*Binding
@@ -60,9 +60,14 @@ type Node struct {
 	waiters map[store.Key]map[chan Snapshot]struct{}
 }
 
-// New validates the configuration, local bindings and allowed workflows.
+// NewNode validates the configuration, local bindings and allowed workflows.
+// With a single service, Config.Service defaults to its name.
 // Call Serve to start processing. The application owns the connections.
-func New(c Config, services ...Service) (*Node, error) {
+func NewNode(c Config, services ...Service) (*Node, error) {
+	if c.Service == "" && len(services) == 1 {
+		c.Service = services[0].Name
+	}
+
 	return newNode(c, false, services...)
 }
 
@@ -310,6 +315,29 @@ func (n *Node) scan(ctx context.Context) ([]store.Key, error) {
 	}
 
 	return keys, err
+}
+
+// ServeAsync runs [Node.Serve] in the background. Use the returned context
+// for work that should stop if the worker exits. Call stop to cancel the
+// worker, wait for shutdown and collect its error. Repeated calls to stop are safe.
+func (n *Node) ServeAsync(parent context.Context) (ctx context.Context, stop func() error) {
+	ctx, cancel := context.WithCancelCause(parent)
+	done := make(chan struct{})
+	var err error
+
+	go func() {
+		defer close(done)
+
+		err = n.Serve(ctx)
+		cancel(err)
+	}()
+
+	return ctx, func() error {
+		cancel(nil)
+		<-done
+
+		return err
+	}
 }
 
 // Serve processes work until cancellation or a worker error. Pending runs

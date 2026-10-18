@@ -5,7 +5,7 @@ database that holds the service’s journal.
 
 | What needs to be atomic? | Use |
 |---|---|
-| Accept a new request and insert an application row | [`StartAtomic`](#atomic-acceptance) |
+| Accept a new request and insert an application row | [`SubmitAtomic`](#atomic-acceptance) |
 | Save one named result and a business change inside a larger step | [`Local`](#local-checkpoint) |
 | Publish a business change and finish the step | [`BindAtomic`](#atomic-publication) |
 
@@ -16,13 +16,14 @@ Keep the transaction inside the callback and let Relay commit or roll back.
 ## Atomic acceptance
 
 ```go
-run, err := relay.StartAtomic(ctx, node, workflow, key, input,
+requests := workflow.On(node).ForTenant(tenant)
+run, err := requests.SubmitAtomic(ctx, input.ID, input,
     func(tx relay.Transaction) error {
         native, err := tx.SQL()
         if err != nil { return err }
         _, err = native.ExecContext(tx.Context(),
             "INSERT INTO requests (tenant, id) VALUES (?, ?)",
-            key.Tenant, input.ID)
+            tenant, input.ID)
         return err
     })
 ```
@@ -63,7 +64,7 @@ workspace from `PROVISIONING` to `ACTIVE`. If the transaction fails, both
 activation and workflow completion roll back.
 For GORM, [bind the session](ADAPTERS.md#gorm-and-opentelemetry) to the supplied transaction.
 
-Calling `Effect`, `Local` or `Await` inside an atomic handler or `StartAtomic`
+Calling `Effect`, `Local` or `Await` inside an atomic handler or `SubmitAtomic`
 callback prevents commit even if the callback returns `nil`. Return all SQL
 errors to Relay.
 

@@ -25,8 +25,9 @@ Sum of squares of [5 12] = 169
 
 Open [main.go](examples/quickstart/main.go) and change `numbers` to try other
 inputs. `Each` squares 5 and 12 independently. `CallTask` passes both results
-to `sum`, which adds 25 and 144. The same file defines the two handlers,
-starts the worker and waits for the result.
+to `sum`, which adds 25 and 144. The example uses `SubmitNew` for a fresh run
+on every call. `node.ServeAsync` runs the worker in the background.
+`run.Wait` returns the integer 169, then `stopWorker()` shuts down the worker.
 
 The worker and its queue and journal live in one process. The example uses
 `UnsafeDevelopment` for this isolated run. When the process exits, the
@@ -49,37 +50,39 @@ Import `github.com/stremovskyy/relay` and define the dependencies between steps.
 square := relay.Op[int, int]("math", "square", "v1", relay.ReadOnly())
 sum := relay.Op[[]int, int]("math", "sum", "v1", relay.ReadOnly())
 
-flow := relay.MustDefine("sum-of-squares", "v1", func(b *relay.Builder, numbers relay.Ref[[]int]) relay.Plan[int] {
+sumOfSquares := relay.MustDefine("sum-of-squares", "v1", func(b *relay.Builder, numbers relay.Ref[[]int]) relay.Plan[int] {
     squares := relay.Each(b, square, numbers)
-    total := relay.CallTask(b, sum, squares)
-    return relay.Plan[int]{Result: total}
+    return relay.Plan[int]{Result: relay.CallTask(b, sum, squares)}
 })
 ```
 
 Bind each operation to a Go function with `relay.Bind`. Group the bindings
-with `relay.Provide("math", ...)` and start a worker with `relay.New` and
-`node.Serve(ctx)`. Configure [signing keys](docs/SECURITY.md) and a journal.
+with `relay.NewService("math", ...)`. Create the worker with `relay.NewNode`
+and process requests with `node.Serve(ctx)`. Configure [signing keys](docs/SECURITY.md) and a journal.
 [MySQL or PostgreSQL](docs/ADAPTERS.md#sql-transport) can also deliver work
 between services. [Asynq](docs/ADAPTERS.md#asynq) and [Kafka](docs/ADAPTERS.md#kafka)
 are separate transport options.
 
 Submit the calculation on the worker or a [journal-only client](docs/API.md#journal-only-clients)
 connected to the same database. Derive the tenant from the authenticated
-caller and reuse the request key across retries.
+caller. For requests that might be retried, use `Submit` and pass the same
+request ID each time.
 
 ```go
-key := relay.Key{Tenant: "demo", Value: "calculation-1"}
-run, err := relay.Start(ctx, node, flow, key, []int{5, 12})
+calculations := sumOfSquares.On(node).ForTenant(tenant)
+run, err := calculations.Submit(ctx, requestID, []int{5, 12})
 if err != nil {
     return 0, err
 }
 return run.Wait(ctx)
 ```
 
-`Start` returns once the initiating service has saved the request.
+`Submit` returns a `Run[int]` once the initiating service saves the request.
+Repeating the same request returns the same run. Changing the input while
+reusing its ID returns `relay.ErrConflict`.
 An HTTP handler can save `run.ID` and return immediately. A timeout in
 `Wait` leaves the workflow running. Check progress with `run.Status(ctx)`
-or [reopen the run](docs/API.md#start-observe-and-recover) by ID.
+or [reopen the run](docs/API.md#submit-observe-and-recover) by ID.
 
 ## Limitations
 

@@ -60,7 +60,7 @@ func newCluster(t *testing.T, defs []Definition, services ...Service) *cluster {
 	c := &cluster{clock: newClock(), bus: memoryTransport.New()}
 
 	for _, svc := range services {
-		n, err := New(
+		n, err := NewNode(
 			Config{
 				Namespace:         "test",
 				Service:           svc.Name,
@@ -109,7 +109,7 @@ func (c *cluster) pump(t *testing.T, rounds int) {
 
 func startTest(t *testing.T, c *cluster, w Workflow[testRequest, testCompleted]) Run[testCompleted] {
 	t.Helper()
-	run, err := Start(context.Background(), c.nodes[0], w, Key{"tenant-a", "request-a"}, testRequest{250})
+	run, err := w.On(c.nodes[0]).ForTenant("tenant-a").Submit(context.Background(), "request-a", testRequest{250})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,21 +129,21 @@ func snapshotTest(t *testing.T, run Run[testCompleted]) Snapshot {
 
 func basicServices(notifications *atomic.Int32) []Service {
 	return []Service{
-		Provide(
+		NewService(
 			"banker",
 			Bind(
 				testCharge,
 				func(c Call, in testRequest) (testCharged, error) { return testCharged{"pay", in.Amount}, nil },
 			),
 		),
-		Provide(
+		NewService(
 			"receipts",
 			Bind(
 				testReceipt,
 				func(c Call, in testCharged) (testCompleted, error) { return testCompleted{in.Payment, "receipt"}, nil },
 			),
 		),
-		Provide(
+		NewService(
 			"notifier",
 
 			Bind(testNotify, func(c Call, in testCompleted) (Unit, error) { notifications.Add(1); return Unit{}, nil }),
@@ -174,24 +174,29 @@ func TestPaymentCompletesAndNotifies(t *testing.T) {
 	}
 }
 
-func TestIdempotentStartConflictAndTenantIsolation(t *testing.T) {
+func TestSubmitConflictAndTenantIsolation(t *testing.T) {
 	w := paymentWorkflow()
 	var count atomic.Int32
 	c := newCluster(t, []Definition{w}, basicServices(&count)...)
+	ctx := context.Background()
+	client := w.On(c.nodes[0])
+	first := client.ForTenant("tenant-a")
+	second := client.ForTenant("tenant-b")
+
 	a := startTest(t, c, w)
-	b, err := Start(context.Background(), c.nodes[0], w, Key{"tenant-a", "request-a"}, testRequest{250})
+	b, err := first.Submit(ctx, "request-a", testRequest{250})
 
 	if err != nil || a.ID != b.ID {
-		t.Fatal("idempotent start failed", err)
+		t.Fatal("idempotent submission failed", err)
 	}
 
-	_, err = Start(context.Background(), c.nodes[0], w, Key{"tenant-a", "request-a"}, testRequest{251})
+	_, err = first.Submit(ctx, "request-a", testRequest{251})
 
 	if !errors.Is(err, ErrConflict) {
 		t.Fatalf("expected conflict: %v", err)
 	}
 
-	b, err = Start(context.Background(), c.nodes[0], w, Key{"tenant-b", "request-a"}, testRequest{250})
+	b, err = second.Submit(ctx, "request-a", testRequest{250})
 
 	if err != nil || a.ID == b.ID {
 		t.Fatal("tenant collision", err)
@@ -199,6 +204,48 @@ func TestIdempotentStartConflictAndTenantIsolation(t *testing.T) {
 
 	if _, err = c.nodes[0].Snapshot(context.Background(), "wrong-tenant", a.ID); !errors.Is(err, store.ErrNotFound) {
 		t.Fatal(err)
+	}
+}
+
+func TestSubmitNewCreatesIndependentRuns(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	cluster, flow := batchWorker(t, func(_ Call, n int) (int, error) { return n * n, nil })
+	client := flow.On(cluster.nodes[0])
+	tenant := client.ForTenant("demo")
+	input := []int{5}
+
+	if _, err := client.SubmitNew(ctx, input); err == nil {
+		t.Fatal("submission without tenant succeeded")
+	}
+
+	if _, err := tenant.Submit(ctx, "", input); err == nil {
+		t.Fatal("an empty request key must not create a new run")
+	}
+
+	first, err := tenant.SubmitNew(ctx, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	second, err := tenant.SubmitNew(ctx, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if first.ID == second.ID || first.Tenant != "demo" || second.Tenant != "demo" {
+		t.Fatalf("unexpected runs: %s/%s, %s/%s", first.Tenant, first.ID, second.Tenant, second.ID)
+	}
+
+	cluster.pump(t, 10)
+
+	for _, run := range []Run[[]int]{first, second} {
+		result, err := run.Wait(ctx)
+
+		if err != nil || len(result) != 1 || result[0] != 25 {
+			t.Fatalf("run %s: result=%v err=%v", run.ID, result, err)
+		}
 	}
 }
 
@@ -247,7 +294,7 @@ func TestUnknownExternalResultUsesResolveNotExecute(t *testing.T) {
 		},
 	}
 	svcs := basicServices(&notify)
-	svcs[0] = Provide(
+	svcs[0] = NewService(
 		"banker",
 		Bind(
 			testCharge,
@@ -275,7 +322,7 @@ func TestIgnoredUncertainEffectCannotBecomeSuccess(t *testing.T) {
 		},
 	}
 	svcs := basicServices(&notify)
-	svcs[0] = Provide("banker", Bind(testCharge, func(c Call, in testRequest) (testCharged, error) {
+	svcs[0] = NewService("banker", Bind(testCharge, func(c Call, in testRequest) (testCharged, error) {
 		_, _ = Effect(c, "charge.v1", adapter, in)
 
 		return testCharged{"fake", 250}, nil
@@ -294,7 +341,7 @@ func TestFinalSuccessDoesNotDependOnNotifier(t *testing.T) {
 	w := paymentWorkflow()
 	var count atomic.Int32
 	svcs := basicServices(&count)
-	svcs[2] = Provide(
+	svcs[2] = NewService(
 		"notifier",
 		Bind(
 			testNotify,
@@ -315,7 +362,7 @@ func TestConcurrentReplicasFenceHandlers(t *testing.T) {
 	var count atomic.Int32
 	var charges atomic.Int32
 	svcs := basicServices(&count)
-	svcs[0] = Provide("banker", Bind(testCharge, func(c Call, in testRequest) (testCharged, error) {
+	svcs[0] = NewService("banker", Bind(testCharge, func(c Call, in testRequest) (testCharged, error) {
 		charges.Add(1)
 		time.Sleep(time.Millisecond)
 
@@ -433,9 +480,9 @@ func TestEffectReplayDoesNotRewriteJournal(t *testing.T) {
 
 				return Effect(call, "submit", provider, in)
 			}
-			c := newCluster(t, []Definition{w}, Provide("worker", Bind(op, handler)))
+			c := newCluster(t, []Definition{w}, NewService("worker", Bind(op, handler)))
 			n := c.nodes[0]
-			run, err := Start(ctx, n, w, Key{"tenant", "key"}, 42)
+			run, err := w.On(n).ForTenant("tenant").Submit(ctx, "key", 42)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -447,7 +494,7 @@ func TestEffectReplayDoesNotRewriteJournal(t *testing.T) {
 				t.Fatalf("want %s, got %+v, err = %v", want, s, err)
 			}
 
-			// Start, two claims and completions, one intent and one provider outcome.
+			// Submit, two claims and completions, one intent and one provider outcome.
 			row, err := n.cfg.Store.Get(ctx, n.key(run.Tenant, run.ID))
 
 			if err != nil || calls != 1 || row.Revision != 7 {

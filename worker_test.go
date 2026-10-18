@@ -26,7 +26,7 @@ func TestInterruptedWorkerHandsOffLastAttempt(t *testing.T) {
 	})
 	n := c.nodes[0]
 	n.cfg.MaxAttempts = 1
-	r, err := Start(ctx, n, w, Key{"t", "handoff"}, []int{7})
+	r, err := w.On(n).ForTenant("t").Submit(ctx, "handoff", []int{7})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +75,7 @@ func TestShutdownDrainsClaimedHandlersOnly(t *testing.T) {
 	n := c.nodes[0]
 	n.cfg.Concurrency = 2
 	n.cfg.DrainTimeout = time.Second
-	r, err := Start(ctx, n, w, Key{"t", "drain"}, []int{1, 2, 3, 4, 5, 6, 7, 8})
+	r, err := w.On(n).ForTenant("t").Submit(ctx, "drain", []int{1, 2, 3, 4, 5, 6, 7, 8})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,13 +123,13 @@ func TestWorkerSkipsOtherPlansAcrossFullPage(t *testing.T) {
 		)
 	}
 	first, second := flow("v1"), flow("v2")
-	service := Provide("svc", Bind(op, func(_ Call, in int) (int, error) { return in, nil }))
+	service := NewService("svc", Bind(op, func(_ Call, in int) (int, error) { return in, nil }))
 	c := newCluster(t, []Definition{first}, service)
 	old := c.nodes[0]
 	old.cfg.Concurrency = 1
 	cfg := old.cfg
 	cfg.Definitions = []Definition{second}
-	newer, err := New(cfg, service)
+	newer, err := NewNode(cfg, service)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +137,7 @@ func TestWorkerSkipsOtherPlansAcrossFullPage(t *testing.T) {
 	var runs []Run[int]
 
 	for i := range 9 {
-		r, err := Start(ctx, newer, second, Key{"t", fmt.Sprint(i)}, i)
+		r, err := second.On(newer).ForTenant("t").Submit(ctx, fmt.Sprint(i), i)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -152,7 +152,7 @@ func TestWorkerSkipsOtherPlansAcrossFullPage(t *testing.T) {
 	}
 
 	c.clock.Advance(time.Second)
-	local, err := Start(ctx, old, first, Key{"t", "local"}, 42)
+	local, err := first.On(old).ForTenant("t").Submit(ctx, "local", 42)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,7 +196,7 @@ func TestPlanAttemptTimeoutOverridesWorker(t *testing.T) {
 		func(b *Builder, i Ref[int]) Plan[int] { return Plan[int]{Result: CallTask(b, op, i)} },
 	)
 	plain := Op[int, int]("svc", "work", "v1")
-	c := newCluster(t, []Definition{w}, Provide("svc", Bind(plain, func(call Call, i int) (int, error) {
+	c := newCluster(t, []Definition{w}, NewService("svc", Bind(plain, func(call Call, i int) (int, error) {
 		deadline, ok := call.Context().Deadline()
 
 		if !ok || time.Until(deadline) > 100*time.Millisecond {
@@ -208,7 +208,7 @@ func TestPlanAttemptTimeoutOverridesWorker(t *testing.T) {
 		return 0, call.Context().Err()
 	})))
 	ctx := context.Background()
-	r, err := Start(ctx, c.nodes[0], w, Key{"t", "k"}, 1)
+	r, err := w.On(c.nodes[0]).ForTenant("t").Submit(ctx, "k", 1)
 	if err != nil {
 		t.Fatal(err)
 	}

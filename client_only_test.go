@@ -33,7 +33,7 @@ func TestClientOnlyAcceptanceIsIndependentOfWorkersAndBroker(t *testing.T) {
 		cfg := worker.cfg
 		cfg.UnsafeDevelopment = false
 		cfg.Auth = auth
-		workers.nodes[i], err = New(cfg, bindings[i])
+		workers.nodes[i], err = NewNode(cfg, bindings[i])
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -54,7 +54,7 @@ func TestClientOnlyAcceptanceIsIndependentOfWorkersAndBroker(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 
-	operation, err := Start(ctx, c, flow, Key{"tenant-a", "key"}, testRequest{250})
+	operation, err := flow.On(c).ForTenant("tenant-a").Submit(ctx, "key", testRequest{250})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +77,20 @@ func TestClientOnlyAcceptanceIsIndependentOfWorkersAndBroker(t *testing.T) {
 		}
 	}
 
-	again, err := Start(ctx, c, flow, Key{"tenant-a", "key"}, testRequest{250})
+	workerCtx, stop := c.ServeAsync(ctx)
+	_, waitErr := operation.Wait(workerCtx)
+
+	if !errors.Is(waitErr, context.Canceled) || !errors.Is(context.Cause(workerCtx), ErrClientOnly) {
+		t.Fatalf("worker failure did not interrupt the wait: %v, cause: %v", waitErr, context.Cause(workerCtx))
+	}
+
+	for range 2 {
+		if err := stop(); !errors.Is(err, ErrClientOnly) {
+			t.Fatalf("worker error lost on shutdown: %v", err)
+		}
+	}
+
+	again, err := flow.On(c).ForTenant("tenant-a").Submit(ctx, "key", testRequest{250})
 
 	if err != nil || again.ID != operation.ID {
 		t.Fatal("idempotent acceptance", err)
@@ -88,6 +101,31 @@ func TestClientOnlyAcceptanceIsIndependentOfWorkersAndBroker(t *testing.T) {
 
 	if err != nil || result.Receipt != "receipt" || calls.Load() != 1 {
 		t.Fatalf("result=%+v err=%v notifications=%d", result, err, calls.Load())
+	}
+}
+
+func TestNewNodeInfersServiceAndRejectsMismatches(t *testing.T) {
+	service := NewService("worker")
+	cluster := newCluster(t, nil, service)
+	cfg := cluster.nodes[0].cfg
+	cfg.Service = ""
+	node, err := NewNode(cfg, service)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if node.Service() != service.Name {
+		t.Fatalf("got service %q, want %q", node.Service(), service.Name)
+	}
+
+	if _, err := NewClient(cfg); err == nil {
+		t.Fatal("client accepted an empty service")
+	}
+
+	cfg.Service = "other"
+
+	if _, err := NewNode(cfg, service); err == nil {
+		t.Fatal("worker ignored an explicit service mismatch")
 	}
 }
 
@@ -113,7 +151,7 @@ func TestClientOnlyStillValidatesPlanAndStore(t *testing.T) {
 	// A normal worker still requires its transport and complete local bindings.
 	cfg.Definitions = []Definition{flow}
 
-	if _, err := New(cfg); err == nil {
+	if _, err := NewNode(cfg); err == nil {
 		t.Fatal("worker constructed like client")
 	}
 }

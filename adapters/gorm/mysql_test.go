@@ -61,7 +61,7 @@ func TestMySQLTransactionIsSharedAndBaseUnchanged(t *testing.T) {
 
 	defer db.WithContext(t.Context()).Exec("DROP TABLE " + table)
 
-	key := relay.Key{Tenant: "test", Value: table}
+	key := table
 	rollback := errors.New("roll back")
 	prepares := 0
 	prepare := func(tx relay.Transaction) error {
@@ -92,7 +92,7 @@ func TestMySQLTransactionIsSharedAndBaseUnchanged(t *testing.T) {
 	}
 
 	for i := 0; i < 3; i++ {
-		_, err = relay.StartAtomic(ctx, client, flow, key, "value", prepare)
+		_, err = flow.On(client).ForTenant("test").SubmitAtomic(ctx, key, "value", prepare)
 
 		if i == 0 && !errors.Is(err, rollback) || i != 0 && err != nil {
 			t.Fatalf("attempt %d: %v", i, err)

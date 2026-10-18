@@ -100,7 +100,7 @@ func (n *Node) ListRuns(ctx context.Context, q RunQuery) (RunPage, error) {
 }
 
 // Prune irreversibly removes a settled single-service run's payloads and
-// pages. The identity and final status remain. Future Start calls with this
+// pages. The identity and final status remain. Future submissions with this
 // key return ErrPruned. The cutoff applies to the last journal update.
 func (n *Node) Prune(ctx context.Context, tenant, id string, before time.Time) error {
 	if tenant == "" || !digestPattern.MatchString(id) || before.IsZero() {

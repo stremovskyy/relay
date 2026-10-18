@@ -22,7 +22,7 @@ import (
 	transport "github.com/stremovskyy/relay/transport/memory"
 )
 
-// BenchmarkJournal isolates the local Start-to-Wait path. All backends use
+// BenchmarkJournal isolates the local Submit-to-Wait path. All backends use
 // the same single-service workflow, with no broker traffic.
 func BenchmarkJournal(b *testing.B) {
 	benchmarkSizes(b, []int{1, 256})
@@ -131,21 +131,17 @@ func benchmarkJournal(b *testing.B, cfg relay.Config, size int) {
 	cfg.Definitions = []relay.Definition{w}
 	cfg.MaxFanout = max(size, 256)
 
-	n, err := relay.New(
+	n, err := relay.NewNode(
 		cfg,
-		relay.Provide(service, relay.Bind(op, func(_ relay.Call, v int) (int, error) { return v * v, nil })),
+		relay.NewService(service, relay.Bind(op, func(_ relay.Call, v int) (int, error) { return v * v, nil })),
 	)
 	if err != nil {
 		b.Fatal(err)
 	}
 
-	ctx, cancel := context.WithCancel(b.Context())
-	done := make(chan error, 1)
-	go func() { done <- n.Serve(ctx) }()
+	ctx, stopWorker := n.ServeAsync(b.Context())
 	defer func() {
-		cancel()
-
-		if err := <-done; err != nil {
+		if err := stopWorker(); err != nil {
 			b.Error(err)
 		}
 	}()
@@ -163,7 +159,7 @@ func benchmarkJournal(b *testing.B, cfg relay.Config, size int) {
 	for b.Loop() {
 		i++
 		call, stop := context.WithTimeout(ctx, 5*time.Minute)
-		run, err := relay.Start(call, n, w, relay.Key{Tenant: "bench", Value: strconv.Itoa(i)}, input)
+		run, err := w.On(n).ForTenant("bench").Submit(call, strconv.Itoa(i), input)
 		if err != nil {
 			stop()
 

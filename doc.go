@@ -1,10 +1,13 @@
 // Package relay runs typed workflows across services.
 //
 // Declare operations with [Op] and connect their results with [CallTask]
-// inside a [Define] plan. Bind local handlers with [Bind] and [Provide].
-// Start a worker with [New] and [Node.Serve]. An API process can use
-// [NewClient] on the same journal to submit work with [Start] and read
-// the result with [Run.Wait] or check progress with [Run.Status].
+// inside a [Define] plan. Bind local handlers with [Bind] and [NewService].
+// Construct a worker with [NewNode] and run it with [Node.Serve] or
+// [Node.ServeAsync]. An API process can use [NewClient] on the same journal.
+//
+// Use [Workflow.On] and [WorkflowClient.ForTenant] to scope requests.
+// [WorkflowClient.Submit] reopens a run by key. [WorkflowClient.SubmitNew]
+// creates a fresh run. [Run.Wait] returns the result and [Run.Status] reports progress.
 //
 // Each service records its progress and retries outgoing messages until
 // the receiver acknowledges them. The service running the final step

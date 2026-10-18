@@ -258,8 +258,8 @@ type Service struct {
 	invalid  string
 }
 
-// Provide declares the bindings that New validates for the local service.
-func Provide(name string, bindings ...Binding) Service {
+// NewService groups the handlers that [NewNode] will validate for this service.
+func NewService(name string, bindings ...Binding) Service {
 	return Service{Name: name, Bindings: bindings}
 }
 
@@ -270,7 +270,7 @@ func BindService(name string, server any, build func() []Binding) Service {
 		return Service{Name: name, invalid: "nil service implementation"}
 	}
 
-	return Provide(name, build()...)
+	return NewService(name, build()...)
 }
 
 func nilLike(v any) bool {

@@ -58,7 +58,7 @@ transport, err := relayasynq.NewWithServer(client, server, relayasynq.Config{
 })
 if err != nil { return err }
 
-node, err := relay.New(relay.Config{
+node, err := relay.NewNode(relay.Config{
     Namespace:   "payments",
     Service:     "receipts",
     Store:       journal,
@@ -157,7 +157,7 @@ pools. The journal and transport share a dialect type. SQLite supports the
 journal only.
 
 This example shares one writer pool between the journal and queue.
-Use the same namespace in `relaysql.New` and `relay.New`.
+Use the same namespace in `relaysql.New` and `relay.NewNode`.
 
 ```go
 dialect := sqlstore.PostgreSQL // or sqlstore.MySQL
@@ -169,7 +169,7 @@ if err != nil { return err }
 if err := journal.Check(ctx); err != nil { return err }
 if err := queue.Check(ctx); err != nil { return err }
 
-node, err := relay.New(relay.Config{
+node, err := relay.NewNode(relay.Config{
     Namespace:   namespace,
     Service:     service,
     Store:       journal,

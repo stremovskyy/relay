@@ -79,7 +79,7 @@ Use disposable MySQL and PostgreSQL databases configured with `MYSQL_DSN`
 and `POSTGRES_DSN`. The SQLite test driver needs CGO and SQLite headers.
 The benchmark creates the tables and leaves the SQL records in place.
 Each backend runs the same local collection, verifies result order and reports
-commits and pages per run. The timed path runs from `Start` through `Wait`.
+commits and pages per run. The timed path runs from `Submit` through `Wait`.
 No broker traffic is involved. `BenchmarkLargeEach` runs 256, 1,024, 4,096,
 16,384 and 65,536 items in separate runs. Each iteration uses one workflow
 with default concurrency, a matching fanout limit and integers cycling from
@@ -105,7 +105,7 @@ For these benchmarks `commits/op` is the average final journal revision
 across completed runs. It counts committed run updates, including page writes
 in the owning transaction. SQL statements, reads, rollbacks and broker
 traffic are separate. With eight slots and fast read-only handlers a run
-can finish four full windows in five commits after `Start`. Timeouts,
+can finish four full windows in five commits after `Submit`. Timeouts,
 partial completions and scheduling contention can increase that count.
 
 ```sh
@@ -143,7 +143,7 @@ go tool pprof -top -cum "$work/each.test" "$work/each.cpu"
 Record user plus system CPU time, elapsed time and maximum resident set
 size (bytes on macOS). On Linux use GNU `time -v` and convert KiB to bytes.
 These figures cover the test process including startup and verification.
-For the execution interval alone, sample process CPU at `Start` and after
+For the execution interval alone, sample process CPU at `Submit` and after
 `Wait`, then subtract. Record the RSS high-water mark before requesting
 `Snapshot` or `Inspect`. High-water marks include setup and cannot be reset
 by subtracting the initial reading. Measure database and broker processes

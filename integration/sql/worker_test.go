@@ -34,7 +34,7 @@ func TestTenantAdmissionAcrossWriters(t *testing.T) {
 			ns := "cap-" + rand.Text()
 			started, release := make(chan struct{}, 10), make(chan struct{})
 			var active atomic.Int32
-			binding := relay.Provide("worker", relay.Bind(op, func(c relay.Call, i int) (int, error) {
+			binding := relay.NewService("worker", relay.Bind(op, func(c relay.Call, i int) (int, error) {
 				if c.Tenant() == "a" {
 					if active.Add(1) > 1 {
 						t.Error("two replicas ran the same tenant")
@@ -60,7 +60,7 @@ func TestTenantAdmissionAcrossWriters(t *testing.T) {
 				cfg.PollInterval = 15 * time.Millisecond
 				cfg.Lease = 300 * time.Millisecond
 				cfg.Definitions = []relay.Definition{flow}
-				n, err := relay.New(cfg, binding)
+				n, err := relay.NewNode(cfg, binding)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -69,7 +69,7 @@ func TestTenantAdmissionAcrossWriters(t *testing.T) {
 			}
 			first, second := worker(), worker()
 			start := func(tenant string, i int) relay.Run[int] {
-				r, err := relay.Start(ctx, first, flow, relay.Key{Tenant: tenant, Value: fmt.Sprint(i)}, i)
+				r, err := flow.On(first).ForTenant(tenant).Submit(ctx, fmt.Sprint(i), i)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -129,9 +129,9 @@ func TestPruneAndListSQL(t *testing.T) {
 				return relay.Plan[[]int]{Result: relay.Each(b, op, in)}
 			})
 			cfg.Definitions = []relay.Definition{flow}
-			worker, err := relay.New(
+			worker, err := relay.NewNode(
 				cfg,
-				relay.Provide("worker", relay.Bind(op, func(c relay.Call, i int) (int, error) { return i, nil })),
+				relay.NewService("worker", relay.Bind(op, func(c relay.Call, i int) (int, error) { return i, nil })),
 			)
 			if err != nil {
 				t.Fatal(err)
@@ -139,8 +139,8 @@ func TestPruneAndListSQL(t *testing.T) {
 
 			defer serve(t, ctx, worker)()
 
-			key := relay.Key{Tenant: "tenant", Value: "key"}
-			r, err := relay.Start(ctx, worker, flow, key, make([]int, 67))
+			key := "key"
+			r, err := flow.On(worker).ForTenant("tenant").Submit(ctx, key, make([]int, 67))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -173,7 +173,10 @@ func TestPruneAndListSQL(t *testing.T) {
 				t.Fatal(s, err)
 			}
 
-			if _, err := relay.Start(ctx, worker, flow, key, make([]int, 67)); !errors.Is(err, relay.ErrPruned) {
+			if _, err := flow.On(worker).ForTenant("tenant").Submit(ctx, key, make([]int, 67)); !errors.Is(
+				err,
+				relay.ErrPruned,
+			) {
 				t.Fatal(err)
 			}
 
@@ -208,7 +211,7 @@ func TestWorkerReplacementRollsBackAtomicWrite(t *testing.T) {
 			})
 			started := make(chan struct{})
 			var calls atomic.Int32
-			binding := relay.Provide("worker", relay.BindAtomic(op, func(tx relay.Transaction, i int) (int, error) {
+			binding := relay.NewService("worker", relay.BindAtomic(op, func(tx relay.Transaction, i int) (int, error) {
 				h, err := tx.SQL()
 				if err != nil {
 					return 0, err
@@ -240,7 +243,7 @@ func TestWorkerReplacementRollsBackAtomicWrite(t *testing.T) {
 				cfg.MaxAttempts = 1
 				cfg.TenantConcurrency = 1
 				cfg.PollInterval = 10 * time.Millisecond
-				n, err := relay.New(cfg, binding)
+				n, err := relay.NewNode(cfg, binding)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -248,7 +251,7 @@ func TestWorkerReplacementRollsBackAtomicWrite(t *testing.T) {
 				return n
 			}
 			old, next := worker(), worker()
-			run, err := relay.Start(ctx, old, flow, relay.Key{Tenant: "a", Value: "k"}, 42)
+			run, err := flow.On(old).ForTenant("a").Submit(ctx, "k", 42)
 			if err != nil {
 				t.Fatal(err)
 			}

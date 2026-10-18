@@ -43,8 +43,8 @@ func TestEachPagesRestartSignalsAndReplay(t *testing.T) {
 	}
 	c, w := batchWorker(t, handler)
 	n := c.nodes[0]
-	key := Key{"tenant", "pages"}
-	r, err := Start(ctx, n, w, key, items)
+	key := "pages"
+	r, err := w.On(n).ForTenant("tenant").Submit(ctx, key, items)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +85,7 @@ func TestEachPagesRestartSignalsAndReplay(t *testing.T) {
 	restarted, _ := batchWorker(t, handler)
 	worker := restarted.nodes[0]
 	worker.cfg.Store = n.cfg.Store
-	replay, err := Start(ctx, worker, w, key, items)
+	replay, err := w.On(worker).ForTenant("tenant").Submit(ctx, key, items)
 
 	if err != nil || replay.ID != r.ID {
 		t.Fatal("changed identity", err)
@@ -148,8 +148,8 @@ func TestEachPagesCancelSkipsFutureAndReversesCommitted(t *testing.T) {
 
 		return Unit{}, nil
 	})
-	c := newCluster(t, []Definition{w}, Provide("worker", binding))
-	r, err := Start(ctx, c.nodes[0], w, Key{"t", "stop"}, numberedItems(3*eachWindow))
+	c := newCluster(t, []Definition{w}, NewService("worker", binding))
+	r, err := w.On(c.nodes[0]).ForTenant("t").Submit(ctx, "stop", numberedItems(3*eachWindow))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -216,15 +216,15 @@ func TestEachPagesRemoteRejectionAndRecovery(t *testing.T) {
 	c := newCluster(
 		t,
 		[]Definition{w},
-		Provide("worker", binding),
-		Provide("owner", Bind(join, func(Call, []int) (int, error) {
+		NewService("worker", binding),
+		NewService("owner", Bind(join, func(Call, []int) (int, error) {
 			t.Fatal("joined a failed collection")
 
 			return 0, nil
 		})),
 	)
 	input := numberedItems(eachWindow + 2)
-	r, err := Start(ctx, c.nodes[0], w, Key{"t", "remote"}, input)
+	r, err := w.On(c.nodes[0]).ForTenant("t").Submit(ctx, "remote", input)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -264,11 +264,11 @@ func TestEachPagesResultLimitAndCorruptHistory(t *testing.T) {
 	c := newCluster(
 		t,
 		[]Definition{w},
-		Provide("worker", Bind(op, func(Call, int) (string, error) { return strings.Repeat("x", 92), nil })),
+		NewService("worker", Bind(op, func(Call, int) (string, error) { return strings.Repeat("x", 92), nil })),
 	)
 	n := c.nodes[0]
 	n.cfg.MaxMessageBytes = 4096
-	r, err := Start(ctx, n, w, Key{"t", "limit"}, numberedItems(eachWindow+1))
+	r, err := w.On(n).ForTenant("t").Submit(ctx, "limit", numberedItems(eachWindow+1))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -317,7 +317,7 @@ func TestEachPagesCommitFailureKeepsPreviousWindow(t *testing.T) {
 	ctx := context.Background()
 	c, w := batchWorker(t, func(_ Call, i int) (int, error) { return i, nil })
 	n := c.nodes[0]
-	r, err := Start(ctx, n, w, Key{"t", "rollback"}, numberedItems(eachWindow+1))
+	r, err := w.On(n).ForTenant("t").Submit(ctx, "rollback", numberedItems(eachWindow+1))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -379,7 +379,7 @@ func TestEachPagesCrossInputBlocksAndClientLimit(t *testing.T) {
 	n := c.nodes[0]
 	items := numberedItems(inputBlock + 3)
 	n.cfg.MaxFanout = len(items)
-	r, err := Start(ctx, n, w, Key{"t", "blocks"}, items)
+	r, err := w.On(n).ForTenant("t").Submit(ctx, "blocks", items)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -551,8 +551,8 @@ func TestEachCompactResultSurvivesRestart(t *testing.T) {
 	}
 	c, w := batchWorker(t, handler)
 	n := c.nodes[0]
-	key := Key{"tenant", "compact"}
-	run, err := Start(ctx, n, w, key, items)
+	key := "compact"
+	run, err := w.On(n).ForTenant("tenant").Submit(ctx, key, items)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -601,7 +601,7 @@ func TestEachCompactResultSurvivesRestart(t *testing.T) {
 		}
 	}
 
-	replay, err := Start(ctx, owner, w, key, items)
+	replay, err := w.On(owner).ForTenant("tenant").Submit(ctx, key, items)
 
 	if err != nil || replay.ID != run.ID {
 		t.Fatal("replay", err)
@@ -688,9 +688,9 @@ func TestEachPagedDependencyAcrossServices(t *testing.T) {
 	})
 	c := newCluster(
 		t, []Definition{w},
-		Provide("worker", Bind(item, func(_ Call, i int) (int, error) { return i, nil })),
-		Provide("source", Bind(source, func(_ Call, values []int) ([]int, error) { return values, nil })),
-		Provide("owner", Bind(join, func(_ Call, got []int) (int, error) {
+		NewService("worker", Bind(item, func(_ Call, i int) (int, error) { return i, nil })),
+		NewService("source", Bind(source, func(_ Call, values []int) ([]int, error) { return values, nil })),
+		NewService("owner", Bind(join, func(_ Call, got []int) (int, error) {
 			if !slices.Equal(got, items) {
 				t.Fatal("missing or reordered dependency", got)
 			}
@@ -698,7 +698,7 @@ func TestEachPagedDependencyAcrossServices(t *testing.T) {
 			return len(got), nil
 		})),
 	)
-	run, err := Start(ctx, c.nodes[0], w, Key{"tenant", "dependency"}, items)
+	run, err := w.On(c.nodes[0]).ForTenant("tenant").Submit(ctx, "dependency", items)
 	if err != nil {
 		t.Fatal(err)
 	}

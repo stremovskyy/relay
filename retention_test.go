@@ -14,8 +14,8 @@ func TestPruneKeepsIdentityAndDropsPages(t *testing.T) {
 	c, w := batchWorker(t, func(_ Call, i int) (int, error) { return i, nil })
 	n := c.nodes[0]
 	input := numberedItems(eachWindow + 1)
-	k := Key{"tenant", "items"}
-	r, err := Start(ctx, n, w, k, input)
+	k := "items"
+	r, err := w.On(n).ForTenant("tenant").Submit(ctx, k, input)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +60,7 @@ func TestPruneKeepsIdentityAndDropsPages(t *testing.T) {
 	}
 
 	for _, v := range [][]int{input, {999}} {
-		if _, err := Start(ctx, n, w, k, v); !errors.Is(err, ErrPruned) {
+		if _, err := w.On(n).ForTenant("tenant").Submit(ctx, k, v); !errors.Is(err, ErrPruned) {
 			t.Fatal("duplicate accepted", err)
 		}
 	}
@@ -78,14 +78,14 @@ func TestPruneWaitsForAfterSuccess(t *testing.T) {
 	c := newCluster(
 		t,
 		[]Definition{flow},
-		Provide(
+		NewService(
 			"svc",
 			Bind(main, func(_ Call, i int) (int, error) { return i, nil }),
 			Bind(after, func(_ Call, i int) (int, error) { return 0, Attention("needs_review") }),
 		),
 	)
 	n := c.nodes[0]
-	r, err := Start(ctx, n, flow, Key{"t", "k"}, 1)
+	r, err := flow.On(n).ForTenant("t").Submit(ctx, "k", 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +115,7 @@ func TestListRunsBoundedFilteredPages(t *testing.T) {
 	n := c.nodes[0]
 
 	for i, tenant := range []string{"a", "b", "c"} {
-		if _, err := Start(ctx, n, w, Key{tenant, "k"}, []int{i}); err != nil {
+		if _, err := w.On(n).ForTenant(tenant).Submit(ctx, "k", []int{i}); err != nil {
 			t.Fatal(err)
 		}
 	}

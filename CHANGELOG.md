@@ -8,9 +8,14 @@
   Go file using an in-memory worker. The optional
   [generator](docs/API.md#optional-code-generation) emits operations and
   bindings by default. Add `//relay:plan` for typed plan methods.
-- Generated methods now use `relay.Ref[T]`. Call `relay.Start`, `relay.StartAtomic`,
-  `relay.Each` and `relay.Field` directly in place of generated clients,
-  collection methods and field accessors.
+- `relay.NewService` groups handlers. `relay.NewNode` infers the service name
+  when given a single service. `node.ServeAsync` runs a worker in the background
+  and returns a context and a stop function.
+- Workflows expose a typed client via
+  `flow.On(node).ForTenant(tenant)`. Choose `Submit` for retries, `SubmitNew`
+  for independent runs or `SubmitAtomic` for transactional acceptance.
+- Generated methods now use `relay.Ref[T]`. Call `relay.Each` and `relay.Field`
+  directly for collections and field access.
 
 ### Workflows
 

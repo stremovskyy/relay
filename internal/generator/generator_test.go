@@ -40,7 +40,7 @@ func TestGeneratesTypedBindingsAndPlan(t *testing.T) {
 		}
 	}
 
-	for _, part := range []string{"AllocateEach(", "StorageAllocateResult", "CreateClient", "relay.Start", "\"context\""} {
+	for _, part := range []string{"AllocateEach(", "StorageAllocateResult", "CreateClient", ".Submit(", "\"context\""} {
 		if strings.Contains(s, part) {
 			t.Errorf("unexpected helper %s", part)
 		}

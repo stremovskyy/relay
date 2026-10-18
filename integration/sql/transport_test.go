@@ -41,14 +41,10 @@ func (tc database) worker(t testing.TB, namespace, service string, peers ...stri
 }
 
 func serve(t *testing.T, ctx context.Context, n *relay.Node) func() {
-	workerCtx, stop := context.WithCancel(ctx)
-	done := make(chan error, 1)
-	go func() { done <- n.Serve(workerCtx) }()
+	_, stop := n.ServeAsync(ctx)
 
 	return func() {
-		stop()
-
-		if err := <-done; err != nil {
+		if err := stop(); err != nil {
 			t.Error(err)
 		}
 	}
@@ -69,7 +65,7 @@ func TestSQLTransportRecovery(t *testing.T) {
 				return relay.Plan[int]{Result: relay.CallTask(b, save, approved)}
 			})
 			var saves atomic.Int32
-			binding := relay.Provide(
+			binding := relay.NewService(
 				service,
 				relay.Bind(wait, func(c relay.Call, _ int) (int, error) {
 					return relay.Await[int](c, "approved", time.Hour)
@@ -95,13 +91,13 @@ func TestSQLTransportRecovery(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			key := relay.Key{Tenant: "tenant", Value: "request"}
-			run, err := relay.Start(ctx, client, flow, key, 1)
+			key := "request"
+			run, err := flow.On(client).ForTenant("tenant").Submit(ctx, key, 1)
 			if err != nil {
 				t.Fatal(err)
 			}
 
-			first, err := relay.New(cfg, binding)
+			first, err := relay.NewNode(cfg, binding)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -122,7 +118,7 @@ func TestSQLTransportRecovery(t *testing.T) {
 				cfg = tc.worker(t, ns, service)
 				cfg.Definitions = []relay.Definition{flow}
 				cfg.PollInterval = 10 * time.Millisecond
-				worker, err := relay.New(cfg, binding)
+				worker, err := relay.NewNode(cfg, binding)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -144,13 +140,13 @@ func TestSQLTransportRecovery(t *testing.T) {
 				t.Fatalf("result=%d calls=%d err=%v", got, saves.Load(), err)
 			}
 
-			again, err := relay.Start(ctx, client, flow, key, 1)
+			again, err := flow.On(client).ForTenant("tenant").Submit(ctx, key, 1)
 
 			if err != nil || again.ID != run.ID {
 				t.Fatalf("replay=%s, err=%v", again.ID, err)
 			}
 
-			if _, err := relay.Start(ctx, client, flow, key, 2); !errors.Is(err, relay.ErrConflict) {
+			if _, err := flow.On(client).ForTenant("tenant").Submit(ctx, key, 2); !errors.Is(err, relay.ErrConflict) {
 				t.Fatalf("conflicting replay: %v", err)
 			}
 		})
@@ -173,16 +169,16 @@ func TestSQLTransportRecoversDistributedOutbox(t *testing.T) {
 			})
 			first := tc.worker(t, ns, "first", "last")
 			first.Definitions = []relay.Definition{flow}
-			firstBinding := relay.Provide(
+			firstBinding := relay.NewService(
 				"first",
 				relay.Bind(a, func(_ relay.Call, v int) (int, error) { return v * 2, nil }),
 			)
-			origin, err := relay.New(first, firstBinding)
+			origin, err := relay.NewNode(first, firstBinding)
 			if err != nil {
 				t.Fatal(err)
 			}
 
-			run, err := relay.Start(ctx, origin, flow, relay.Key{Tenant: "t", Value: "k"}, 20)
+			run, err := flow.On(origin).ForTenant("t").Submit(ctx, "k", 20)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -200,7 +196,7 @@ func TestSQLTransportRecoversDistributedOutbox(t *testing.T) {
 
 			first = tc.worker(t, ns, "first", "last")
 			first.Definitions = []relay.Definition{flow}
-			restarted, err := relay.New(first, firstBinding)
+			restarted, err := relay.NewNode(first, firstBinding)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -210,9 +206,9 @@ func TestSQLTransportRecoversDistributedOutbox(t *testing.T) {
 			last := tc.worker(t, ns, "last", "first")
 			last.Definitions = first.Definitions
 			var calls atomic.Int32
-			receiver, err := relay.New(
+			receiver, err := relay.NewNode(
 				last,
-				relay.Provide("last", relay.Bind(b, func(_ relay.Call, v int) (int, error) {
+				relay.NewService("last", relay.Bind(b, func(_ relay.Call, v int) (int, error) {
 					calls.Add(1)
 
 					return v + 1, nil
@@ -283,13 +279,13 @@ func TestSQLTransportResumesLocalEach(t *testing.T) {
 				items[i] = i
 			}
 
-			run, err := relay.Start(ctx, client, flow, relay.Key{Tenant: "t", Value: "batch"}, items)
+			run, err := flow.On(client).ForTenant("t").Submit(ctx, "batch", items)
 			if err != nil {
 				t.Fatal(err)
 			}
 
 			calls, notified := 0, false
-			worker, err := relay.New(cfg, relay.Provide(
+			worker, err := relay.NewNode(cfg, relay.NewService(
 				service,
 				relay.Bind(item, func(c relay.Call, v int) (int, error) {
 					calls++

@@ -23,7 +23,7 @@ func TestIgnoredEffectInputConflictCannotSucceed(t *testing.T) {
 	a := AdapterFuncs[int, int]{
 		ExecuteFunc: func(_ context.Context, _ Invocation, in int) (int, error) { executions.Add(1); return in, nil },
 	}
-	c := newCluster(t, []Definition{w}, Provide("worker", Bind(op, func(call Call, in int) (int, error) {
+	c := newCluster(t, []Definition{w}, NewService("worker", Bind(op, func(call Call, in int) (int, error) {
 		out, err := Effect(call, "charge", a, in)
 		if err != nil {
 			return 0, err
@@ -33,7 +33,7 @@ func TestIgnoredEffectInputConflictCannotSucceed(t *testing.T) {
 
 		return out, nil
 	})))
-	run, err := Start(context.Background(), c.nodes[0], w, Key{"t", "k"}, 10)
+	run, err := w.On(c.nodes[0]).ForTenant("t").Submit(context.Background(), "k", 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +56,7 @@ func TestIgnoredLocalFailureCannotSucceed(t *testing.T) {
 		"v1",
 		func(b *Builder, in Ref[int]) Plan[int] { return Plan[int]{Result: CallTask(b, op, in)} },
 	)
-	c := newCluster(t, []Definition{w}, Provide("worker", Bind(op, func(call Call, in int) (int, error) {
+	c := newCluster(t, []Definition{w}, NewService("worker", Bind(op, func(call Call, in int) (int, error) {
 		_, _ = Local(
 			call,
 			"insert",
@@ -66,7 +66,7 @@ func TestIgnoredLocalFailureCannotSucceed(t *testing.T) {
 
 		return in, nil
 	})))
-	run, err := Start(context.Background(), c.nodes[0], w, Key{"t", "k"}, 10)
+	run, err := w.On(c.nodes[0]).ForTenant("t").Submit(context.Background(), "k", 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,12 +89,12 @@ func TestIgnoredInvalidEarlySignalCannotSucceed(t *testing.T) {
 		"v1",
 		func(b *Builder, in Ref[int]) Plan[int] { return Plan[int]{Result: CallTask(b, op, in)} },
 	)
-	c := newCluster(t, []Definition{w}, Provide("worker", Bind(op, func(call Call, in int) (int, error) {
+	c := newCluster(t, []Definition{w}, NewService("worker", Bind(op, func(call Call, in int) (int, error) {
 		_, _ = Await[string](call, "callback", time.Second)
 
 		return in, nil
 	})))
-	run, err := Start(context.Background(), c.nodes[0], w, Key{"t", "k"}, 10)
+	run, err := w.On(c.nodes[0]).ForTenant("t").Submit(context.Background(), "k", 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,14 +122,14 @@ func TestEachPublishesAttentionAndResumeClearsIt(t *testing.T) {
 		func(b *Builder, in Ref[[]int]) Plan[[]int] { return Plan[[]int]{Result: Each(b, op, in)} },
 	)
 	var repaired atomic.Bool
-	c := newCluster(t, []Definition{w}, Provide("worker", Bind(op, func(_ Call, in int) (int, error) {
+	c := newCluster(t, []Definition{w}, NewService("worker", Bind(op, func(_ Call, in int) (int, error) {
 		if !repaired.Load() {
 			return 0, Attention("needs_operator")
 		}
 
 		return in, nil
 	})))
-	run, err := Start(context.Background(), c.nodes[0], w, Key{"t", "k"}, []int{1})
+	run, err := w.On(c.nodes[0]).ForTenant("t").Submit(context.Background(), "k", []int{1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -211,14 +211,14 @@ func TestCancelledFinalFanoutNeverNotifies(t *testing.T) {
 			)
 
 			notification := Bind(notify, func(Call, []int) (Unit, error) { sent.Add(1); return Unit{}, nil })
-			svcs := []Service{Provide("worker", work, notification)}
+			svcs := []Service{NewService("worker", work, notification)}
 
 			if remote {
-				svcs = []Service{Provide("worker", work), Provide("notifier", notification)}
+				svcs = []Service{NewService("worker", work), NewService("notifier", notification)}
 			}
 
 			c := newCluster(t, []Definition{w}, svcs...)
-			run, err := Start(context.Background(), c.nodes[0], w, Key{"t", "k"}, []int{1})
+			run, err := w.On(c.nodes[0]).ForTenant("t").Submit(context.Background(), "k", []int{1})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -267,7 +267,7 @@ func TestConcurrentManagedOperationsFailClosed(t *testing.T) {
 
 		return in, nil
 	}}
-	c := newCluster(t, []Definition{w}, Provide("worker", Bind(op, func(call Call, in int) (int, error) {
+	c := newCluster(t, []Definition{w}, NewService("worker", Bind(op, func(call Call, in int) (int, error) {
 		done := make(chan error, 1)
 		go func() { _, err := Effect(call, "effect", a, in); done <- err }()
 		<-started
@@ -280,7 +280,7 @@ func TestConcurrentManagedOperationsFailClosed(t *testing.T) {
 
 		return in, nil
 	})))
-	run, err := Start(context.Background(), c.nodes[0], w, Key{"t", "k"}, 1)
+	run, err := w.On(c.nodes[0]).ForTenant("t").Submit(context.Background(), "k", 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -323,7 +323,7 @@ func TestPersistedNullIsReportedAsCorruption(t *testing.T) {
 
 func TestTypedNilDependenciesAreRejected(t *testing.T) {
 	var journal *memoryStore.Store
-	_, err := New(
+	_, err := NewNode(
 		Config{
 			Namespace:         "test",
 			Service:           "worker",
@@ -343,7 +343,7 @@ func TestTypedNilDependenciesAreRejected(t *testing.T) {
 
 		func() []Binding { t.Fatal("binding evaluated for nil server"); return nil },
 	)
-	_, err = New(
+	_, err = NewNode(
 		Config{
 			Namespace:         "test",
 			Service:           "worker",
