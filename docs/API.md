@@ -17,9 +17,9 @@ The [sum of squares example](../examples/quickstart/main.go) uses `import "githu
 ## Contracts
 
 In [Quickstart](../examples/quickstart/main.go), `relay.Op` declares each
-operation. `relay.Each` squares the inputs independently, then `relay.CallTask`
-passes the saved squares to `sum`. The worker binds each function with
-`relay.Bind` and groups the bindings with `relay.NewService`.
+operation. `relay.Pipe` connects `square.Each` to `sum.Call`. The worker
+binds each function with `relay.Bind` and groups the bindings with
+`relay.NewService`.
 
 ### Optional code generation
 
@@ -71,6 +71,27 @@ Commit the generated file with its contract. Consumers can build it with
 
 ## Plans
 
+For a sequence of steps, pass their method values to `relay.Pipe` in execution
+order. `Each` applies an operation to every input item. `Call` passes the
+entire preceding result to one invocation.
+
+```go
+square := relay.Op[int, int]("math", "square", "v1", relay.ReadOnly())
+sum := relay.Op[[]int, int]("math", "sum", "v1", relay.ReadOnly())
+
+steps := relay.Pipe(square.Each, sum.Call)
+sumOfSquares := steps.MustBuild("sum-of-squares", "v1")
+```
+
+Go checks that `square.Each` produces the `[]int` expected by `sum.Call`.
+The resulting workflow accepts `[]int` and returns `int`. Use `steps.Build`
+to handle validation errors or `MustBuild` for static declarations.
+For another step, compose the pipeline with `relay.Pipe(steps, format.Call)`
+where `format` accepts an `int`.
+
+For branches, `AfterSuccess` or compensation policies, use `Define` with
+an explicit `Plan`. Both forms use the same plan validation and journal format.
+
 A plan fixes the dependencies between steps. `Ref[T]` points to a future
 result, so a Go `if` cannot branch on its value. Keep I/O, time and
 randomness out of the builder. Use `MustDefine` for static declarations
@@ -82,7 +103,7 @@ references and incompatible object fields.
 
 Independent steps can execute concurrently. Combine inputs with `Object`,
 project a field with `Field` and add a fixed value with `Const`. For a
-variable-length input, [`relay.Each`](../examples/quickstart/main.go) processes
+variable-length input, `relay.Each` processes
 a collection under one workflow ID.
 
 The worker opens at most 32 children at a time for each collection. Later

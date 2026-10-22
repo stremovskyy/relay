@@ -23,11 +23,23 @@ go run ./examples/quickstart
 Sum of squares of [5 12] = 169
 ```
 
-Open [main.go](examples/quickstart/main.go) and change `numbers` to try other
-inputs. `Each` squares 5 and 12 independently. `CallTask` passes both results
-to `sum`, which adds 25 and 144. The example uses `SubmitNew` for a fresh run
-on every call. `node.ServeAsync` runs the worker in the background.
-`run.Wait` returns the integer 169, then `stopWorker()` shuts down the worker.
+[main.go](examples/quickstart/main.go) declares two operations and connects
+them with `relay.Pipe`.
+
+```go
+var (
+    square = relay.Op[int, int]("math", "square", "v1", relay.ReadOnly())
+    sum    = relay.Op[[]int, int]("math", "sum", "v1", relay.ReadOnly())
+)
+
+var sumOfSquares = relay.Pipe(square.Each, sum.Call).MustBuild("sum-of-squares", "v1")
+```
+
+`square.Each` squares 5 and 12 independently. Once both results are ready,
+`sum.Call` adds 25 and 144. Change `numbers` to try other inputs.
+
+`SubmitNew` creates a fresh run. `node.ServeAsync` runs the worker in the
+background. `run.Wait` returns 169, then `stopWorker()` shuts down the worker.
 
 The worker and its queue and journal live in one process. The example uses
 `UnsafeDevelopment` for this isolated run. When the process exits, the
@@ -44,21 +56,10 @@ go mod edit -replace github.com/stremovskyy/relay=../relay
 go get github.com/stremovskyy/relay
 ```
 
-Import `github.com/stremovskyy/relay` and define the dependencies between steps.
-
-```go
-square := relay.Op[int, int]("math", "square", "v1", relay.ReadOnly())
-sum := relay.Op[[]int, int]("math", "sum", "v1", relay.ReadOnly())
-
-sumOfSquares := relay.MustDefine("sum-of-squares", "v1", func(b *relay.Builder, numbers relay.Ref[[]int]) relay.Plan[int] {
-    squares := relay.Each(b, square, numbers)
-    return relay.Plan[int]{Result: relay.CallTask(b, sum, squares)}
-})
-```
-
-Bind each operation to a Go function with `relay.Bind`. Group the bindings
-with `relay.NewService("math", ...)`. Create the worker with `relay.NewNode`
-and process requests with `node.Serve(ctx)`. Configure [signing keys](docs/SECURITY.md) and a journal.
+Import `github.com/stremovskyy/relay`. Bind each operation to a Go function
+with `relay.Bind` and group the bindings with `relay.NewService("math", ...)`.
+Create the worker with `relay.NewNode` and process requests with
+`node.Serve(ctx)`. Configure [signing keys](docs/SECURITY.md) and a journal.
 [MySQL or PostgreSQL](docs/ADAPTERS.md#sql-transport) can also deliver work
 between services. [Asynq](docs/ADAPTERS.md#asynq) and [Kafka](docs/ADAPTERS.md#kafka)
 are separate transport options.

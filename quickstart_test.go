@@ -16,12 +16,7 @@ func TestQuickstart(t *testing.T) {
 	square := relay.Op[int, int]("math", "square", "v1", relay.ReadOnly())
 	sum := relay.Op[[]int, int]("math", "sum", "v1", relay.ReadOnly())
 
-	flow := relay.MustDefine("sum-of-squares", "v1", func(b *relay.Builder, numbers relay.Ref[[]int]) relay.Plan[int] {
-		squares := relay.Each(b, square, numbers)
-		total := relay.CallTask(b, sum, squares)
-
-		return relay.Plan[int]{Result: total}
-	})
+	flow := relay.Pipe(square.Each, sum.Call).MustBuild("sum-of-squares", "v1")
 
 	numbers := []int{3, 4}
 	var squareCalls atomic.Int32

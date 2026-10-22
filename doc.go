@@ -1,7 +1,8 @@
 // Package relay runs typed workflows across services.
 //
-// Declare operations with [Op] and connect their results with [CallTask]
-// inside a [Define] plan. Bind local handlers with [Bind] and [NewService].
+// Declare operations with [Op]. Connect [Operation.Each] and [Operation.Call]
+// with [Pipe] for a sequence, or use [Define] for a dependency graph.
+// Bind local handlers with [Bind] and [NewService].
 // Construct a worker with [NewNode] and run it with [Node.Serve] or
 // [Node.ServeAsync]. An API process can use [NewClient] on the same journal.
 //

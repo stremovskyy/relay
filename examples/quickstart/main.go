@@ -17,15 +17,7 @@ var (
 	sum    = relay.Op[[]int, int]("math", "sum", "v1", relay.ReadOnly())
 )
 
-var sumOfSquares = relay.MustDefine(
-	"sum-of-squares",
-	"v1",
-	func(b *relay.Builder, numbers relay.Ref[[]int]) relay.Plan[int] {
-		squares := relay.Each(b, square, numbers)
-
-		return relay.Plan[int]{Result: relay.CallTask(b, sum, squares)}
-	},
-)
+var sumOfSquares = relay.Pipe(square.Each, sum.Call).MustBuild("sum-of-squares", "v1")
 
 func main() {
 	mathService := relay.NewService(

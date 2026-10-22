@@ -3,8 +3,54 @@ package relay
 import (
 	"context"
 	"errors"
+	"reflect"
 	"testing"
 )
+
+func TestPipeMatchesExplicitPlan(t *testing.T) {
+	square := Op[int, int]("math", "square", "v1", ReadOnly())
+	sum := Op[[]int, int]("math", "sum", "v1", ReadOnly())
+	explicit := MustDefine("sum-of-squares", "v1", func(b *Builder, numbers Ref[[]int]) Plan[int] {
+		squares := Each(b, square, numbers)
+
+		return Plan[int]{Result: CallTask(b, sum, squares)}
+	})
+
+	steps := Pipe(square.Each, sum.Call)
+	flow := steps.MustBuild("sum-of-squares", "v1")
+
+	if got, want := flow.Definition(), explicit.Definition(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("pipeline changed the manifest: got %+v, want %+v", got, want)
+	}
+
+	format := Op[int, string]("display", "format", "v1", ReadOnly())
+	display, err := Pipe(steps, format.Call).Build("display-total", "v1")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	m := display.Definition()
+
+	if m.OutputType != typeName[string]() || len(m.Nodes) != 3 || m.Nodes[2].Input.Node != flow.Definition().Result {
+		t.Fatalf("unexpected extended pipeline: %+v", m)
+	}
+}
+
+func TestPipeRejectsInvalidSteps(t *testing.T) {
+	op := Op[int, int]("worker", "work", "v1")
+	invalid := Op[int, int]("worker", "", "v1")
+	var missing Pipeline[int, int]
+
+	for _, steps := range []Pipeline[int, int]{
+		Pipe(missing, op.Call),
+		Pipe(op.Call, missing),
+		Pipe(op.Call, invalid.Call),
+	} {
+		if _, err := steps.Build("invalid", "v1"); !errors.Is(err, ErrInvalidPlan) {
+			t.Fatalf("expected invalid plan, got %v", err)
+		}
+	}
+}
 
 func TestInvalidPlansAreRejectedBeforeExecution(t *testing.T) {
 	op := Op[int, int]("worker", "work", "v1")

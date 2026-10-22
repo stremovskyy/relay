@@ -19,6 +19,8 @@
 
 ### Workflows
 
+- [`relay.Pipe`](docs/API.md#plans) connects typed steps such as `square.Each`
+  and `sum.Call`. The equivalent explicit plan produces the same manifest.
 - [`Sleep`, `SleepUntil` and `AwaitUntil`](docs/API.md#timers-and-business-deadlines)
   persist wake times in the shared journal. `Inspect` exposes `NextAt`.
 - [`WithRetry`](docs/API.md#operation-retries) sets a retry policy per operation.
