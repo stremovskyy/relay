@@ -1,47 +1,93 @@
 package relay
 
-// Pipeline connects typed steps in a linear workflow. Each step declares a
-// dependency on the preceding result. Handlers run only on a worker.
-type Pipeline[I, O any] func(Ref[I]) Ref[O]
+import "reflect"
 
-// Call adds one invocation of the operation to the input's plan.
-func (op Operation[I, O]) Call(input Ref[I]) Ref[O] {
-	return CallTask(input.builder, op, input)
+// Step is an operation accepted by a linear pipeline.
+type Step interface {
+	stepTypes() (OperationSpec, reflect.Type, reflect.Type)
 }
 
-// Each applies the operation to each item and preserves input order.
-func (op Operation[I, O]) Each(input Ref[[]I]) Ref[[]O] {
-	return Each(input.builder, op, input)
+func (op Operation[I, O]) stepTypes() (OperationSpec, reflect.Type, reflect.Type) {
+	return op.spec, reflect.TypeFor[I](), reflect.TypeFor[O]()
 }
 
-// Pipe connects two steps with a shared intermediate type. Either step can
-// itself be a pipeline.
-func Pipe[I, M, O any](first Pipeline[I, M], next Pipeline[M, O]) Pipeline[I, O] {
-	if first == nil || next == nil {
-		return nil
-	}
-
-	return func(input Ref[I]) Ref[O] {
-		return next(first(input))
-	}
+type pipelineStep struct {
+	op   Step
+	each bool
 }
 
-// Build validates the pipeline and uses the last step as the workflow result.
-func (p Pipeline[I, O]) Build(name, version string) (Workflow[I, O], error) {
-	return Define(name, version, p.plan)
+// Pipeline builds a sequence of operations with typed input and output.
+type Pipeline[I, O any] struct {
+	name, version string
+	steps         []pipelineStep
 }
 
-// MustBuild is for static declarations. It panics on an invalid pipeline.
-func (p Pipeline[I, O]) MustBuild(name, version string) Workflow[I, O] {
-	return MustDefine(name, version, p.plan)
+// Pipe starts a linear workflow. Add at least one step with Then or Each.
+func Pipe[I, O any](name, version string) *Pipeline[I, O] {
+	return &Pipeline[I, O]{name: name, version: version}
 }
 
-func (p Pipeline[I, O]) plan(b *Builder, input Ref[I]) Plan[O] {
-	if p == nil {
-		b.bad("nil pipeline step")
+// Then appends one call using the entire preceding result.
+func (p *Pipeline[I, O]) Then(op Step) *Pipeline[I, O] {
+	p.steps = append(p.steps, pipelineStep{op: op})
+
+	return p
+}
+
+// Each appends one call per slice item and preserves input order.
+func (p *Pipeline[I, O]) Each(op Step) *Pipeline[I, O] {
+	p.steps = append(p.steps, pipelineStep{op: op, each: true})
+
+	return p
+}
+
+// Build validates the connections and returns an independent workflow.
+func (p *Pipeline[I, O]) Build() (Workflow[I, O], error) {
+	return Define(p.name, p.version, p.plan)
+}
+
+// MustBuild panics if Build would return an error.
+func (p *Pipeline[I, O]) MustBuild() Workflow[I, O] {
+	return MustDefine(p.name, p.version, p.plan)
+}
+
+func (p *Pipeline[I, O]) plan(b *Builder, input Ref[I]) Plan[O] {
+	if len(p.steps) == 0 {
+		b.bad("pipeline requires at least one step")
 
 		return Plan[O]{}
 	}
 
-	return Plan[O]{Result: p(input)}
+	value := input.expr
+	current := reflect.TypeFor[I]()
+	b.nodes = make([]NodeSpec, 0, len(p.steps))
+
+	for i, step := range p.steps {
+		if nilLike(step.op) {
+			b.bad("step %d: nil operation", i+1)
+
+			return Plan[O]{}
+		}
+
+		spec, in, out := step.op.stepTypes()
+
+		if step.each {
+			in, out = reflect.SliceOf(in), reflect.SliceOf(out)
+		}
+
+		if current != in {
+			b.bad("step %d (%s): expected %v, got %v", i+1, spec.Key(), in, current)
+
+			return Plan[O]{}
+		}
+
+		value = b.addNode(spec, value, step.each)
+		current = out
+	}
+
+	if current != reflect.TypeFor[O]() {
+		b.bad("pipeline result: expected %v, got %v", reflect.TypeFor[O](), current)
+	}
+
+	return Plan[O]{Result: Ref[O]{b, value}}
 }

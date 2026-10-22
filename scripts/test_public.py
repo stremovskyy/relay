@@ -28,7 +28,7 @@ class PublicPolicyTest(unittest.TestCase):
         self.assertIn('forbidden application', '\n'.join(policy.check(self.root)))
 
     def test_in_memory_demo(self):
-        source = 'import "github.com/stremovskyy/relay/store/memory"'
+        source = 'import "github.com/stremovskyy/relay/adapters/memory"'
         self.quickstart.write_text(source)
         self.assertEqual(policy.check(self.root), [])
         (self.root / 'examples/worker.go').write_text(source)

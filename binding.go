@@ -263,6 +263,35 @@ func NewService(name string, bindings ...Binding) Service {
 	return Service{Name: name, Bindings: bindings}
 }
 
+// Handle declares an operation and registers its handler on service during setup.
+// Use Op and Bind separately when the contract is shared with another service.
+func Handle[I, O any](
+	service *Service,
+	name, version string,
+	fn func(Call, I) (O, error),
+	options ...OperationOption,
+) Operation[I, O] {
+	if service == nil {
+		return Operation[I, O]{}
+	}
+
+	op := Op[I, O](service.Name, name, version, options...)
+	service.Bindings = append(service.Bindings, Bind(op, fn))
+
+	return op
+}
+
+// Pure registers a side-effect-free function as a read-only operation.
+func Pure[I, O any](service *Service, name, version string, fn func(I) O) Operation[I, O] {
+	var handler func(Call, I) (O, error)
+
+	if fn != nil {
+		handler = func(_ Call, input I) (O, error) { return fn(input), nil }
+	}
+
+	return Handle(service, name, version, handler, ReadOnly())
+}
+
 // BindService is used by generated bindings to validate an implementation
 // before taking method values (which panics on a nil interface).
 func BindService(name string, server any, build func() []Binding) Service {

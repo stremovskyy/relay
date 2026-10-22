@@ -70,7 +70,7 @@ def check_examples(root: Path) -> list[str]:
         source = path.read_text()
         blocked = BLOCKED_IMPORTS
         if path != quickstart:
-            blocked += ('/transport/memory', '/store/memory', 'UnsafeDevelopment:')
+            blocked += ('/adapters/memory', '/transport/memory', '/store/memory', 'UnsafeDevelopment:')
         for token in blocked:
             if token in source:
                 errors.append(f'{path.relative_to(root)}: forbidden application dependency {token}')

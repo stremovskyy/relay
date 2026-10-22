@@ -3,7 +3,7 @@
 A worker records progress in a [journal](#sql) and sends messages over
 one transport. The [SQL transport](#sql-transport) runs on MySQL or
 PostgreSQL alone. For broker delivery, use [Asynq](#asynq) with Redis
-or the [Kafka adapter](#kafka). Each adapter is a Go 1.26+ module under
+or the [Kafka adapter](#kafka). The following adapters are Go 1.26+ modules under
 `github.com/stremovskyy/relay/adapters/`.
 
 | Module | Integration |
@@ -130,8 +130,17 @@ benchmarking a revised index.
 
 ### Test and development stores
 
-Use the in-memory transport and store only in tests and isolated examples
-such as [Quickstart](../examples/quickstart/main.go).
+[Quickstart](../examples/quickstart/main.go) uses the root module's
+[`adapters/memory`](../adapters/memory/config.go) package.
+
+```go
+node, err := relay.NewNode(memory.Config("quickstart", sumOfSquares), mathService)
+```
+
+Each call to `memory.Config` creates a fresh journal and queue in the current
+process and sets `UnsafeDevelopment`. Use it only for tests and isolated
+examples. Workers in other processes cannot share this state.
+
 The file store requires a Unix-like system and holds an exclusive directory
 lock for a single development process.
 Use a SQL journal for multiple replicas. Both local stores keep

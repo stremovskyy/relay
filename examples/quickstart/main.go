@@ -8,31 +8,20 @@ import (
 	"time"
 
 	"github.com/stremovskyy/relay"
-	"github.com/stremovskyy/relay/store/memory"
-	queue "github.com/stremovskyy/relay/transport/memory"
+	"github.com/stremovskyy/relay/adapters/memory"
 )
-
-var (
-	square = relay.Op[int, int]("math", "square", "v1", relay.ReadOnly())
-	sum    = relay.Op[[]int, int]("math", "sum", "v1", relay.ReadOnly())
-)
-
-var sumOfSquares = relay.Pipe(square.Each, sum.Call).MustBuild("sum-of-squares", "v1")
 
 func main() {
-	mathService := relay.NewService(
-		"math",
-		relay.Bind(square, squareNumber),
-		relay.Bind(sum, addNumbers),
-	)
+	mathService := relay.NewService("math")
+	square := relay.Pure(&mathService, "square", "v1", squareNumber)
+	sum := relay.Pure(&mathService, "sum", "v1", addNumbers)
 
-	node, err := relay.NewNode(relay.Config{
-		Namespace:         "quickstart",
-		Store:             memory.New(),
-		Transport:         queue.New(),
-		UnsafeDevelopment: true, // Only for this isolated, in-memory example.
-		Definitions:       []relay.Definition{sumOfSquares},
-	}, mathService)
+	sumOfSquares := relay.Pipe[[]int, int]("sum-of-squares", "v1").
+		Each(square).
+		Then(sum).
+		MustBuild()
+
+	node, err := relay.NewNode(memory.Config("quickstart", sumOfSquares), mathService)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -56,16 +45,16 @@ func main() {
 	fmt.Printf("Sum of squares of %v = %d\n", numbers, result)
 }
 
-func squareNumber(_ relay.Call, n int) (int, error) {
-	return n * n, nil
+func squareNumber(n int) int {
+	return n * n
 }
 
-func addNumbers(_ relay.Call, numbers []int) (int, error) {
+func addNumbers(numbers []int) int {
 	total := 0
 
 	for _, n := range numbers {
 		total += n
 	}
 
-	return total, nil
+	return total
 }

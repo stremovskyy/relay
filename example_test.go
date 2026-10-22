@@ -9,7 +9,7 @@ import (
 func ExamplePipe() {
 	square := relay.Op[int, int]("math", "square", "v1", relay.ReadOnly())
 	sum := relay.Op[[]int, int]("math", "sum", "v1", relay.ReadOnly())
-	flow, err := relay.Pipe(square.Each, sum.Call).Build("sum-of-squares", "v1")
+	flow, err := relay.Pipe[[]int, int]("sum-of-squares", "v1").Each(square).Then(sum).Build()
 	if err != nil {
 		panic(err)
 	}

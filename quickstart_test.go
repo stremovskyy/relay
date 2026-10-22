@@ -7,56 +7,43 @@ import (
 	"time"
 
 	"github.com/stremovskyy/relay"
-	"github.com/stremovskyy/relay/store/memory"
-	queue "github.com/stremovskyy/relay/transport/memory"
+	"github.com/stremovskyy/relay/adapters/memory"
 )
 
 // Run from the repository root with go test -v quickstart_test.go.
 func TestQuickstart(t *testing.T) {
-	square := relay.Op[int, int]("math", "square", "v1", relay.ReadOnly())
-	sum := relay.Op[[]int, int]("math", "sum", "v1", relay.ReadOnly())
-
-	flow := relay.Pipe(square.Each, sum.Call).MustBuild("sum-of-squares", "v1")
-
 	numbers := []int{3, 4}
 	var squareCalls atomic.Int32
-	service := relay.NewService(
-		"math",
-		relay.Bind(square, func(_ relay.Call, n int) (int, error) {
-			squareCalls.Add(1)
+	service := relay.NewService("math")
+	square := relay.Pure(&service, "square", "v1", func(n int) int {
+		squareCalls.Add(1)
 
-			return n * n, nil
-		}),
-		relay.Bind(sum, func(call relay.Call, squares []int) (int, error) {
-			if call.Attempt() == 1 {
-				t.Logf("square %v -> %v", numbers, squares)
-				t.Log("sum failed, retrying only sum")
+		return n * n
+	})
+	sum := relay.Handle(&service, "sum", "v1", func(call relay.Call, squares []int) (int, error) {
+		if call.Attempt() == 1 {
+			t.Logf("square %v -> %v", numbers, squares)
+			t.Log("sum failed, retrying only sum")
 
-				return 0, relay.Retry("busy", time.Millisecond)
-			}
+			return 0, relay.Retry("busy", time.Millisecond)
+		}
 
-			total := 0
+		total := 0
 
-			for _, value := range squares {
-				total += value
-			}
+		for _, value := range squares {
+			total += value
+		}
 
-			t.Logf("sum %v -> %d", squares, total)
+		t.Logf("sum %v -> %d", squares, total)
 
-			return total, nil
-		}),
-	)
+		return total, nil
+	}, relay.ReadOnly())
 
+	flow := relay.Pipe[[]int, int]("sum-of-squares", "v1").Each(square).Then(sum).MustBuild()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	node, err := relay.NewNode(relay.Config{
-		Namespace:         "test",
-		Store:             memory.New(),
-		Transport:         queue.New(),
-		UnsafeDevelopment: true,
-		Definitions:       []relay.Definition{flow},
-	}, service)
+	node, err := relay.NewNode(memory.Config("test", flow), service)
 	if err != nil {
 		t.Fatal(err)
 	}

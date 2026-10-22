@@ -53,6 +53,14 @@ type Builder struct {
 
 func (b *Builder) bad(format string, a ...any) { b.errors = append(b.errors, fmt.Errorf(format, a...)) }
 
+func (b *Builder) err() error {
+	if len(b.errors) == 0 {
+		return nil
+	}
+
+	return fmt.Errorf("%w: %v", ErrInvalidPlan, errors.Join(b.errors...))
+}
+
 func (b *Builder) check(ref Action) Expr {
 	if nilLike(ref) {
 		b.bad("nil reference")
@@ -344,6 +352,11 @@ func Define[I, O any](name, version string, build func(*Builder, Ref[I]) Plan[O]
 	p := build(b, Ref[I]{b, Expr{Node: "$input"}})
 	b.sealed = true
 
+	// Stop before reporting missing or unused steps from an incomplete plan.
+	if err := b.err(); err != nil {
+		return w, err
+	}
+
 	if nilLike(p.Result) {
 		b.bad("missing Result")
 	}
@@ -417,8 +430,8 @@ func Define[I, O any](name, version string, build func(*Builder, Ref[I]) Plan[O]
 		}
 	}
 
-	if len(b.errors) > 0 {
-		return w, fmt.Errorf("%w: %v", ErrInvalidPlan, errors.Join(b.errors...))
+	if err := b.err(); err != nil {
+		return w, err
 	}
 
 	recovery := p.OnFailure

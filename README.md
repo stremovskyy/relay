@@ -23,27 +23,29 @@ go run ./examples/quickstart
 Sum of squares of [5 12] = 169
 ```
 
-[main.go](examples/quickstart/main.go) declares two operations and connects
-them with `relay.Pipe`.
+[main.go](examples/quickstart/main.go) registers two ordinary Go functions
+and connects them in one workflow.
 
 ```go
-var (
-    square = relay.Op[int, int]("math", "square", "v1", relay.ReadOnly())
-    sum    = relay.Op[[]int, int]("math", "sum", "v1", relay.ReadOnly())
-)
+mathService := relay.NewService("math")
+square := relay.Pure(&mathService, "square", "v1", squareNumber)
+sum := relay.Pure(&mathService, "sum", "v1", addNumbers)
 
-var sumOfSquares = relay.Pipe(square.Each, sum.Call).MustBuild("sum-of-squares", "v1")
+sumOfSquares := relay.Pipe[[]int, int]("sum-of-squares", "v1").
+    Each(square).
+    Then(sum).
+    MustBuild()
 ```
 
-`square.Each` squares 5 and 12 independently. Once both results are ready,
-`sum.Call` adds 25 and 144. Change `numbers` to try other inputs.
+`Each(square)` squares 5 and 12 independently. `Then(sum)` receives both
+results and adds 25 and 144. Change `numbers` to try other inputs.
 
 `SubmitNew` creates a fresh run. `node.ServeAsync` runs the worker in the
 background. `run.Wait` returns 169, then `stopWorker()` shuts down the worker.
 
-The worker and its queue and journal live in one process. The example uses
-`UnsafeDevelopment` for this isolated run. When the process exits, the
-journal is gone. To see Relay retry just the addition, run
+The [memory adapter](adapters/memory/config.go) creates a private queue and
+journal for the example. It disables message authentication. All data is
+lost when the process exits. To see Relay retry just the addition, run
 `go test -v quickstart_test.go` and read the [retry test](quickstart_test.go).
 
 ## Use Relay in a service
@@ -56,8 +58,10 @@ go mod edit -replace github.com/stremovskyy/relay=../relay
 go get github.com/stremovskyy/relay
 ```
 
-Import `github.com/stremovskyy/relay`. Bind each operation to a Go function
-with `relay.Bind` and group the bindings with `relay.NewService("math", ...)`.
+Import `github.com/stremovskyy/relay`. Use `relay.Handle` for handlers that
+take a `relay.Call` and return a result and an error. If several services
+share a contract, declare the operation with `relay.Op` and attach its
+implementation with `relay.Bind` in the worker.
 Create the worker with `relay.NewNode` and process requests with
 `node.Serve(ctx)`. Configure [signing keys](docs/SECURITY.md) and a journal.
 [MySQL or PostgreSQL](docs/ADAPTERS.md#sql-transport) can also deliver work

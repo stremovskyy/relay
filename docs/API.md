@@ -16,10 +16,17 @@ The [sum of squares example](../examples/quickstart/main.go) uses `import "githu
 
 ## Contracts
 
-In [Quickstart](../examples/quickstart/main.go), `relay.Op` declares each
-operation. `relay.Pipe` connects `square.Each` to `sum.Call`. The worker
-binds each function with `relay.Bind` and groups the bindings with
-`relay.NewService`.
+Create a service with `relay.NewService`. Both helpers below register a
+handler on the service and return the typed operation for use in a plan.
+Finish registration before passing the service to `relay.NewNode`.
+
+| Helper | Handler | Use |
+|---|---|---|
+| `relay.Pure(&service, name, version, fn)` | `func(I) O` | Side-effect-free computation. Relay marks it read-only. |
+| `relay.Handle(&service, name, version, fn, options...)` | `func(relay.Call, I) (O, error)` | Access the call context, return errors or request a retry. |
+
+For shared contracts, declare `relay.Op[I, O]` in a common package. The worker
+attaches the implementation with `relay.Bind` or [`relay.BindAtomic`](LOCAL_SQL.md#atomic-publication).
 
 ### Optional code generation
 
@@ -71,23 +78,29 @@ Commit the generated file with its contract. Consumers can build it with
 
 ## Plans
 
-For a sequence of steps, pass their method values to `relay.Pipe` in execution
-order. `Each` applies an operation to every input item. `Call` passes the
-entire preceding result to one invocation.
+Use `relay.Pipe[Input, Output]` to describe a sequence. `Then` passes the
+entire preceding result to one invocation. `Each` takes a slice, processes
+its items independently and returns a slice in the same order. The first
+step receives the workflow input.
+
+In [Quickstart](../examples/quickstart/main.go), the same operations can
+define a single-step workflow or a longer calculation.
 
 ```go
-square := relay.Op[int, int]("math", "square", "v1", relay.ReadOnly())
-sum := relay.Op[[]int, int]("math", "sum", "v1", relay.ReadOnly())
+oneSquare := relay.Pipe[int, int]("one-square", "v1").Then(square).MustBuild()
 
-steps := relay.Pipe(square.Each, sum.Call)
-sumOfSquares := steps.MustBuild("sum-of-squares", "v1")
+sumOfSquares, err := relay.Pipe[[]int, int]("sum-of-squares", "v1").
+    Each(square).
+    Then(sum).
+    Build()
 ```
 
-Go checks that `square.Each` produces the `[]int` expected by `sum.Call`.
-The resulting workflow accepts `[]int` and returns `int`. Use `steps.Build`
-to handle validation errors or `MustBuild` for static declarations.
-For another step, compose the pipeline with `relay.Pipe(steps, format.Call)`
-where `format` accepts an `int`.
+Each call to `Then` or `Each` appends a step to the builder. `Build` checks
+the input, every connection and the final output, returning `relay.ErrInvalidPlan`
+on a mismatch. The error identifies the incompatible step. `MustBuild` panics
+on invalid declarations. A built workflow is independent of later additions.
+The [plan limit](OPERATIONS.md#runtime-limits) applies to the number of steps.
+`Each` counts as one step regardless of collection size.
 
 For branches, `AfterSuccess` or compensation policies, use `Define` with
 an explicit `Plan`. Both forms use the same plan validation and journal format.
@@ -103,8 +116,7 @@ references and incompatible object fields.
 
 Independent steps can execute concurrently. Combine inputs with `Object`,
 project a field with `Field` and add a fixed value with `Const`. For a
-variable-length input, `relay.Each` processes
-a collection under one workflow ID.
+variable-length input, `relay.Each` processes a collection under one workflow ID.
 
 The worker opens at most 32 children at a time for each collection. Later
 items wait until the current window settles. A retry, `Await` or attention

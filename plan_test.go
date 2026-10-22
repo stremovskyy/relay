@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -16,15 +17,14 @@ func TestPipeMatchesExplicitPlan(t *testing.T) {
 		return Plan[int]{Result: CallTask(b, sum, squares)}
 	})
 
-	steps := Pipe(square.Each, sum.Call)
-	flow := steps.MustBuild("sum-of-squares", "v1")
+	flow := Pipe[[]int, int]("sum-of-squares", "v1").Each(square).Then(sum).MustBuild()
 
 	if got, want := flow.Definition(), explicit.Definition(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("pipeline changed the manifest: got %+v, want %+v", got, want)
 	}
 
 	format := Op[int, string]("display", "format", "v1", ReadOnly())
-	display, err := Pipe(steps, format.Call).Build("display-total", "v1")
+	display, err := Pipe[[]int, string]("display-total", "v1").Each(square).Then(sum).Then(format).Build()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,18 +36,60 @@ func TestPipeMatchesExplicitPlan(t *testing.T) {
 	}
 }
 
+func TestPipeSingleAndRepeatedSteps(t *testing.T) {
+	step := Op[int, int]("math", "add", "v1", ReadOnly())
+	chain := Pipe[int, int]("repeat", "v1").Then(step)
+	single := chain.MustBuild()
+
+	const count = 128
+
+	for i := 1; i < count; i++ {
+		chain.Then(step)
+	}
+
+	m := chain.MustBuild().Definition()
+
+	if len(single.Definition().Nodes) != 1 || len(m.Nodes) != count || m.Result != "math/add@v1#128" {
+		t.Fatalf(
+			"unexpected plans: single=%d, repeated=%d, result=%s",
+			len(single.Definition().Nodes),
+			len(m.Nodes),
+			m.Result,
+		)
+	}
+
+	if _, err := chain.Then(step).Build(); !errors.Is(err, ErrInvalidPlan) {
+		t.Fatalf("expected the usual plan limit, got %v", err)
+	}
+
+	for i, node := range m.Nodes[1:] {
+		if node.Input.Node != m.Nodes[i].ID || len(node.Dependencies) != 1 || node.Dependencies[0] != m.Nodes[i].ID {
+			t.Fatalf("step %d disconnected: %+v", i+2, node)
+		}
+	}
+}
+
 func TestPipeRejectsInvalidSteps(t *testing.T) {
 	op := Op[int, int]("worker", "work", "v1")
-	invalid := Op[int, int]("worker", "", "v1")
-	var missing Pipeline[int, int]
+	text := Op[string, int]("worker", "parse", "v1")
+	var missing *Operation[int, int]
 
-	for _, steps := range []Pipeline[int, int]{
-		Pipe(missing, op.Call),
-		Pipe(op.Call, missing),
-		Pipe(op.Call, invalid.Call),
+	for _, tc := range []struct {
+		pipe *Pipeline[int, int]
+		want string
+	}{
+		{Pipe[int, int]("test", "v1"), "at least one step"},
+		{Pipe[int, int]("test", "v1").Then(nil), "nil operation"},
+		{Pipe[int, int]("test", "v1").Then(missing), "nil operation"},
+		{Pipe[int, int]("test", "v1").Each(op), "expected []int"},
+		{Pipe[int, int]("test", "v1").Then(op).Then(text), "step 2 (worker/parse@v1): expected string, got int"},
+		{Pipe[int, int]("test", "v1").Then(Op[int, string]("x", "y", "v1")), "pipeline result"},
+		{Pipe[int, int]("test", "v1").Then(Op[int, int]("worker", "", "v1")), "invalid operation"},
 	} {
-		if _, err := steps.Build("invalid", "v1"); !errors.Is(err, ErrInvalidPlan) {
-			t.Fatalf("expected invalid plan, got %v", err)
+		_, err := tc.pipe.Build()
+
+		if !errors.Is(err, ErrInvalidPlan) || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("expected invalid plan containing %q, got %v", tc.want, err)
 		}
 	}
 }

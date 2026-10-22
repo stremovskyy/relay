@@ -4,10 +4,11 @@
 
 ### Contracts
 
-- [Quickstart](examples/quickstart/main.go) runs a sum of squares in one
-  Go file using an in-memory worker. The optional
-  [generator](docs/API.md#optional-code-generation) emits operations and
-  bindings by default. Add `//relay:plan` for typed plan methods.
+- [Quickstart](examples/quickstart/main.go) registers plain functions with
+  `relay.Pure` and uses `memory.Config` for a private journal and queue.
+  `relay.Handle` registers functions that take a `relay.Call` and return errors.
+- The optional [generator](docs/API.md#optional-code-generation) emits
+  operations and bindings. Add `//relay:plan` for typed plan methods.
 - `relay.NewService` groups handlers. `relay.NewNode` infers the service name
   when given a single service. `node.ServeAsync` runs a worker in the background
   and returns a context and a stop function.
@@ -19,8 +20,9 @@
 
 ### Workflows
 
-- [`relay.Pipe`](docs/API.md#plans) connects typed steps such as `square.Each`
-  and `sum.Call`. The equivalent explicit plan produces the same manifest.
+- [`relay.Pipe[Input, Output]`](docs/API.md#plans) chains `Each` and `Then`
+  starting with a single operation. `Build` validates the connections.
+  The equivalent explicit plan produces the same manifest.
 - [`Sleep`, `SleepUntil` and `AwaitUntil`](docs/API.md#timers-and-business-deadlines)
   persist wake times in the shared journal. `Inspect` exposes `NextAt`.
 - [`WithRetry`](docs/API.md#operation-retries) sets a retry policy per operation.

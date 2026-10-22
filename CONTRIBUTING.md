@@ -6,8 +6,9 @@ and the integration services.
 
 ## Where changes belong
 
-- Keep the root module independent of transports and third-party packages.
-  Each adapter and `integration/sql` have their own modules.
+- Keep the `relay` package independent of concrete transports and stores.
+  The memory adapter is part of the root module. Third-party adapters
+  and `integration/sql` have separate modules.
 - Define dependencies in the plan and perform I/O in handlers. The final
   service decides completion and recovery. A failed `AfterSuccess` action
   must leave the main result intact.
