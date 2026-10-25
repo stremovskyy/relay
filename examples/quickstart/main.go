@@ -11,13 +11,12 @@ import (
 	"github.com/stremovskyy/relay/adapters/memory"
 )
 
-
 // Define handlers for the math service. These handlers will be registered with the relay service and can be invoked by clients.
-func squareNumber(n int) int {
+func squareNumberHandler(n int) int {
 	return n * n
 }
 
-func addNumbers(numbers []int) int {
+func addNumbersHandler(numbers []int) int {
 	total := 0
 
 	for _, n := range numbers {
@@ -29,13 +28,13 @@ func addNumbers(numbers []int) int {
 
 // End of handlers
 
-
 func main() {
 	mathService := relay.NewService("math")
-	square := relay.Pure(&mathService, "square", "v1", squareNumber)
-	sum := relay.Pure(&mathService, "sum", "v1", addNumbers)
 
-	sumOfSquares := relay.Pipe[[]int, int]("sum-of-squares", "v1").
+	square := relay.Pure(mathService, "square", squareNumberHandler)
+	sum := relay.Pure(mathService, "sum", addNumbersHandler)
+
+	sumOfSquares := relay.Pipe[[]int, int]("sum-of-squares").
 		Each(square).
 		Then(sum).
 		MustBuild()

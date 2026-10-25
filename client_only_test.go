@@ -109,6 +109,11 @@ func TestNewNodeInfersServiceAndRejectsMismatches(t *testing.T) {
 	cluster := newCluster(t, nil, service)
 	cfg := cluster.nodes[0].cfg
 	cfg.Service = ""
+
+	if _, err := NewNode(cfg, nil); err == nil {
+		t.Fatal("worker accepted a nil service")
+	}
+
 	node, err := NewNode(cfg, service)
 	if err != nil {
 		t.Fatal(err)

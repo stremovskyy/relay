@@ -29,7 +29,7 @@ func TestGeneratesTypedBindingsAndPlan(t *testing.T) {
 	s := string(raw)
 
 	for _, part := range []string{
-		"BindStorage(server Storage)",
+		"BindStorage(server Storage) *relay.Service",
 		"type CreatePlan struct",
 		"WithCompensation[Request, Ready]",
 		"func (p StoragePlan) Allocate(arg0 relay.Ref[Request]) relay.Ref[Ready]",

@@ -28,10 +28,10 @@ and connects them in one workflow.
 
 ```go
 mathService := relay.NewService("math")
-square := relay.Pure(&mathService, "square", "v1", squareNumber)
-sum := relay.Pure(&mathService, "sum", "v1", addNumbers)
+square := relay.Pure(mathService, "square", squareNumberHandler)
+sum := relay.Pure(mathService, "sum", addNumbersHandler)
 
-sumOfSquares := relay.Pipe[[]int, int]("sum-of-squares", "v1").
+sumOfSquares := relay.Pipe[[]int, int]("sum-of-squares").
     Each(square).
     Then(sum).
     MustBuild()
@@ -39,6 +39,8 @@ sumOfSquares := relay.Pipe[[]int, int]("sum-of-squares", "v1").
 
 `Each(square)` squares 5 and 12 independently. `Then(sum)` receives both
 results and adds 25 and 144. Change `numbers` to try other inputs.
+The operations and workflow each default to `v1` and can be
+[versioned independently](docs/API.md#contracts).
 
 `SubmitNew` creates a fresh run. `node.ServeAsync` runs the worker in the
 background. `run.Wait` returns 169, then `stopWorker()` shuts down the worker.

@@ -55,7 +55,7 @@ type cluster struct {
 	nodes []*Node
 }
 
-func newCluster(t *testing.T, defs []Definition, services ...Service) *cluster {
+func newCluster(t *testing.T, defs []Definition, services ...*Service) *cluster {
 	t.Helper()
 	c := &cluster{clock: newClock(), bus: memoryTransport.New()}
 
@@ -127,8 +127,8 @@ func snapshotTest(t *testing.T, run Run[testCompleted]) Snapshot {
 	return s
 }
 
-func basicServices(notifications *atomic.Int32) []Service {
-	return []Service{
+func basicServices(notifications *atomic.Int32) []*Service {
+	return []*Service{
 		NewService(
 			"banker",
 			Bind(

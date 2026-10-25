@@ -15,12 +15,12 @@ func TestQuickstart(t *testing.T) {
 	numbers := []int{3, 4}
 	var squareCalls atomic.Int32
 	service := relay.NewService("math")
-	square := relay.Pure(&service, "square", "v1", func(n int) int {
+	square := relay.Pure(service, "square", func(n int) int {
 		squareCalls.Add(1)
 
 		return n * n
 	})
-	sum := relay.Handle(&service, "sum", "v1", func(call relay.Call, squares []int) (int, error) {
+	sum := relay.Handle(service, "sum", func(call relay.Call, squares []int) (int, error) {
 		if call.Attempt() == 1 {
 			t.Logf("square %v -> %v", numbers, squares)
 			t.Log("sum failed, retrying only sum")
@@ -39,7 +39,7 @@ func TestQuickstart(t *testing.T) {
 		return total, nil
 	}, relay.ReadOnly())
 
-	flow := relay.Pipe[[]int, int]("sum-of-squares", "v1").Each(square).Then(sum).MustBuild()
+	flow := relay.Pipe[[]int, int]("sum-of-squares").Each(square).Then(sum).MustBuild()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 

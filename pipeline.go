@@ -22,9 +22,16 @@ type Pipeline[I, O any] struct {
 	steps         []pipelineStep
 }
 
-// Pipe starts a linear workflow. Add at least one step with Then or Each.
-func Pipe[I, O any](name, version string) *Pipeline[I, O] {
-	return &Pipeline[I, O]{name: name, version: version}
+// Pipe starts a v1 linear workflow. Add at least one step with Then or Each.
+func Pipe[I, O any](name string) *Pipeline[I, O] {
+	return &Pipeline[I, O]{name: name, version: defaultContractVersion}
+}
+
+// Version sets the workflow version independently of its operations.
+func (p *Pipeline[I, O]) Version(version string) *Pipeline[I, O] {
+	p.version = version
+
+	return p
 }
 
 // Then appends one call using the entire preceding result.

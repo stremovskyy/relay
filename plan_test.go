@@ -17,14 +17,14 @@ func TestPipeMatchesExplicitPlan(t *testing.T) {
 		return Plan[int]{Result: CallTask(b, sum, squares)}
 	})
 
-	flow := Pipe[[]int, int]("sum-of-squares", "v1").Each(square).Then(sum).MustBuild()
+	flow := Pipe[[]int, int]("sum-of-squares").Each(square).Then(sum).MustBuild()
 
 	if got, want := flow.Definition(), explicit.Definition(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("pipeline changed the manifest: got %+v, want %+v", got, want)
 	}
 
 	format := Op[int, string]("display", "format", "v1", ReadOnly())
-	display, err := Pipe[[]int, string]("display-total", "v1").Each(square).Then(sum).Then(format).Build()
+	display, err := Pipe[[]int, string]("display-total").Each(square).Then(sum).Then(format).Build()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,9 +36,31 @@ func TestPipeMatchesExplicitPlan(t *testing.T) {
 	}
 }
 
+func TestPipeVersionsAreIndependent(t *testing.T) {
+	service := NewService("math")
+	square := Pure(service, "square", func(n int) int { return n * n }, WithVersion("v2"))
+	double := Handle(service, "double", func(_ Call, n int) (int, error) { return 2 * n, nil }, ReadOnly())
+	pipe := Pipe[int, int]("calculate").Then(square).Then(double)
+	first := pipe.MustBuild().Definition()
+	next := pipe.Version("v3").MustBuild().Definition()
+
+	if first.Version != "v1" || next.Version != "v3" || first.Hash == next.Hash {
+		t.Fatalf("unexpected workflow versions: %s, %s", first.Version, next.Version)
+	}
+
+	if first.Nodes[0].ID != "math/square@v2#1" || first.Result != "math/double@v1#1" ||
+		!reflect.DeepEqual(first.Nodes, next.Nodes) {
+		t.Fatalf("unexpected step identities: %v, %v", first.Nodes, next.Nodes)
+	}
+
+	if _, err := pipe.Version("").Build(); !errors.Is(err, ErrInvalidPlan) {
+		t.Fatalf("expected invalid workflow version, got %v", err)
+	}
+}
+
 func TestPipeSingleAndRepeatedSteps(t *testing.T) {
 	step := Op[int, int]("math", "add", "v1", ReadOnly())
-	chain := Pipe[int, int]("repeat", "v1").Then(step)
+	chain := Pipe[int, int]("repeat").Then(step)
 	single := chain.MustBuild()
 
 	const count = 128
@@ -78,13 +100,13 @@ func TestPipeRejectsInvalidSteps(t *testing.T) {
 		pipe *Pipeline[int, int]
 		want string
 	}{
-		{Pipe[int, int]("test", "v1"), "at least one step"},
-		{Pipe[int, int]("test", "v1").Then(nil), "nil operation"},
-		{Pipe[int, int]("test", "v1").Then(missing), "nil operation"},
-		{Pipe[int, int]("test", "v1").Each(op), "expected []int"},
-		{Pipe[int, int]("test", "v1").Then(op).Then(text), "step 2 (worker/parse@v1): expected string, got int"},
-		{Pipe[int, int]("test", "v1").Then(Op[int, string]("x", "y", "v1")), "pipeline result"},
-		{Pipe[int, int]("test", "v1").Then(Op[int, int]("worker", "", "v1")), "invalid operation"},
+		{Pipe[int, int]("test"), "at least one step"},
+		{Pipe[int, int]("test").Then(nil), "nil operation"},
+		{Pipe[int, int]("test").Then(missing), "nil operation"},
+		{Pipe[int, int]("test").Each(op), "expected []int"},
+		{Pipe[int, int]("test").Then(op).Then(text), "step 2 (worker/parse@v1): expected string, got int"},
+		{Pipe[int, int]("test").Then(Op[int, string]("x", "y", "v1")), "pipeline result"},
+		{Pipe[int, int]("test").Then(Op[int, int]("worker", "", "v1")), "invalid operation"},
 	} {
 		_, err := tc.pipe.Build()
 

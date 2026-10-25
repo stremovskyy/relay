@@ -4,9 +4,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 )
+
+const defaultContractVersion = "v1"
 
 // Unit represents a successful operation with no result fields.
 type Unit struct{}
@@ -118,6 +121,11 @@ func Op[I, O any](service, name, version string, options ...OperationOption) Ope
 
 // OperationOption configures an operation at declaration time.
 type OperationOption func(*OperationSpec)
+
+// WithVersion overrides the operation version for [Pure] or [Handle].
+func WithVersion(version string) OperationOption {
+	return func(s *OperationSpec) { s.Version = version }
+}
 
 // WithAttemptTimeout sets a plan-specific handler deadline. Zero uses Config.AttemptTimeout.
 func WithAttemptTimeout(timeout time.Duration) OperationOption {
@@ -258,16 +266,16 @@ type Service struct {
 	invalid  string
 }
 
-// NewService groups the handlers that [NewNode] will validate for this service.
-func NewService(name string, bindings ...Binding) Service {
-	return Service{Name: name, Bindings: bindings}
+// NewService creates a service for registering handlers before [NewNode].
+func NewService(name string, bindings ...Binding) *Service {
+	return &Service{Name: name, Bindings: bindings}
 }
 
-// Handle declares an operation and registers its handler on service during setup.
+// Handle registers a handler on service during setup. It defaults to v1.
 // Use Op and Bind separately when the contract is shared with another service.
 func Handle[I, O any](
 	service *Service,
-	name, version string,
+	name string,
 	fn func(Call, I) (O, error),
 	options ...OperationOption,
 ) Operation[I, O] {
@@ -275,28 +283,31 @@ func Handle[I, O any](
 		return Operation[I, O]{}
 	}
 
-	op := Op[I, O](service.Name, name, version, options...)
+	op := Op[I, O](service.Name, name, defaultContractVersion, options...)
 	service.Bindings = append(service.Bindings, Bind(op, fn))
 
 	return op
 }
 
 // Pure registers a side-effect-free function as a read-only operation.
-func Pure[I, O any](service *Service, name, version string, fn func(I) O) Operation[I, O] {
+// The default version is v1. Use [WithVersion] to declare another version.
+func Pure[I, O any](service *Service, name string, fn func(I) O, options ...OperationOption) Operation[I, O] {
 	var handler func(Call, I) (O, error)
 
 	if fn != nil {
 		handler = func(_ Call, input I) (O, error) { return fn(input), nil }
 	}
 
-	return Handle(service, name, version, handler, ReadOnly())
+	options = append(slices.Clip(options), ReadOnly())
+
+	return Handle(service, name, handler, options...)
 }
 
 // BindService is used by generated bindings to validate an implementation
 // before taking method values (which panics on a nil interface).
-func BindService(name string, server any, build func() []Binding) Service {
+func BindService(name string, server any, build func() []Binding) *Service {
 	if nilLike(server) || build == nil {
-		return Service{Name: name, invalid: "nil service implementation"}
+		return &Service{Name: name, invalid: "nil service implementation"}
 	}
 
 	return NewService(name, build()...)

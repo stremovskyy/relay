@@ -18,7 +18,7 @@ func (v bindingValue) Validate() error {
 
 func TestPureBindsReadOnlyOperation(t *testing.T) {
 	service := NewService("math")
-	square := Pure(&service, "square", "v1", func(n int) int { return n * n })
+	square := Pure(service, "square", func(n int) int { return n * n })
 	want := Op[int, int]("math", "square", "v1", ReadOnly())
 
 	if square.spec != want.spec || len(service.Bindings) != 1 || service.Bindings[0].spec != want.spec {
@@ -31,7 +31,7 @@ func TestPureBindsReadOnlyOperation(t *testing.T) {
 		t.Fatalf("square: %s, %v", result, err)
 	}
 
-	Pure[int, int](&service, "missing", "v1", nil)
+	Pure[int, int](service, "missing", nil)
 
 	if service.Bindings[1].invalid == "" {
 		t.Fatal("nil pure handler accepted")

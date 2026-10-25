@@ -211,10 +211,10 @@ func TestCancelledFinalFanoutNeverNotifies(t *testing.T) {
 			)
 
 			notification := Bind(notify, func(Call, []int) (Unit, error) { sent.Add(1); return Unit{}, nil })
-			svcs := []Service{NewService("worker", work, notification)}
+			svcs := []*Service{NewService("worker", work, notification)}
 
 			if remote {
-				svcs = []Service{NewService("worker", work), NewService("notifier", notification)}
+				svcs = []*Service{NewService("worker", work), NewService("notifier", notification)}
 			}
 
 			c := newCluster(t, []Definition{w}, svcs...)

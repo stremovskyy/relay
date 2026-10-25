@@ -7,9 +7,19 @@ import (
 )
 
 func ExamplePipe() {
-	square := relay.Op[int, int]("math", "square", "v1", relay.ReadOnly())
-	sum := relay.Op[[]int, int]("math", "sum", "v1", relay.ReadOnly())
-	flow, err := relay.Pipe[[]int, int]("sum-of-squares", "v1").Each(square).Then(sum).Build()
+	service := relay.NewService("math")
+	square := relay.Pure(service, "square", func(n int) int { return n * n })
+	sum := relay.Pure(service, "sum", func(numbers []int) int {
+		total := 0
+
+		for _, n := range numbers {
+			total += n
+		}
+
+		return total
+	})
+
+	flow, err := relay.Pipe[[]int, int]("sum-of-squares").Each(square).Then(sum).Build()
 	if err != nil {
 		panic(err)
 	}

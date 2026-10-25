@@ -63,7 +63,13 @@ type Node struct {
 // NewNode validates the configuration, local bindings and allowed workflows.
 // With a single service, Config.Service defaults to its name.
 // Call Serve to start processing. The application owns the connections.
-func NewNode(c Config, services ...Service) (*Node, error) {
+func NewNode(c Config, services ...*Service) (*Node, error) {
+	for _, service := range services {
+		if service == nil {
+			return nil, errors.New("relay: nil service")
+		}
+	}
+
 	if c.Service == "" && len(services) == 1 {
 		c.Service = services[0].Name
 	}
@@ -79,7 +85,7 @@ func NewClient(c Config) (*Node, error) {
 	return newNode(c, true)
 }
 
-func newNode(c Config, clientOnly bool, services ...Service) (*Node, error) {
+func newNode(c Config, clientOnly bool, services ...*Service) (*Node, error) {
 	if err := c.prepare(clientOnly); err != nil {
 		return nil, err
 	}
@@ -105,7 +111,7 @@ func newNode(c Config, clientOnly bool, services ...Service) (*Node, error) {
 	return n, nil
 }
 
-func (n *Node) bindService(svc Service) error {
+func (n *Node) bindService(svc *Service) error {
 	if svc.invalid != "" {
 		return fmt.Errorf("relay: %s: %s", svc.Name, svc.invalid)
 	}

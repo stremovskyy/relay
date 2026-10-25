@@ -44,7 +44,7 @@ func writeService(b *bytes.Buffer, svc service, withPlan bool) {
 		}
 	}
 
-	fmt.Fprintf(b, "func Bind%s(server %s) relay.Service {\n", svc.Name, svc.Name)
+	fmt.Fprintf(b, "func Bind%s(server %s) *relay.Service {\n", svc.Name, svc.Name)
 	fmt.Fprintf(b, "return relay.BindService(%q, server, func() []relay.Binding {\nreturn []relay.Binding{\n", svc.ID)
 
 	for _, m := range svc.Methods {

@@ -16,16 +16,19 @@ The [sum of squares example](../examples/quickstart/main.go) uses `import "githu
 
 ## Contracts
 
-Create a service with `relay.NewService`. Both helpers below register a
-handler on the service and return the typed operation for use in a plan.
-Finish registration before passing the service to `relay.NewNode`.
+`relay.NewService(name)` returns a `*relay.Service`. Pass it directly to
+`relay.Pure` or `relay.Handle` to register a handler and get a typed operation
+for your plan. Finish registration before passing the same service to `relay.NewNode`.
 
 | Helper | Handler | Use |
 |---|---|---|
-| `relay.Pure(&service, name, version, fn)` | `func(I) O` | Side-effect-free computation. Relay marks it read-only. |
-| `relay.Handle(&service, name, version, fn, options...)` | `func(relay.Call, I) (O, error)` | Access the call context, return errors or request a retry. |
+| `relay.Pure(service, name, fn, options...)` | `func(I) O` | Side-effect-free computation. Relay marks it read-only. |
+| `relay.Handle(service, name, fn, options...)` | `func(relay.Call, I) (O, error)` | Access the call context, return errors or request a retry. |
 
-For shared contracts, declare `relay.Op[I, O]` in a common package. The worker
+Both helpers default to `v1`. To version one operation independently, pass
+`relay.WithVersion("v2")` after the handler.
+
+For shared contracts, declare `relay.Op[I, O]` with an explicit version in a common package. The worker
 attaches the implementation with `relay.Bind` or [`relay.BindAtomic`](LOCAL_SQL.md#atomic-publication).
 
 ### Optional code generation
@@ -83,13 +86,16 @@ entire preceding result to one invocation. `Each` takes a slice, processes
 its items independently and returns a slice in the same order. The first
 step receives the workflow input.
 
+`Pipe` defaults to `v1`. Use `.Version("v2")` before `Build` or `MustBuild` to
+change the workflow version. This leaves each operation's version unchanged.
+
 In [Quickstart](../examples/quickstart/main.go), the same operations can
 define a single-step workflow or a longer calculation.
 
 ```go
-oneSquare := relay.Pipe[int, int]("one-square", "v1").Then(square).MustBuild()
+oneSquare := relay.Pipe[int, int]("one-square").Then(square).MustBuild()
 
-sumOfSquares, err := relay.Pipe[[]int, int]("sum-of-squares", "v1").
+sumOfSquares, err := relay.Pipe[[]int, int]("sum-of-squares").
     Each(square).
     Then(sum).
     Build()
