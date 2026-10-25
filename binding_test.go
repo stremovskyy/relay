@@ -16,13 +16,13 @@ func (v bindingValue) Validate() error {
 	return nil
 }
 
-func TestPureBindsReadOnlyOperation(t *testing.T) {
+func TestNewOperation(t *testing.T) {
 	service := NewService("math")
-	square := Pure(service, "square", func(n int) int { return n * n })
-	want := Op[int, int]("math", "square", "v1", ReadOnly())
+	square := NewOperation(service, "square", func(n int) int { return n * n })
+	want := Op[int, int]("math", "square", "v1").definition()
 
-	if square.spec != want.spec || len(service.Bindings) != 1 || service.Bindings[0].spec != want.spec {
-		t.Fatalf("unexpected declaration or binding: %+v", square.spec)
+	if square.definition() != want || len(service.Bindings) != 1 || *service.Bindings[0].spec != want {
+		t.Fatalf("unexpected declaration or binding: %+v", square.definition())
 	}
 
 	result, err := service.Bindings[0].execute(Call{}, json.RawMessage("5"))
@@ -31,10 +31,41 @@ func TestPureBindsReadOnlyOperation(t *testing.T) {
 		t.Fatalf("square: %s, %v", result, err)
 	}
 
-	Pure[int, int](service, "missing", nil)
+	NewOperation[int, int](service, "missing", nil).ReadOnly()
 
 	if service.Bindings[1].invalid == "" {
-		t.Fatal("nil pure handler accepted")
+		t.Fatal("nil handler accepted")
+	}
+}
+
+func TestReadOnlyChangesOnlyFutureWorkflowsAndNodes(t *testing.T) {
+	service := NewService("math")
+	square := NewOperation(service, "square", func(n int) int { return n * n })
+	plain := Pipe[int, int]("square").Then(square).MustBuild()
+	first := newCluster(t, []Definition{plain}, service).nodes[0]
+
+	read := Pipe[int, int]("square").Then(square.ReadOnly()).MustBuild()
+	second := newCluster(t, []Definition{read}, service).nodes[0]
+
+	const key = "math/square@v1"
+
+	if plain.Definition().Nodes[0].Operation.ReadOnly || first.bindings[key].spec.ReadOnly {
+		t.Fatal("the existing workflow or worker changed after setup")
+	}
+
+	if !read.Definition().Nodes[0].Operation.ReadOnly || !second.bindings[key].spec.ReadOnly {
+		t.Fatal("the workflow and its binding must both be read-only")
+	}
+}
+
+func TestReadOnlyRejectsInvalidDeclarations(t *testing.T) {
+	missing := NewOperation(nil, "missing", func(n int) int { return n }).ReadOnly()
+	reversible := Op[int, int]("math", "square", "v1", Reversible()).ReadOnly()
+
+	for _, op := range []Operation[int, int]{missing, reversible} {
+		if _, err := Pipe[int, int]("test").Then(op).Build(); !errors.Is(err, ErrInvalidPlan) {
+			t.Fatalf("expected invalid plan, got %v", err)
+		}
 	}
 }
 

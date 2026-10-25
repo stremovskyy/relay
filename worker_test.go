@@ -114,7 +114,7 @@ func TestShutdownDrainsClaimedHandlersOnly(t *testing.T) {
 
 func TestWorkerSkipsOtherPlansAcrossFullPage(t *testing.T) {
 	ctx := context.Background()
-	op := Op[int, int]("svc", "work", "v1", ReadOnly())
+	op := Op[int, int]("svc", "work", "v1").ReadOnly()
 	flow := func(v string) Workflow[int, int] {
 		return MustDefine(
 			"job",

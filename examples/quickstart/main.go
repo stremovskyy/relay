@@ -31,8 +31,8 @@ func addNumbersHandler(numbers []int) int {
 func main() {
 	mathService := relay.NewService("math")
 
-	square := relay.Pure(mathService, "square", squareNumberHandler)
-	sum := relay.Pure(mathService, "sum", addNumbersHandler)
+	square := relay.NewOperation(mathService, "square", squareNumberHandler).ReadOnly()
+	sum := relay.NewOperation(mathService, "sum", addNumbersHandler).ReadOnly()
 
 	sumOfSquares := relay.Pipe[[]int, int]("sum-of-squares").
 		Each(square).

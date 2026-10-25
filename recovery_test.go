@@ -76,7 +76,7 @@ func TestLostJournalAfterExternalCommitRecoversOnNewReplica(t *testing.T) {
 }
 
 func TestEachProducesOrderedResultsAndCompletesJoin(t *testing.T) {
-	op := Op[int, int]("worker", "double", "v1", ReadOnly())
+	op := Op[int, int]("worker", "double", "v1").ReadOnly()
 	w := MustDefine(
 		"each",
 		"v1",
@@ -153,7 +153,7 @@ type pair struct {
 func TestNoCompensationBeforeAllStartedBranchesAreResolved(t *testing.T) {
 	left := Op[string, string]("storage", "create", "v1", Reversible())
 	right := Op[string, string]("search", "create", "v1", Reversible())
-	finish := Op[pair, string]("workspace", "activate", "v1", ReadOnly())
+	finish := Op[pair, string]("workspace", "activate", "v1").ReadOnly()
 	w := MustDefine("workspace", "v1", func(b *Builder, in Ref[string]) Plan[string] {
 		l := CallTask(b, left, in)
 		r := CallTask(b, right, in)
@@ -287,7 +287,7 @@ func TestClosedAndZeroCallCannotExecuteEffect(t *testing.T) {
 }
 
 func TestEarlySignalIsDurableAndConflictingDuplicateRejected(t *testing.T) {
-	op := Op[string, string]("worker", "wait", "v1", ReadOnly())
+	op := Op[string, string]("worker", "wait", "v1").ReadOnly()
 	w := MustDefine(
 		"signal",
 		"v1",
@@ -461,7 +461,7 @@ func TestProviderIdempotencyWindowStopsUnsafeLateExecute(t *testing.T) {
 }
 
 func TestIgnoredAwaitCannotReportSuccess(t *testing.T) {
-	op := Op[string, string]("worker", "wait", "v1", ReadOnly())
+	op := Op[string, string]("worker", "wait", "v1").ReadOnly()
 	w := MustDefine(
 		"signal-gate",
 		"v1",

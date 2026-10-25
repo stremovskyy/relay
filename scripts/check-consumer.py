@@ -100,6 +100,7 @@ import "{MODULE}"
 
 //relay:service math
 type Math interface {{
+    //relay:readonly
     Square(relay.Call, int) (int, error)
 }}
 """)

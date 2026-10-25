@@ -124,7 +124,7 @@ func openJournal(b *testing.B, backend string) store.Store {
 
 func benchmarkJournal(b *testing.B, cfg relay.Config, size int) {
 	service := cfg.Service
-	op := relay.Op[int, int](service, "square", "v1", relay.ReadOnly())
+	op := relay.Op[int, int](service, "square", "v1").ReadOnly()
 	w := relay.MustDefine("batch", "v1", func(b *relay.Builder, in relay.Ref[[]int]) relay.Plan[[]int] {
 		return relay.Plan[[]int]{Result: relay.Each(b, op, in)}
 	})

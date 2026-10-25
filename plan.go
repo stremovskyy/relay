@@ -242,7 +242,7 @@ func CallTask[I, O any](b *Builder, op Operation[I, O], in Value[I]) Ref[O] {
 		e = b.check(in.RelayRef())
 	}
 
-	return Ref[O]{b, b.addNode(op.spec, e, false)}
+	return Ref[O]{b, b.addNode(op.definition(), e, false)}
 }
 
 // Each seals the input collection before any child executes. Child IDs use the
@@ -264,7 +264,7 @@ func Each[I, O any](b *Builder, op Operation[I, O], in Value[[]I]) Ref[[]O] {
 
 	e := b.check(in.RelayRef())
 
-	return Ref[[]O]{b, b.addNode(op.spec, e, true)}
+	return Ref[[]O]{b, b.addNode(op.definition(), e, true)}
 }
 
 func (b *Builder) addNode(op OperationSpec, input Expr, each bool) Expr {

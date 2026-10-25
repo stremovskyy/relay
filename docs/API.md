@@ -17,19 +17,32 @@ The [sum of squares example](../examples/quickstart/main.go) uses `import "githu
 ## Contracts
 
 `relay.NewService(name)` returns a `*relay.Service`. Pass it directly to
-`relay.Pure` or `relay.Handle` to register a handler and get a typed operation
+`relay.NewOperation` or `relay.Handle` to register a handler and get a typed operation
 for your plan. Finish registration before passing the same service to `relay.NewNode`.
 
 | Helper | Handler | Use |
 |---|---|---|
-| `relay.Pure(service, name, fn, options...)` | `func(I) O` | Side-effect-free computation. Relay marks it read-only. |
+| `relay.NewOperation(service, name, fn, options...)` | `func(I) O` | Register a plain Go function. |
 | `relay.Handle(service, name, fn, options...)` | `func(relay.Call, I) (O, error)` | Access the call context, return errors or request a retry. |
 
-Both helpers default to `v1`. To version one operation independently, pass
+Relay assumes that an operation can have side effects. Chain `.ReadOnly()`
+on `NewOperation`, `Handle` or `Op` only if the handler has none. Relay can
+batch read-only `Each` items and skip them during compensation.
+For external writes, use `Handle` with [managed effects](EFFECTS.md).
+
+```go
+square := relay.NewOperation(mathService, "square", squareNumberHandler).ReadOnly()
+```
+
+Finish configuring an operation before building plans or creating nodes.
+Copies of an operation share the same declaration. Built workflows and
+nodes keep their own settings.
+
+Both registration helpers default to `v1`. To version one operation independently, pass
 `relay.WithVersion("v2")` after the handler.
 
-For shared contracts, declare `relay.Op[I, O]` with an explicit version in a common package. The worker
-attaches the implementation with `relay.Bind` or [`relay.BindAtomic`](LOCAL_SQL.md#atomic-publication).
+For shared contracts, declare `relay.Op[I, O]` with an explicit version in a
+common package. The worker attaches the implementation with `relay.Bind` or [`relay.BindAtomic`](LOCAL_SQL.md#atomic-publication).
 
 ### Optional code generation
 
@@ -187,7 +200,7 @@ wake times up to milliseconds. A worker can run later when all replicas are
 busy or offline. A timer releases its slot without holding a SQL transaction
 or a goroutine. Managed waits cannot run inside an atomic handler.
 
-For a recurring read, declare the operation `relay.ReadOnly()` and return
+For a recurring read, chain `.ReadOnly()` on the operation and return
 `relay.Recheck(call, 20*time.Second)` while a fresh lookup is still needed.
 Each suspension reuses the step's next wake time, consumes no retry and
 keeps no timer history. Any new signal to that step wakes the read early.

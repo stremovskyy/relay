@@ -83,7 +83,7 @@ func TestIgnoredLocalFailureCannotSucceed(t *testing.T) {
 }
 
 func TestIgnoredInvalidEarlySignalCannotSucceed(t *testing.T) {
-	op := Op[int, int]("worker", "wait", "v1", ReadOnly())
+	op := Op[int, int]("worker", "wait", "v1").ReadOnly()
 	w := MustDefine(
 		"guard-signal",
 		"v1",
@@ -115,7 +115,7 @@ func TestIgnoredInvalidEarlySignalCannotSucceed(t *testing.T) {
 }
 
 func TestEachPublishesAttentionAndResumeClearsIt(t *testing.T) {
-	op := Op[int, int]("worker", "item", "v1", ReadOnly())
+	op := Op[int, int]("worker", "item", "v1").ReadOnly()
 	w := MustDefine(
 		"group-attention",
 		"v1",

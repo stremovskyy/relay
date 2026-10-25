@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
-	"slices"
 	"strings"
 	"time"
 )
@@ -15,8 +14,9 @@ const defaultContractVersion = "v1"
 type Unit struct{}
 
 type (
-	// Operation is a typed description shared by a plan and its handler.
-	Operation[I, O any] struct{ spec OperationSpec }
+	// Operation is a typed declaration shared with its handler during setup.
+	// Build and NewNode each capture the settings at the time of the call.
+	Operation[I, O any] struct{ spec *OperationSpec }
 
 	// OperationSpec records the identity, schemas and execution mode of an operation.
 	OperationSpec struct {
@@ -116,13 +116,32 @@ func Op[I, O any](service, name, version string, options ...OperationOption) Ope
 		option(&s)
 	}
 
-	return Operation[I, O]{s}
+	return Operation[I, O]{spec: &s}
+}
+
+func (op Operation[I, O]) definition() OperationSpec {
+	if op.spec == nil {
+		return OperationSpec{}
+	}
+
+	return *op.spec
+}
+
+// ReadOnly declares that the operation has no mutable business effects.
+// Relay can batch read-only collection items and omit them from recovery.
+// Call it during setup, before building workflows or creating nodes.
+func (op Operation[I, O]) ReadOnly() Operation[I, O] {
+	if op.spec != nil {
+		op.spec.ReadOnly = true
+	}
+
+	return op
 }
 
 // OperationOption configures an operation at declaration time.
 type OperationOption func(*OperationSpec)
 
-// WithVersion overrides the operation version for [Pure] or [Handle].
+// WithVersion overrides the operation version for [NewOperation] or [Handle].
 func WithVersion(version string) OperationOption {
 	return func(s *OperationSpec) { s.Version = version }
 }
@@ -134,10 +153,6 @@ func WithAttemptTimeout(timeout time.Duration) OperationOption {
 
 // Reversible requires a matching compensation handler.
 func Reversible() OperationOption { return func(s *OperationSpec) { s.Reversible = true } }
-
-// ReadOnly declares that the operation has no mutable business effects.
-// Relay can batch read-only collection items and omit them from recovery.
-func ReadOnly() OperationOption { return func(s *OperationSpec) { s.ReadOnly = true } }
 
 // Atomic requires a handler bound with BindAtomic.
 func Atomic() OperationOption { return func(s *OperationSpec) { s.Atomic = true } }
@@ -153,7 +168,7 @@ type Compensation[I, O any] struct {
 // Binding connects a declared operation to its local implementation.
 type Binding struct {
 	invalid string
-	spec    OperationSpec
+	spec    *OperationSpec
 
 	execute func(Call, json.RawMessage) (json.RawMessage, error)
 	atomic  func(Transaction, json.RawMessage) (json.RawMessage, error)
@@ -236,7 +251,7 @@ func bindHandler[C, I, O any](fn func(C, I) (O, error)) func(C, json.RawMessage)
 
 // WithCompensation attaches a managed undo handler to a reversible binding.
 func WithCompensation[I, O any](b Binding, fn func(Call, Compensation[I, O]) (Unit, error)) Binding {
-	if fn == nil || b.spec.InputType != typeName[I]() || b.spec.OutputType != typeName[O]() {
+	if fn == nil || b.spec == nil || b.spec.InputType != typeName[I]() || b.spec.OutputType != typeName[O]() {
 		b.invalid = "invalid compensation handler or types"
 
 		return b
@@ -289,16 +304,15 @@ func Handle[I, O any](
 	return op
 }
 
-// Pure registers a side-effect-free function as a read-only operation.
-// The default version is v1. Use [WithVersion] to declare another version.
-func Pure[I, O any](service *Service, name string, fn func(I) O, options ...OperationOption) Operation[I, O] {
+// NewOperation registers a plain Go function on service. It defaults to v1.
+// Use [Operation.ReadOnly] for computations without side effects.
+// Use [Handle] for managed effects, errors or retries.
+func NewOperation[I, O any](service *Service, name string, fn func(I) O, options ...OperationOption) Operation[I, O] {
 	var handler func(Call, I) (O, error)
 
 	if fn != nil {
 		handler = func(_ Call, input I) (O, error) { return fn(input), nil }
 	}
-
-	options = append(slices.Clip(options), ReadOnly())
 
 	return Handle(service, name, handler, options...)
 }

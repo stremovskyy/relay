@@ -125,7 +125,7 @@ func (n *Node) bindService(svc *Service) error {
 			return fmt.Errorf("relay: %s", b.invalid)
 		}
 
-		if b.spec.Service != n.cfg.Service {
+		if b.spec == nil || b.spec.Service != n.cfg.Service {
 			return errors.New("relay: binding service mismatch")
 		}
 
@@ -141,7 +141,10 @@ func (n *Node) bindService(svc *Service) error {
 			return fmt.Errorf("relay: duplicate binding %s", b.spec.Key())
 		}
 
-		n.bindings[b.spec.Key()] = &b
+		// Later changes to the declaration must not affect a running worker.
+		spec := *b.spec
+		b.spec = &spec
+		n.bindings[spec.Key()] = &b
 	}
 
 	return nil

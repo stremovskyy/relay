@@ -29,15 +29,17 @@ func writeService(b *bytes.Buffer, svc service, withPlan bool) {
 			b.WriteString(", relay.Atomic()")
 		}
 
-		if m.ReadOnly {
-			b.WriteString(", relay.ReadOnly()")
-		}
-
 		if m.Undo != "" {
 			b.WriteString(", relay.Reversible()")
 		}
 
-		b.WriteString(")\n\n")
+		b.WriteByte(')')
+
+		if m.ReadOnly {
+			b.WriteString(".ReadOnly()")
+		}
+
+		b.WriteString("\n\n")
 
 		if withPlan {
 			writeCall(b, svc.Name, m)

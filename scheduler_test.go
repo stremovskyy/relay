@@ -13,7 +13,7 @@ import (
 
 func batchWorker(t *testing.T, handler func(Call, int) (int, error)) (*cluster, Workflow[[]int, []int]) {
 	t.Helper()
-	op := Op[int, int]("worker", "item", "v1", ReadOnly())
+	op := Op[int, int]("worker", "item", "v1").ReadOnly()
 	w := MustDefine("batch", "v1", func(b *Builder, in Ref[[]int]) Plan[[]int] {
 		return Plan[[]int]{Result: Each(b, op, in)}
 	})
@@ -326,8 +326,8 @@ func TestBatchCancellationStopsAllNewEffects(t *testing.T) {
 
 func TestClaimReportsCollectionOnceAndDuplicateDeliveryStillAcks(t *testing.T) {
 	ctx := context.Background()
-	item := Op[int, int]("worker", "item", "v1", ReadOnly())
-	join := Op[[]int, int]("join", "count", "v1", ReadOnly())
+	item := Op[int, int]("worker", "item", "v1").ReadOnly()
+	join := Op[[]int, int]("join", "count", "v1").ReadOnly()
 	w := MustDefine("remote", "v1", func(b *Builder, in Ref[[]int]) Plan[int] {
 		return Plan[int]{Result: CallTask(b, join, Each(b, item, in))}
 	})

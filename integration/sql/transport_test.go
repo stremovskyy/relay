@@ -57,7 +57,7 @@ func TestSQLTransportRecovery(t *testing.T) {
 			defer cancel()
 
 			const service = "worker"
-			wait := relay.Op[int, int](service, "wait", "v1", relay.ReadOnly())
+			wait := relay.Op[int, int](service, "wait", "v1").ReadOnly()
 			save := relay.Op[int, int](service, "save", "v1", relay.Atomic())
 			flow := relay.MustDefine("approval", "v1", func(b *relay.Builder, in relay.Ref[int]) relay.Plan[int] {
 				approved := relay.CallTask(b, wait, in)
@@ -160,8 +160,8 @@ func TestSQLTransportRecoversDistributedOutbox(t *testing.T) {
 			defer cancel()
 
 			ns := "outbox-" + rand.Text()
-			a := relay.Op[int, int]("first", "double", "v1", relay.ReadOnly())
-			b := relay.Op[int, int]("last", "increment", "v1", relay.ReadOnly())
+			a := relay.Op[int, int]("first", "double", "v1").ReadOnly()
+			b := relay.Op[int, int]("last", "increment", "v1").ReadOnly()
 			flow := relay.MustDefine("distributed", "v1", func(p *relay.Builder, in relay.Ref[int]) relay.Plan[int] {
 				doubled := relay.CallTask(p, a, in)
 
@@ -256,7 +256,7 @@ func TestSQLTransportResumesLocalEach(t *testing.T) {
 			defer cancel()
 
 			const service = "batch"
-			item := relay.Op[int, int](service, "item", "v1", relay.ReadOnly())
+			item := relay.Op[int, int](service, "item", "v1").ReadOnly()
 			notify := relay.Op[[]int, relay.Unit](service, "notify", "v1")
 			flow := relay.MustDefine("local", "v1", func(b *relay.Builder, in relay.Ref[[]int]) relay.Plan[[]int] {
 				values := relay.Each(b, item, in)

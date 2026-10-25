@@ -8,7 +8,7 @@ type Step interface {
 }
 
 func (op Operation[I, O]) stepTypes() (OperationSpec, reflect.Type, reflect.Type) {
-	return op.spec, reflect.TypeFor[I](), reflect.TypeFor[O]()
+	return op.definition(), reflect.TypeFor[I](), reflect.TypeFor[O]()
 }
 
 type pipelineStep struct {

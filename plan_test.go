@@ -9,8 +9,8 @@ import (
 )
 
 func TestPipeMatchesExplicitPlan(t *testing.T) {
-	square := Op[int, int]("math", "square", "v1", ReadOnly())
-	sum := Op[[]int, int]("math", "sum", "v1", ReadOnly())
+	square := Op[int, int]("math", "square", "v1").ReadOnly()
+	sum := Op[[]int, int]("math", "sum", "v1").ReadOnly()
 	explicit := MustDefine("sum-of-squares", "v1", func(b *Builder, numbers Ref[[]int]) Plan[int] {
 		squares := Each(b, square, numbers)
 
@@ -23,7 +23,7 @@ func TestPipeMatchesExplicitPlan(t *testing.T) {
 		t.Fatalf("pipeline changed the manifest: got %+v, want %+v", got, want)
 	}
 
-	format := Op[int, string]("display", "format", "v1", ReadOnly())
+	format := Op[int, string]("display", "format", "v1").ReadOnly()
 	display, err := Pipe[[]int, string]("display-total").Each(square).Then(sum).Then(format).Build()
 	if err != nil {
 		t.Fatal(err)
@@ -38,8 +38,8 @@ func TestPipeMatchesExplicitPlan(t *testing.T) {
 
 func TestPipeVersionsAreIndependent(t *testing.T) {
 	service := NewService("math")
-	square := Pure(service, "square", func(n int) int { return n * n }, WithVersion("v2"))
-	double := Handle(service, "double", func(_ Call, n int) (int, error) { return 2 * n, nil }, ReadOnly())
+	square := NewOperation(service, "square", func(n int) int { return n * n }, WithVersion("v2")).ReadOnly()
+	double := Handle(service, "double", func(_ Call, n int) (int, error) { return 2 * n, nil }).ReadOnly()
 	pipe := Pipe[int, int]("calculate").Then(square).Then(double)
 	first := pipe.MustBuild().Definition()
 	next := pipe.Version("v3").MustBuild().Definition()
@@ -59,7 +59,7 @@ func TestPipeVersionsAreIndependent(t *testing.T) {
 }
 
 func TestPipeSingleAndRepeatedSteps(t *testing.T) {
-	step := Op[int, int]("math", "add", "v1", ReadOnly())
+	step := Op[int, int]("math", "add", "v1").ReadOnly()
 	chain := Pipe[int, int]("repeat").Then(step)
 	single := chain.MustBuild()
 
@@ -187,7 +187,7 @@ func TestObjectRejectsWrongAndUnknownFieldTypes(t *testing.T) {
 	type input struct {
 		Name string `json:"name"`
 	}
-	op := Op[input, int]("worker", "object", "v1", ReadOnly())
+	op := Op[input, int]("worker", "object", "v1").ReadOnly()
 
 	for _, scenario := range []string{"wrong-type", "unknown-field", "typed-nil"} {
 		t.Run(scenario, func(t *testing.T) {

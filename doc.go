@@ -1,7 +1,8 @@
 // Package relay runs typed workflows across services.
 //
-// Register functions on a [NewService] with [Pure] or [Handle]. For contracts
-// shared by separate services, declare [Op] and attach the local [Bind] later.
+// Register functions on a [NewService] with [NewOperation] or [Handle].
+// For shared contracts, declare [Op] and attach the local [Bind] later.
+// Chain [Operation.ReadOnly] for operations without side effects.
 // Chain [Pipeline.Each] and [Pipeline.Then] with [Pipe], or use [Define] for
 // dependency graphs. [Pipeline.Build] checks the types between steps.
 // Construct a worker with [NewNode] and run it with [Node.Serve] or

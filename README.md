@@ -28,14 +28,17 @@ and connects them in one workflow.
 
 ```go
 mathService := relay.NewService("math")
-square := relay.Pure(mathService, "square", squareNumberHandler)
-sum := relay.Pure(mathService, "sum", addNumbersHandler)
+square := relay.NewOperation(mathService, "square", squareNumberHandler).ReadOnly()
+sum := relay.NewOperation(mathService, "sum", addNumbersHandler).ReadOnly()
 
 sumOfSquares := relay.Pipe[[]int, int]("sum-of-squares").
     Each(square).
     Then(sum).
     MustBuild()
 ```
+
+`.ReadOnly()` tells Relay that both functions are safe to repeat without
+changing business data. Relay can then process several squares in one batch.
 
 `Each(square)` squares 5 and 12 independently. `Then(sum)` receives both
 results and adds 25 and 144. Change `numbers` to try other inputs.
@@ -96,7 +99,7 @@ or [reopen the run](docs/API.md#submit-observe-and-recover) by ID.
 - Each service commits its progress and outgoing messages in one local
   transaction. Delivery can repeat. Relay has no distributed transaction
   across services. The final service decides completion and [cancellation](docs/RECOVERY.md#cancellation).
-- Use `ReadOnly` for steps without side effects. For a database write, use
+- Use `.ReadOnly()` for steps without side effects. For a database write, use
   the [journal transaction](docs/LOCAL_SQL.md). A provider may charge a card
   even when the request times out. [Resolve the original operation](docs/EFFECTS.md)
   by key before retrying. Relay cannot guarantee exactly-once external effects.

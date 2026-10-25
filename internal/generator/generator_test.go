@@ -102,7 +102,7 @@ var root = p.Clean(".")
 
 	for _, part := range []string{
 		`clock "time"`,
-		`StorageLookupOperation = relay.Op[string, clock.Time]("storage", "lookup", "v2", relay.ReadOnly())`,
+		`StorageLookupOperation = relay.Op[string, clock.Time]("storage", "lookup", "v2").ReadOnly()`,
 		"relay.Bind(StorageLookupOperation, server.Lookup)",
 	} {
 		if !strings.Contains(s, part) {

@@ -27,7 +27,7 @@ func TestTenantAdmissionAcrossWriters(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			op := relay.Op[int, int]("worker", "run", "v1", relay.ReadOnly())
+			op := relay.Op[int, int]("worker", "run", "v1").ReadOnly()
 			flow := relay.MustDefine("job", "v1", func(b *relay.Builder, i relay.Ref[int]) relay.Plan[int] {
 				return relay.Plan[int]{Result: relay.CallTask(b, op, i)}
 			})
@@ -124,7 +124,7 @@ func TestPruneAndListSQL(t *testing.T) {
 			defer cancel()
 
 			cfg := tc.worker(t, "prune-"+rand.Text(), "worker")
-			op := relay.Op[int, int]("worker", "work", "v1", relay.ReadOnly())
+			op := relay.Op[int, int]("worker", "work", "v1").ReadOnly()
 			flow := relay.MustDefine("batch", "v1", func(b *relay.Builder, in relay.Ref[[]int]) relay.Plan[[]int] {
 				return relay.Plan[[]int]{Result: relay.Each(b, op, in)}
 			})

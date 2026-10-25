@@ -173,7 +173,7 @@ func TestSubmitAtomicRollsBackAndDoesNotPrepareIdempotentRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	op := Op[string, string]("one", "work", "v1", ReadOnly())
+	op := Op[string, string]("one", "work", "v1").ReadOnly()
 	w := MustDefine(
 		"atomic-start",
 		"v1",
@@ -329,7 +329,7 @@ func TestSubmitAtomicIgnoredManagedErrorRollsBack(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	op := Op[string, string]("starter", "work", "v1", ReadOnly())
+	op := Op[string, string]("starter", "work", "v1").ReadOnly()
 	flow := MustDefine("atomic-accept", "v1", func(b *Builder, in Ref[string]) Plan[string] {
 		return Plan[string]{Result: CallTask(b, op, in)}
 	})

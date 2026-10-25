@@ -13,7 +13,7 @@ import (
 
 func TestResumeRechecksFanoutBeforeExecutingItems(t *testing.T) {
 	ctx := context.Background()
-	op := Op[int, int]("worker", "double", "v1", ReadOnly())
+	op := Op[int, int]("worker", "double", "v1").ReadOnly()
 	w := MustDefine("resume-collection", "v1", func(b *Builder, in Ref[[]int]) Plan[[]int] {
 		return Plan[[]int]{Result: Each(b, op, in)}
 	})
@@ -97,8 +97,8 @@ func TestResumeRechecksMissingBinding(t *testing.T) {
 
 func TestObjectProjectionAndEmptyObjectSurvivePlanCloning(t *testing.T) {
 	ctx := context.Background()
-	seed := Op[Unit, string]("worker", "seed", "v1", ReadOnly())
-	use := Op[string, string]("worker", "use", "v1", ReadOnly())
+	seed := Op[Unit, string]("worker", "seed", "v1").ReadOnly()
+	use := Op[string, string]("worker", "use", "v1").ReadOnly()
 	w := MustDefine("project-object", "v1", func(b *Builder, in Ref[string]) Plan[string] {
 		first := CallTask(b, seed, Object[Unit](b, nil))
 		obj := Object[pair](b, map[string]Action{"left": first, "right": in})
@@ -123,7 +123,7 @@ func TestObjectProjectionAndEmptyObjectSurvivePlanCloning(t *testing.T) {
 func TestDelayedUndoProgressCannotClearAttention(t *testing.T) {
 	ctx := context.Background()
 	create := Op[int, int]("worker", "create", "v1", Reversible())
-	finish := Op[int, int]("authority", "finish", "v1", ReadOnly())
+	finish := Op[int, int]("authority", "finish", "v1").ReadOnly()
 	w := MustDefine("undo-order", "v1", func(b *Builder, in Ref[int]) Plan[int] {
 		second := CallTask(b, create, CallTask(b, create, in))
 
@@ -202,7 +202,7 @@ func TestKeyRejectsLossyJSONEncoding(t *testing.T) {
 
 func TestDecodeStateRejectsInvalidRecoveryIndexAndChildCycles(t *testing.T) {
 	ctx := context.Background()
-	op := Op[int, int]("worker", "item", "v1", ReadOnly())
+	op := Op[int, int]("worker", "item", "v1").ReadOnly()
 	w := MustDefine("corruption", "v1", func(b *Builder, in Ref[[]int]) Plan[[]int] {
 		return Plan[[]int]{Result: Each(b, op, in)}
 	})
@@ -309,7 +309,7 @@ func TestEachRemoteDeliveryPreservesCompensationData(t *testing.T) {
 
 func TestEachResultLimitCanResume(t *testing.T) {
 	ctx := context.Background()
-	op := Op[int, string]("worker", "item", "v1", ReadOnly())
+	op := Op[int, string]("worker", "item", "v1").ReadOnly()
 	w := MustDefine("large-group", "v1", func(b *Builder, in Ref[[]int]) Plan[[]string] {
 		return Plan[[]string]{Result: Each(b, op, in)}
 	})
