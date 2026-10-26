@@ -67,7 +67,7 @@ go get github.com/stremovskyy/relay
 Import `github.com/stremovskyy/relay`. If a handler takes a `relay.Call` and
 returns a result and an error, pass it directly to `relay.NewOperation`.
 For a [shared contract](docs/API.md#contracts), specify the input and output
-types, omit the handler and attach it with `relay.Bind` in the worker.
+types, omit the handler and call `operation.Bind(handler)` in the worker.
 Create the worker with `relay.NewNode` and process requests with
 `node.Serve(ctx)`. Configure [signing keys](docs/SECURITY.md) and a journal.
 [MySQL or PostgreSQL](docs/ADAPTERS.md#sql-transport) can also deliver work

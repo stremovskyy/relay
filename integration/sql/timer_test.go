@@ -40,7 +40,7 @@ func TestSQLTimerRecoveryAcrossReplicas(t *testing.T) {
 				},
 			}
 			deadline := time.Now().Add(time.Hour)
-			binding := relay.NewService(service, relay.Bind(op, func(c relay.Call, input int) (int, error) {
+			binding := relay.NewService(service, op.Bind(func(c relay.Call, input int) (int, error) {
 				calls.Add(1)
 
 				if err := relay.Sleep(c, "start", 150*time.Millisecond); err != nil {

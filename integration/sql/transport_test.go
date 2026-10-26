@@ -68,10 +68,10 @@ func TestSQLTransportRecovery(t *testing.T) {
 			var saves atomic.Int32
 			binding := relay.NewService(
 				service,
-				relay.Bind(wait, func(c relay.Call, _ int) (int, error) {
+				wait.Bind(func(c relay.Call, _ int) (int, error) {
 					return relay.Await[int](c, "approved", time.Hour)
 				}),
-				relay.BindAtomic(save, func(tx relay.Transaction, v int) (int, error) {
+				save.BindAtomic(func(tx relay.Transaction, v int) (int, error) {
 					db, err := tx.SQL()
 					if err != nil {
 						return 0, err
@@ -172,7 +172,7 @@ func TestSQLTransportRecoversDistributedOutbox(t *testing.T) {
 			first.Definitions = []relay.Definition{flow}
 			firstBinding := relay.NewService(
 				"first",
-				relay.Bind(a, func(_ relay.Call, v int) (int, error) { return v * 2, nil }),
+				a.Bind(func(_ relay.Call, v int) (int, error) { return v * 2, nil }),
 			)
 			origin, err := relay.NewNode(first, firstBinding)
 			if err != nil {
@@ -209,7 +209,7 @@ func TestSQLTransportRecoversDistributedOutbox(t *testing.T) {
 			var calls atomic.Int32
 			receiver, err := relay.NewNode(
 				last,
-				relay.NewService("last", relay.Bind(b, func(_ relay.Call, v int) (int, error) {
+				relay.NewService("last", b.Bind(func(_ relay.Call, v int) (int, error) {
 					calls.Add(1)
 
 					return v + 1, nil
@@ -289,7 +289,7 @@ func TestSQLTransportResumesLocalEach(t *testing.T) {
 			calls, notified := 0, false
 			worker, err := relay.NewNode(cfg, relay.NewService(
 				service,
-				relay.Bind(item, func(c relay.Call, v int) (int, error) {
+				item.Bind(func(c relay.Call, v int) (int, error) {
 					calls++
 
 					if v == 32 && c.Attempt() == 1 {
@@ -298,7 +298,7 @@ func TestSQLTransportResumesLocalEach(t *testing.T) {
 
 					return v, nil
 				}),
-				relay.Bind(notify, func(_ relay.Call, _ []int) (relay.Unit, error) {
+				notify.Bind(func(_ relay.Call, _ []int) (relay.Unit, error) {
 					notified = true
 
 					return relay.Unit{}, relay.Reject("unavailable")

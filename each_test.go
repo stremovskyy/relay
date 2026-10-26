@@ -135,7 +135,7 @@ func TestEachPagesCancelSkipsFutureAndReversesCommitted(t *testing.T) {
 		return Plan[[]int]{Result: Each(b, op, in), OnFailure: Compensate}
 	})
 	var calls, undo []int
-	binding := WithCompensation(Bind(op, func(_ Call, i int) (int, error) {
+	binding := WithCompensation(op.Bind(func(_ Call, i int) (int, error) {
 		calls = append(calls, i)
 
 		return i + 1, nil
@@ -198,7 +198,7 @@ func TestEachPagesRemoteRejectionAndRecovery(t *testing.T) {
 		return Plan[int]{Result: CallTask(b, join, Each(b, item, in)), OnFailure: Compensate}
 	})
 	var undo []int
-	binding := WithCompensation(Bind(item, func(_ Call, i int) (int, error) {
+	binding := WithCompensation(item.Bind(func(_ Call, i int) (int, error) {
 		if i == 1 {
 			return 0, Reject("refused")
 		}
@@ -217,7 +217,7 @@ func TestEachPagesRemoteRejectionAndRecovery(t *testing.T) {
 		t,
 		[]Definition{w},
 		NewService("worker", binding),
-		NewService("owner", Bind(join, func(Call, []int) (int, error) {
+		NewService("owner", join.Bind(func(Call, []int) (int, error) {
 			t.Fatal("joined a failed collection")
 
 			return 0, nil
@@ -264,7 +264,7 @@ func TestEachPagesResultLimitAndCorruptHistory(t *testing.T) {
 	c := newCluster(
 		t,
 		[]Definition{w},
-		NewService("worker", Bind(op, func(Call, int) (string, error) { return strings.Repeat("x", 92), nil })),
+		NewService("worker", op.Bind(func(Call, int) (string, error) { return strings.Repeat("x", 92), nil })),
 	)
 	n := c.nodes[0]
 	n.cfg.MaxMessageBytes = 4096
@@ -688,9 +688,9 @@ func TestEachPagedDependencyAcrossServices(t *testing.T) {
 	})
 	c := newCluster(
 		t, []Definition{w},
-		NewService("worker", Bind(item, func(_ Call, i int) (int, error) { return i, nil })),
-		NewService("source", Bind(source, func(_ Call, values []int) ([]int, error) { return values, nil })),
-		NewService("owner", Bind(join, func(_ Call, got []int) (int, error) {
+		NewService("worker", item.Bind(func(_ Call, i int) (int, error) { return i, nil })),
+		NewService("source", source.Bind(func(_ Call, values []int) ([]int, error) { return values, nil })),
+		NewService("owner", join.Bind(func(_ Call, got []int) (int, error) {
 			if !slices.Equal(got, items) {
 				t.Fatal("missing or reordered dependency", got)
 			}

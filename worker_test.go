@@ -123,7 +123,7 @@ func TestWorkerSkipsOtherPlansAcrossFullPage(t *testing.T) {
 		)
 	}
 	first, second := flow("v1"), flow("v2")
-	service := NewService("svc", Bind(op, func(_ Call, in int) (int, error) { return in, nil }))
+	service := NewService("svc", op.Bind(func(_ Call, in int) (int, error) { return in, nil }))
 	c := newCluster(t, []Definition{first}, service)
 	old := c.nodes[0]
 	old.cfg.Concurrency = 1
@@ -196,7 +196,7 @@ func TestPlanAttemptTimeoutOverridesWorker(t *testing.T) {
 		func(b *Builder, i Ref[int]) Plan[int] { return Plan[int]{Result: CallTask(b, op, i)} },
 	)
 	plain := NewOperation[int, int](NewService("svc"), "work")
-	c := newCluster(t, []Definition{w}, NewService("svc", Bind(plain, func(call Call, i int) (int, error) {
+	c := newCluster(t, []Definition{w}, NewService("svc", plain.Bind(func(call Call, i int) (int, error) {
 		deadline, ok := call.Context().Deadline()
 
 		if !ok || time.Until(deadline) > 100*time.Millisecond {

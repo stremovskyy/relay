@@ -16,7 +16,7 @@ func startSignalTest(
 	w := MustDefine("signal-wait", "v1", func(b *Builder, in Ref[string]) Plan[string] {
 		return Plan[string]{Result: CallTask(b, op, in)}
 	})
-	c := newCluster(t, []Definition{w}, NewService("worker", Bind(op, handler)))
+	c := newCluster(t, []Definition{w}, NewService("worker", op.Bind(handler)))
 	c.nodes[0].cfg.MaxAttempts = attempts
 	run, err := w.On(c.nodes[0]).ForTenant("tenant").Submit(context.Background(), "request", "in")
 	if err != nil {

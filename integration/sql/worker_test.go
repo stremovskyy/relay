@@ -34,7 +34,7 @@ func TestTenantAdmissionAcrossWriters(t *testing.T) {
 			ns := "cap-" + rand.Text()
 			started, release := make(chan struct{}, 10), make(chan struct{})
 			var active atomic.Int32
-			binding := relay.NewService("worker", relay.Bind(op, func(c relay.Call, i int) (int, error) {
+			binding := relay.NewService("worker", op.Bind(func(c relay.Call, i int) (int, error) {
 				if c.Tenant() == "a" {
 					if active.Add(1) > 1 {
 						t.Error("two replicas ran the same tenant")
@@ -131,7 +131,7 @@ func TestPruneAndListSQL(t *testing.T) {
 			cfg.Definitions = []relay.Definition{flow}
 			worker, err := relay.NewNode(
 				cfg,
-				relay.NewService("worker", relay.Bind(op, func(c relay.Call, i int) (int, error) { return i, nil })),
+				relay.NewService("worker", op.Bind(func(c relay.Call, i int) (int, error) { return i, nil })),
 			)
 			if err != nil {
 				t.Fatal(err)
@@ -211,7 +211,7 @@ func TestWorkerReplacementRollsBackAtomicWrite(t *testing.T) {
 			})
 			started := make(chan struct{})
 			var calls atomic.Int32
-			binding := relay.NewService("worker", relay.BindAtomic(op, func(tx relay.Transaction, i int) (int, error) {
+			binding := relay.NewService("worker", op.BindAtomic(func(tx relay.Transaction, i int) (int, error) {
 				h, err := tx.SQL()
 				if err != nil {
 					return 0, err

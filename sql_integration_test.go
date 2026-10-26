@@ -106,7 +106,7 @@ func TestAtomicPublicationSharesWorkflowCommit(t *testing.T) {
 		"v1",
 		func(b *Builder, in Ref[string]) Plan[string] { return Plan[string]{Result: CallTask(b, op, in)} },
 	)
-	binding := BindAtomic(op, func(tx Transaction, in string) (string, error) {
+	binding := op.BindAtomic(func(tx Transaction, in string) (string, error) {
 		sqltx, err := tx.SQL()
 		if err != nil {
 			return "", err
@@ -188,7 +188,7 @@ func TestSubmitAtomicRollsBackAndDoesNotPrepareIdempotentRetry(t *testing.T) {
 			Definitions:       []Definition{w},
 			UnsafeDevelopment: true,
 		},
-		NewService("one", Bind(op, func(_ Call, in string) (string, error) { return in, nil })),
+		NewService("one", op.Bind(func(_ Call, in string) (string, error) { return in, nil })),
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -265,7 +265,7 @@ func TestAtomicHandlerIgnoredManagedFailureRollsBack(t *testing.T) {
 			Definitions:       []Definition{w},
 			UnsafeDevelopment: true,
 		},
-		NewService("publisher", BindAtomic(op, func(tx Transaction, in string) (string, error) {
+		NewService("publisher", op.BindAtomic(func(tx Transaction, in string) (string, error) {
 			held = tx
 			native, err := tx.SQL()
 			if err != nil {
@@ -342,7 +342,7 @@ func TestSubmitAtomicIgnoredManagedErrorRollsBack(t *testing.T) {
 			Definitions:       []Definition{flow},
 			UnsafeDevelopment: true,
 		},
-		NewService("starter", Bind(op, func(_ Call, in string) (string, error) { return in, nil })),
+		NewService("starter", op.Bind(func(_ Call, in string) (string, error) { return in, nil })),
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -469,13 +469,13 @@ func TestStopAfterClaimPreventsNewSQLWork(t *testing.T) {
 				return in, err
 			}
 			op := NewOperation[int, int](NewService("svc"), "write")
-			binding := Bind(op, func(c Call, in int) (int, error) {
+			binding := op.Bind(func(c Call, in int) (int, error) {
 				return Local(c, "write", func(tx Transaction) (int, error) { return write(tx, in) })
 			})
 
 			if mode == "atomic" {
 				op = NewOperation[int, int](NewService("svc"), "write").Atomic()
-				binding = BindAtomic(op, write)
+				binding = op.BindAtomic(write)
 			}
 
 			done := NewOperation[int, int](NewService("svc"), "done")
@@ -486,7 +486,7 @@ func TestStopAfterClaimPreventsNewSQLWork(t *testing.T) {
 				Namespace: "test", Service: "svc", Store: journal, Transport: memoryTransport.New(),
 				UnsafeDevelopment: true, Definitions: []Definition{w},
 			},
-				NewService("svc", binding, Bind(done, func(_ Call, in int) (int, error) { return in, nil })))
+				NewService("svc", binding, done.Bind(func(_ Call, in int) (int, error) { return in, nil })))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -546,7 +546,7 @@ func TestLocalReplayAndTypeConflict(t *testing.T) {
 
 		return 42, nil
 	}
-	c := newCluster(t, []Definition{w}, NewService("worker", Bind(op, handler)))
+	c := newCluster(t, []Definition{w}, NewService("worker", op.Bind(handler)))
 	n := c.nodes[0]
 	n.cfg.Store = journal
 	run, err := w.On(n).ForTenant("tenant").Submit(ctx, "key", 1)

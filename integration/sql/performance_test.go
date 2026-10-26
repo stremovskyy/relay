@@ -133,7 +133,7 @@ func benchmarkJournal(b *testing.B, cfg relay.Config, size int) {
 
 	n, err := relay.NewNode(
 		cfg,
-		relay.NewService(service, relay.Bind(op, func(_ relay.Call, v int) (int, error) { return v * v, nil })),
+		relay.NewService(service, op.Bind(func(_ relay.Call, v int) (int, error) { return v * v, nil })),
 	)
 	if err != nil {
 		b.Fatal(err)

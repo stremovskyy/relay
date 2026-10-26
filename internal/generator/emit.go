@@ -87,17 +87,17 @@ func writeCall(b *bytes.Buffer, service string, m method) {
 }
 
 func writeBinding(b *bytes.Buffer, service string, m method) {
-	bind, scope := "relay.Bind", "relay.Call"
+	bind, scope := "Bind", "relay.Call"
 
 	if m.Atomic {
-		bind, scope = "relay.BindAtomic", "relay.Transaction"
+		bind, scope = "BindAtomic", "relay.Transaction"
 	}
 
 	if m.Undo != "" {
 		fmt.Fprintf(b, "relay.WithCompensation[%s, %s](", m.Input, m.Output)
 	}
 
-	fmt.Fprintf(b, "%s(%s%sOperation, ", bind, service, m.Name)
+	fmt.Fprintf(b, "%s%sOperation.%s(", service, m.Name, bind)
 	if len(m.Args) == 1 {
 		fmt.Fprintf(b, "server.%s)", m.Name)
 	} else {

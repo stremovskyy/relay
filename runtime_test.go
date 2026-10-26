@@ -131,22 +131,20 @@ func basicServices(notifications *atomic.Int32) []*Service {
 	return []*Service{
 		NewService(
 			"banker",
-			Bind(
-				testCharge,
+			testCharge.Bind(
 				func(c Call, in testRequest) (testCharged, error) { return testCharged{"pay", in.Amount}, nil },
 			),
 		),
 		NewService(
 			"receipts",
-			Bind(
-				testReceipt,
+			testReceipt.Bind(
 				func(c Call, in testCharged) (testCompleted, error) { return testCompleted{in.Payment, "receipt"}, nil },
 			),
 		),
 		NewService(
 			"notifier",
 
-			Bind(testNotify, func(c Call, in testCompleted) (Unit, error) { notifications.Add(1); return Unit{}, nil }),
+			testNotify.Bind(func(c Call, in testCompleted) (Unit, error) { notifications.Add(1); return Unit{}, nil }),
 		),
 	}
 }
@@ -296,8 +294,7 @@ func TestUnknownExternalResultUsesResolveNotExecute(t *testing.T) {
 	svcs := basicServices(&notify)
 	svcs[0] = NewService(
 		"banker",
-		Bind(
-			testCharge,
+		testCharge.Bind(
 			func(c Call, in testRequest) (testCharged, error) { return Effect(c, "charge.v1", adapter, in) },
 		),
 	)
@@ -322,7 +319,7 @@ func TestIgnoredUncertainEffectCannotBecomeSuccess(t *testing.T) {
 		},
 	}
 	svcs := basicServices(&notify)
-	svcs[0] = NewService("banker", Bind(testCharge, func(c Call, in testRequest) (testCharged, error) {
+	svcs[0] = NewService("banker", testCharge.Bind(func(c Call, in testRequest) (testCharged, error) {
 		_, _ = Effect(c, "charge.v1", adapter, in)
 
 		return testCharged{"fake", 250}, nil
@@ -343,8 +340,7 @@ func TestFinalSuccessDoesNotDependOnNotifier(t *testing.T) {
 	svcs := basicServices(&count)
 	svcs[2] = NewService(
 		"notifier",
-		Bind(
-			testNotify,
+		testNotify.Bind(
 			func(Call, testCompleted) (Unit, error) { return Unit{}, Retry("push_down", time.Millisecond) },
 		),
 	)
@@ -362,7 +358,7 @@ func TestConcurrentReplicasFenceHandlers(t *testing.T) {
 	var count atomic.Int32
 	var charges atomic.Int32
 	svcs := basicServices(&count)
-	svcs[0] = NewService("banker", Bind(testCharge, func(c Call, in testRequest) (testCharged, error) {
+	svcs[0] = NewService("banker", testCharge.Bind(func(c Call, in testRequest) (testCharged, error) {
 		charges.Add(1)
 		time.Sleep(time.Millisecond)
 
@@ -480,7 +476,7 @@ func TestEffectReplayDoesNotRewriteJournal(t *testing.T) {
 
 				return Effect(call, "submit", provider, in)
 			}
-			c := newCluster(t, []Definition{w}, NewService("worker", Bind(op, handler)))
+			c := newCluster(t, []Definition{w}, NewService("worker", op.Bind(handler)))
 			n := c.nodes[0]
 			run, err := w.On(n).ForTenant("tenant").Submit(ctx, "key", 42)
 			if err != nil {

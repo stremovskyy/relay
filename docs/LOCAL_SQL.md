@@ -55,7 +55,20 @@ independent business actions into plan steps.
 ## Atomic publication
 
 Chain `.Atomic()` on a [shared operation](API.md#shared-contracts).
-Use `relay.BindAtomic` for a handler that takes `relay.Transaction`.
+In the worker, call `.BindAtomic(handler)` with a function that takes
+`relay.Transaction`. Both the plan and worker must agree on the transaction mode.
+
+```go
+// Package contracts
+var storage = relay.NewService("storage")
+var Activate = relay.NewOperation[Request, Result](storage, "activate").Atomic()
+```
+
+```go
+// Worker startup
+storage := relay.NewService("storage", contracts.Activate.BindAtomic(activateHandler))
+```
+
 The optional [generator](API.md#optional-code-generation) selects it from the method signature.
 For the final step, Relay commits the business rows, workflow result and
 outgoing messages together.

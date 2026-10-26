@@ -18,7 +18,7 @@ func TestResumeRechecksFanoutBeforeExecutingItems(t *testing.T) {
 		return Plan[[]int]{Result: Each(b, op, in)}
 	})
 	var calls []int
-	svc := NewService("worker", Bind(op, func(_ Call, in int) (int, error) {
+	svc := NewService("worker", op.Bind(func(_ Call, in int) (int, error) {
 		calls = append(calls, in)
 
 		return 2 * in, nil
@@ -73,7 +73,7 @@ func TestResumeRechecksMissingBinding(t *testing.T) {
 	w := MustDefine("missing-binding", "v1", func(b *Builder, in Ref[request]) Plan[string] {
 		return Plan[string]{Result: CallTask(b, op, Field[request, string](in, "name"))}
 	})
-	c := newCluster(t, []Definition{w}, NewService("worker", Bind(op, func(Call, string) (string, error) {
+	c := newCluster(t, []Definition{w}, NewService("worker", op.Bind(func(Call, string) (string, error) {
 		t.Error("handler received unbound input")
 
 		return "", nil
@@ -106,8 +106,8 @@ func TestObjectProjectionAndEmptyObjectSurvivePlanCloning(t *testing.T) {
 		return Plan[string]{Result: CallTask(b, use, Field[pair, string](obj, "left"))}
 	})
 	c := newCluster(t, []Definition{w}, NewService("worker",
-		Bind(seed, func(Call, Unit) (string, error) { return "selected", nil }),
-		Bind(use, func(_ Call, in string) (string, error) { return in, nil })))
+		seed.Bind(func(Call, Unit) (string, error) { return "selected", nil }),
+		use.Bind(func(_ Call, in string) (string, error) { return in, nil })))
 	run, err := w.On(c.nodes[0]).ForTenant("t").Submit(ctx, "k", "other")
 	if err != nil {
 		t.Fatal(err)
@@ -130,7 +130,7 @@ func TestDelayedUndoProgressCannotClearAttention(t *testing.T) {
 		return Plan[int]{Result: CallTask(b, finish, second), OnFailure: Compensate}
 	})
 	var undos []int
-	work := WithCompensation[int, int](Bind(create, func(_ Call, in int) (int, error) {
+	work := WithCompensation[int, int](create.Bind(func(_ Call, in int) (int, error) {
 		return in + 1, nil
 	}), func(_ Call, in Compensation[int, int]) (Unit, error) {
 		undos = append(undos, in.Input)
@@ -142,7 +142,7 @@ func TestDelayedUndoProgressCannotClearAttention(t *testing.T) {
 		return Unit{}, nil
 	})
 	c := newCluster(t, []Definition{w},
-		NewService("authority", Bind(finish, func(Call, int) (int, error) { return 0, Reject("failed") })),
+		NewService("authority", finish.Bind(func(Call, int) (int, error) { return 0, Reject("failed") })),
 		NewService("worker", work))
 	authority := c.nodes[0]
 	var delayed []byte
@@ -209,7 +209,7 @@ func TestDecodeStateRejectsInvalidRecoveryIndexAndChildCycles(t *testing.T) {
 	c := newCluster(
 		t,
 		[]Definition{w},
-		NewService("worker", Bind(op, func(_ Call, in int) (int, error) { return in, nil })),
+		NewService("worker", op.Bind(func(_ Call, in int) (int, error) { return in, nil })),
 	)
 	n := c.nodes[0]
 	run, err := w.On(n).ForTenant("t").Submit(ctx, "k", []int{1})
@@ -262,7 +262,7 @@ func TestEachRemoteDeliveryPreservesCompensationData(t *testing.T) {
 	value := func(i int) string { return strings.Repeat(string(rune('a'+i)), 2048) }
 	var undone []int
 	var joins int
-	work := WithCompensation(Bind(item, func(_ Call, i int) (string, error) {
+	work := WithCompensation(item.Bind(func(_ Call, i int) (string, error) {
 		return value(i), nil
 	}), func(_ Call, undo Compensation[int, string]) (Unit, error) {
 		if undo.Output != value(undo.Input) {
@@ -274,7 +274,7 @@ func TestEachRemoteDeliveryPreservesCompensationData(t *testing.T) {
 		return Unit{}, nil
 	})
 	c := newCluster(t, []Definition{w}, NewService("worker", work),
-		NewService("owner", Bind(join, func(_ Call, out []string) (int, error) {
+		NewService("owner", join.Bind(func(_ Call, out []string) (int, error) {
 			joins++
 
 			if len(out) != 9 {
@@ -314,7 +314,7 @@ func TestEachResultLimitCanResume(t *testing.T) {
 		return Plan[[]string]{Result: Each(b, op, in)}
 	})
 	var calls [7]int
-	c := newCluster(t, []Definition{w}, NewService("worker", Bind(op, func(_ Call, i int) (string, error) {
+	c := newCluster(t, []Definition{w}, NewService("worker", op.Bind(func(_ Call, i int) (string, error) {
 		calls[i]++
 
 		return strings.Repeat("x", 500), nil

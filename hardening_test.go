@@ -23,7 +23,7 @@ func TestIgnoredEffectInputConflictCannotSucceed(t *testing.T) {
 	a := AdapterFuncs[int, int]{
 		ExecuteFunc: func(_ context.Context, _ Invocation, in int) (int, error) { executions.Add(1); return in, nil },
 	}
-	c := newCluster(t, []Definition{w}, NewService("worker", Bind(op, func(call Call, in int) (int, error) {
+	c := newCluster(t, []Definition{w}, NewService("worker", op.Bind(func(call Call, in int) (int, error) {
 		out, err := Effect(call, "charge", a, in)
 		if err != nil {
 			return 0, err
@@ -56,7 +56,7 @@ func TestIgnoredLocalFailureCannotSucceed(t *testing.T) {
 		"v1",
 		func(b *Builder, in Ref[int]) Plan[int] { return Plan[int]{Result: CallTask(b, op, in)} },
 	)
-	c := newCluster(t, []Definition{w}, NewService("worker", Bind(op, func(call Call, in int) (int, error) {
+	c := newCluster(t, []Definition{w}, NewService("worker", op.Bind(func(call Call, in int) (int, error) {
 		_, _ = Local(
 			call,
 			"insert",
@@ -89,7 +89,7 @@ func TestIgnoredInvalidEarlySignalCannotSucceed(t *testing.T) {
 		"v1",
 		func(b *Builder, in Ref[int]) Plan[int] { return Plan[int]{Result: CallTask(b, op, in)} },
 	)
-	c := newCluster(t, []Definition{w}, NewService("worker", Bind(op, func(call Call, in int) (int, error) {
+	c := newCluster(t, []Definition{w}, NewService("worker", op.Bind(func(call Call, in int) (int, error) {
 		_, _ = Await[string](call, "callback", time.Second)
 
 		return in, nil
@@ -122,7 +122,7 @@ func TestEachPublishesAttentionAndResumeClearsIt(t *testing.T) {
 		func(b *Builder, in Ref[[]int]) Plan[[]int] { return Plan[[]int]{Result: Each(b, op, in)} },
 	)
 	var repaired atomic.Bool
-	c := newCluster(t, []Definition{w}, NewService("worker", Bind(op, func(_ Call, in int) (int, error) {
+	c := newCluster(t, []Definition{w}, NewService("worker", op.Bind(func(_ Call, in int) (int, error) {
 		if !repaired.Load() {
 			return 0, Attention("needs_operator")
 		}
@@ -205,12 +205,12 @@ func TestCancelledFinalFanoutNeverNotifies(t *testing.T) {
 				return in, nil
 			}}
 			work := WithCompensation[int, int](
-				Bind(op, func(call Call, in int) (int, error) { return Effect(call, "create", adapter, in) }),
+				op.Bind(func(call Call, in int) (int, error) { return Effect(call, "create", adapter, in) }),
 
 				func(Call, Compensation[int, int]) (Unit, error) { undos.Add(1); return Unit{}, nil },
 			)
 
-			notification := Bind(notify, func(Call, []int) (Unit, error) { sent.Add(1); return Unit{}, nil })
+			notification := notify.Bind(func(Call, []int) (Unit, error) { sent.Add(1); return Unit{}, nil })
 			svcs := []*Service{NewService("worker", work, notification)}
 
 			if remote {
@@ -267,7 +267,7 @@ func TestConcurrentManagedOperationsFailClosed(t *testing.T) {
 
 		return in, nil
 	}}
-	c := newCluster(t, []Definition{w}, NewService("worker", Bind(op, func(call Call, in int) (int, error) {
+	c := newCluster(t, []Definition{w}, NewService("worker", op.Bind(func(call Call, in int) (int, error) {
 		done := make(chan error, 1)
 		go func() { _, err := Effect(call, "effect", a, in); done <- err }()
 		<-started

@@ -49,12 +49,15 @@ var Charge = relay.NewOperation[Request, Receipt](payments, "charge")
 The worker supplies the implementation when it starts.
 
 ```go
-payments := relay.NewService("payments", relay.Bind(contracts.Charge, chargeHandler))
+payments := relay.NewService("payments", contracts.Charge.Bind(chargeHandler))
 ```
 
-Omitting the handler leaves the contract unbound. Passing a nil handler or
-more than one handler fails validation in `NewNode`. For a local SQL transaction,
-declare the operation with `.Atomic()` and use [`relay.BindAtomic`](LOCAL_SQL.md#atomic-publication).
+`.Bind(handler)` returns a `relay.Binding` for `NewService`. Each worker can
+bind its own handler to the same contract. For a local SQL transaction, declare
+the operation with `.Atomic()` and call [`.BindAtomic(handler)`](LOCAL_SQL.md#atomic-publication).
+
+`NewNode` rejects missing, nil or duplicate handlers and bindings that
+disagree with the declared transaction mode.
 
 Finish configuring operations before building plans or creating nodes.
 Copies of an operation share the same declaration. Built workflows and

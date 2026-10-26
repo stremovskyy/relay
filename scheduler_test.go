@@ -18,7 +18,7 @@ func batchWorker(t *testing.T, handler func(Call, int) (int, error)) (*cluster, 
 		return Plan[[]int]{Result: Each(b, op, in)}
 	})
 
-	return newCluster(t, []Definition{w}, NewService("worker", Bind(op, handler))), w
+	return newCluster(t, []Definition{w}, NewService("worker", op.Bind(handler))), w
 }
 
 type observedScan struct {
@@ -280,7 +280,7 @@ func TestBatchCancellationStopsAllNewEffects(t *testing.T) {
 	w := MustDefine("cancel-batch", "v1", func(b *Builder, in Ref[[]int]) Plan[[]int] {
 		return Plan[[]int]{Result: Each(b, op, in)}
 	})
-	c := newCluster(t, []Definition{w}, NewService("worker", Bind(op, func(call Call, i int) (int, error) {
+	c := newCluster(t, []Definition{w}, NewService("worker", op.Bind(func(call Call, i int) (int, error) {
 		started <- struct{}{}
 
 		select {
@@ -332,8 +332,8 @@ func TestClaimReportsCollectionOnceAndDuplicateDeliveryStillAcks(t *testing.T) {
 		return Plan[int]{Result: CallTask(b, join, Each(b, item, in))}
 	})
 	c := newCluster(t, []Definition{w},
-		NewService("worker", Bind(item, func(_ Call, i int) (int, error) { return i, nil })),
-		NewService("join", Bind(join, func(_ Call, items []int) (int, error) { return len(items), nil })))
+		NewService("worker", item.Bind(func(_ Call, i int) (int, error) { return i, nil })),
+		NewService("join", join.Bind(func(_ Call, items []int) (int, error) { return len(items), nil })))
 	worker, receiver := c.nodes[0], c.nodes[1]
 	run, err := w.On(worker).ForTenant("t").Submit(ctx, "k", []int{1, 2, 3})
 	if err != nil {

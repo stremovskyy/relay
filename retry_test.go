@@ -41,7 +41,7 @@ func TestRetryPolicyFollowsAcceptedPlan(t *testing.T) {
 			return 0, Retry("delivery", 24*time.Hour)
 		}
 	}
-	c := newCluster(t, []Definition{old, current}, NewService("worker", Bind(custom, deliver)))
+	c := newCluster(t, []Definition{old, current}, NewService("worker", custom.Bind(deliver)))
 	n := c.nodes[0]
 	n.cfg.MaxAttempts = 1
 	start := c.clock.Now()
@@ -74,7 +74,7 @@ func TestRetryPolicyFollowsAcceptedPlan(t *testing.T) {
 	check(run, 1, wake)
 
 	// Another replica can serve both versions with the original binding.
-	replacement, err := NewNode(n.cfg, NewService("worker", Bind(plain, deliver)))
+	replacement, err := NewNode(n.cfg, NewService("worker", plain.Bind(deliver)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +123,7 @@ func TestRetryPolicyValidation(t *testing.T) {
 	cfg := c.nodes[0].cfg
 	cfg.Definitions = []Definition{flow}
 
-	if _, err := NewNode(cfg, NewService("worker", Bind(op, func(Call, int) (int, error) { return 0, nil }))); err == nil {
+	if _, err := NewNode(cfg, NewService("worker", op.Bind(func(Call, int) (int, error) { return 0, nil }))); err == nil {
 		t.Fatal("accepted minimum above inherited maximum")
 	}
 }

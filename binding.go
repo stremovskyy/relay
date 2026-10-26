@@ -103,7 +103,8 @@ func schemaName(t reflect.Type) string {
 }
 
 // NewOperation declares a v1 operation. Supply one handler to register it on
-// service, or omit the handler and use [Bind] or [BindAtomic] in the worker.
+// service, or omit it and call [Operation.Bind] or [Operation.BindAtomic]
+// in the worker.
 // [Func] adapts a plain Go function to the handler signature.
 func NewOperation[I, O any](service *Service, name string, handler ...func(Call, I) (O, error)) Operation[I, O] {
 	if service == nil {
@@ -125,7 +126,7 @@ func NewOperation[I, O any](service *Service, name string, handler ...func(Call,
 	}}
 
 	if len(handler) == 1 {
-		service.Bindings = append(service.Bindings, Bind(op, handler[0]))
+		service.Bindings = append(service.Bindings, op.Bind(handler[0]))
 	}
 
 	return op
@@ -178,7 +179,7 @@ func (op Operation[I, O]) Reversible() Operation[I, O] {
 	return op.configure(func(s *OperationSpec) { s.Reversible = true })
 }
 
-// Atomic requires a handler bound with [BindAtomic].
+// Atomic requires a handler bound with [Operation.BindAtomic].
 func (op Operation[I, O]) Atomic() Operation[I, O] {
 	return op.configure(func(s *OperationSpec) { s.Atomic = true })
 }
@@ -234,9 +235,9 @@ func encode[T any](v T) (json.RawMessage, error) {
 	return json.Marshal(v)
 }
 
-// Bind creates a managed handler. All side effects inside fn must go through
-// Effect or Local; direct side effects cannot be made safe by this signature.
-func Bind[I, O any](op Operation[I, O], fn func(Call, I) (O, error)) Binding {
+// Bind returns a binding for [NewService]. Use [Effect] or [Local] for
+// side effects inside fn. Direct I/O can repeat on every attempt.
+func (op Operation[I, O]) Bind(fn func(Call, I) (O, error)) Binding {
 	if fn == nil {
 		return Binding{invalid: "nil handler"}
 	}
@@ -244,9 +245,10 @@ func Bind[I, O any](op Operation[I, O], fn func(Call, I) (O, error)) Binding {
 	return Binding{spec: op.spec, execute: bindHandler(fn)}
 }
 
-// BindAtomic binds a local SQL handler. Use only the supplied transaction.
-// Returning an error rolls back business changes and the successful result together.
-func BindAtomic[I, O any](op Operation[I, O], fn func(Transaction, I) (O, error)) Binding {
+// BindAtomic returns a binding for an operation declared with [Operation.Atomic].
+// Use only the supplied transaction. Returning an error rolls back business
+// changes and the successful result together.
+func (op Operation[I, O]) BindAtomic(fn func(Transaction, I) (O, error)) Binding {
 	if fn == nil {
 		return Binding{invalid: "nil atomic handler"}
 	}

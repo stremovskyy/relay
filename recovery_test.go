@@ -45,8 +45,7 @@ func TestLostJournalAfterExternalCommitRecoversOnNewReplica(t *testing.T) {
 	}
 	svcs[0] = NewService(
 		"banker",
-		Bind(
-			testCharge,
+		testCharge.Bind(
 			func(c Call, in testRequest) (testCharged, error) { return Effect(c, "capture", adapter, in) },
 		),
 	)
@@ -87,7 +86,7 @@ func TestEachProducesOrderedResultsAndCompletesJoin(t *testing.T) {
 		t,
 		[]Definition{w},
 
-		NewService("worker", Bind(op, func(c Call, in int) (int, error) { calls.Add(1); return in * 2, nil })),
+		NewService("worker", op.Bind(func(c Call, in int) (int, error) { calls.Add(1); return in * 2, nil })),
 	)
 	run, err := w.On(c.nodes[0]).ForTenant("tenant").Submit(context.Background(), "items", []int{3, 1, 9, 2})
 	if err != nil {
@@ -113,7 +112,7 @@ func TestEachFailureCompensatesOnlySuccessfulChildren(t *testing.T) {
 		return Plan[[]int]{Result: Each(b, op, in), OnFailure: Compensate}
 	})
 	var undos atomic.Int32
-	binding := WithCompensation[int, int](Bind(op, func(c Call, in int) (int, error) {
+	binding := WithCompensation[int, int](op.Bind(func(c Call, in int) (int, error) {
 		if in == 2 {
 			return 0, Reject("no_capacity")
 		}
@@ -180,12 +179,12 @@ func TestNoCompensationBeforeAllStartedBranchesAreResolved(t *testing.T) {
 		NewService(
 			"workspace",
 
-			Bind(finish, func(Call, pair) (string, error) { t.Error("activated failed workspace"); return "", nil }),
+			finish.Bind(func(Call, pair) (string, error) { t.Error("activated failed workspace"); return "", nil }),
 		),
 		NewService(
 			"storage",
 			WithCompensation[string, string](
-				Bind(left, func(c Call, in string) (string, error) { return Effect(c, "create", adapter, in) }),
+				left.Bind(func(c Call, in string) (string, error) { return Effect(c, "create", adapter, in) }),
 
 				func(Call, Compensation[string, string]) (Unit, error) { undone.Add(1); return Unit{}, nil },
 			),
@@ -193,7 +192,7 @@ func TestNoCompensationBeforeAllStartedBranchesAreResolved(t *testing.T) {
 		NewService(
 			"search",
 			WithCompensation[string, string](
-				Bind(right, func(Call, string) (string, error) { return "", Reject("no_capacity") }),
+				right.Bind(func(Call, string) (string, error) { return "", Reject("no_capacity") }),
 				func(Call, Compensation[string, string]) (Unit, error) {
 					t.Error("undo of rejected creation")
 
@@ -231,7 +230,7 @@ func TestHandlerPanicParksRun(t *testing.T) {
 	svcs := basicServices(&notifications)
 	svcs[0] = NewService(
 		"banker",
-		Bind(testCharge, func(Call, testRequest) (testCharged, error) { panic("sensitive failure detail") }),
+		testCharge.Bind(func(Call, testRequest) (testCharged, error) { panic("sensitive failure detail") }),
 	)
 	c := newCluster(t, []Definition{w}, svcs...)
 	run := startTest(t, c, w)
@@ -270,8 +269,7 @@ func TestClosedAndZeroCallCannotExecuteEffect(t *testing.T) {
 	svcs := basicServices(&notification)
 	svcs[0] = NewService(
 		"banker",
-		Bind(
-			testCharge,
+		testCharge.Bind(
 
 			func(c Call, in testRequest) (testCharged, error) { held = c; return testCharged{"p", in.Amount}, nil },
 		),
@@ -298,7 +296,7 @@ func TestEarlySignalIsDurableAndConflictingDuplicateRejected(t *testing.T) {
 		[]Definition{w},
 		NewService(
 			"worker",
-			Bind(op, func(c Call, in string) (string, error) { return Await[string](c, "callback", time.Second) }),
+			op.Bind(func(c Call, in string) (string, error) { return Await[string](c, "callback", time.Second) }),
 		),
 	)
 	run, err := w.On(c.nodes[0]).ForTenant("t").Submit(context.Background(), "k", "input")
@@ -377,7 +375,7 @@ func TestPartialRejectedAndUnknownEffectsDoNotSettle(t *testing.T) {
 			return testCharged{}, Reject("declined")
 		},
 	}
-	svcs[0] = NewService("banker", Bind(testCharge, func(c Call, in testRequest) (testCharged, error) {
+	svcs[0] = NewService("banker", testCharge.Bind(func(c Call, in testRequest) (testCharged, error) {
 		_, _ = Effect(c, "first", unknown, in)
 		_, err := Effect(c, "second", rejectedEffect, in)
 
@@ -397,7 +395,7 @@ func TestNotifierCanResumeAfterMainSuccess(t *testing.T) {
 	var notifications atomic.Int32
 	var recovered atomic.Bool
 	svcs := basicServices(&notifications)
-	svcs[2] = NewService("notifier", Bind(testNotify, func(Call, testCompleted) (Unit, error) {
+	svcs[2] = NewService("notifier", testNotify.Bind(func(Call, testCompleted) (Unit, error) {
 		if !recovered.Load() {
 			return Unit{}, Attention("push_operator_needed")
 		}
@@ -445,7 +443,7 @@ func TestProviderIdempotencyWindowStopsUnsafeLateExecute(t *testing.T) {
 			return testCharged{}, Retry("safe_but_not_forever", time.Millisecond)
 		},
 	}
-	svcs[0] = NewService("banker", Bind(testCharge, func(c Call, in testRequest) (testCharged, error) {
+	svcs[0] = NewService("banker", testCharge.Bind(func(c Call, in testRequest) (testCharged, error) {
 		return (EffectClient[testRequest, testCharged]{Name: "provider", Adapter: provider, MaximumExecuteAge: time.Millisecond}).Do(
 			c,
 			in,
@@ -467,7 +465,7 @@ func TestIgnoredAwaitCannotReportSuccess(t *testing.T) {
 		"v1",
 		func(b *Builder, in Ref[string]) Plan[string] { return Plan[string]{Result: CallTask(b, op, in)} },
 	)
-	c := newCluster(t, []Definition{w}, NewService("worker", Bind(op, func(c Call, in string) (string, error) {
+	c := newCluster(t, []Definition{w}, NewService("worker", op.Bind(func(c Call, in string) (string, error) {
 		_, _ = Await[string](c, "callback", 20*time.Millisecond)
 
 		return "fake", nil
@@ -519,7 +517,7 @@ func TestCancellationFencesNewEffectsAndReconcilesPriorIntent(t *testing.T) {
 					return in, nil
 				},
 			}
-			svc := NewService("bank", Bind(charge, func(c Call, in int) (int, error) {
+			svc := NewService("bank", charge.Bind(func(c Call, in int) (int, error) {
 				if scenario == "before-retry" && c.Attempt() == 1 {
 					return 0, Retry("unavailable_before_intent", time.Millisecond)
 				}
@@ -531,7 +529,7 @@ func TestCancellationFencesNewEffectsAndReconcilesPriorIntent(t *testing.T) {
 				}
 
 				return Effect(c, "charge", adapter, in)
-			}), Bind(receipt, func(Call, int) (int, error) {
+			}), receipt.Bind(func(Call, int) (int, error) {
 				t.Error("started receipt after cancellation")
 
 				return 0, nil

@@ -230,7 +230,7 @@ func (t Transaction) Now() time.Time {
 }
 
 // Local commits the result of fn with its SQL writes. On replay it returns
-// the saved result for name. Use [BindAtomic] to include step completion in the commit.
+// the saved result for name. Use [Operation.BindAtomic] to include step completion in the commit.
 func Local[O any](c Call, name string, fn func(Transaction) (O, error)) (O, error) {
 	return managed(c, func() (O, error) {
 		var out O

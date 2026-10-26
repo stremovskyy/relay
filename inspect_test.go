@@ -187,7 +187,7 @@ func TestStatusIndexAndRestart(t *testing.T) {
 
 		return v.String()
 	}
-	c := newCluster(t, []Definition{w}, NewService("worker", Bind(op, func(_ Call, i int) (string, error) {
+	c := newCluster(t, []Definition{w}, NewService("worker", op.Bind(func(_ Call, i int) (string, error) {
 		return value(i), nil
 	})))
 	n := c.nodes[0]
@@ -288,7 +288,7 @@ func TestDiagnosticsUsesOnlyAllowlistedFields(t *testing.T) {
 		"v1",
 		func(b *Builder, in Ref[[]int]) Plan[[]int] { return Plan[[]int]{Result: Each(b, op, in)} },
 	)
-	c := newCluster(t, []Definition{w}, NewService("privateService", Bind(op, func(call Call, i int) (int, error) {
+	c := newCluster(t, []Definition{w}, NewService("privateService", op.Bind(func(call Call, i int) (int, error) {
 		if i == 1 && call.Attempt() == 1 {
 			return 0, Retry("customer-secret", 0)
 		}
@@ -374,8 +374,8 @@ func TestDiagnosticsAfterSuccessIndependent(t *testing.T) {
 	})
 	c := newCluster(t, []Definition{w}, NewService(
 		"worker",
-		Bind(main, func(_ Call, i int) (int, error) { return i, nil }),
-		Bind(notify, func(_ Call, i int) (int, error) { return 0, Attention("private-notifier") }),
+		main.Bind(func(_ Call, i int) (int, error) { return i, nil }),
+		notify.Bind(func(_ Call, i int) (int, error) { return 0, Attention("private-notifier") }),
 	))
 	r, err := w.On(c.nodes[0]).ForTenant("t").Submit(ctx, "notify", numberedItems(3))
 	if err != nil {

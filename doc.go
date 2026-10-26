@@ -2,7 +2,7 @@
 //
 // Use [NewOperation] to register a handler on a [Service]. [Func] adapts
 // a plain Go function. A handler that takes a [Call] can return an error.
-// For shared contracts, omit the handler and [Bind] it in the worker.
+// For shared contracts, omit the handler and call [Operation.Bind] in the worker.
 // Chain [Operation.ReadOnly] for operations without side effects.
 // Chain [Pipeline.Each] and [Pipeline.Then] with [Pipe], or use [Define] for
 // dependency graphs. [Pipeline.Build] checks the types between steps.
@@ -18,7 +18,7 @@
 // decides completion, cancellation and recovery.
 //
 // A handler may run again after a crash. Use [Effect] for provider calls
-// and [Local] or [BindAtomic] for SQL writes. Relay reuses saved results
+// and [Local] or [Operation.BindAtomic] for SQL writes. Relay reuses saved results
 // and calls [Adapter.Resolve] for uncertain provider outcomes. Direct I/O
 // in a handler can repeat on every attempt.
 package relay

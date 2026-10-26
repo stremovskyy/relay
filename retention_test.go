@@ -80,8 +80,8 @@ func TestPruneWaitsForAfterSuccess(t *testing.T) {
 		[]Definition{flow},
 		NewService(
 			"svc",
-			Bind(main, func(_ Call, i int) (int, error) { return i, nil }),
-			Bind(after, func(_ Call, i int) (int, error) { return 0, Attention("needs_review") }),
+			main.Bind(func(_ Call, i int) (int, error) { return i, nil }),
+			after.Bind(func(_ Call, i int) (int, error) { return 0, Attention("needs_review") }),
 		),
 	)
 	n := c.nodes[0]

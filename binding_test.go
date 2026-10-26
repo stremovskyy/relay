@@ -56,7 +56,7 @@ func TestNewOperationSharedContract(t *testing.T) {
 	service := NewService("math")
 	square := NewOperation[int, int](service, "square").Version("v2").ReadOnly()
 	flow := Pipe[int, int]("squares").Then(square).MustBuild()
-	worker := NewService("math", Bind(square, Func(func(n int) int { return n * n })))
+	worker := NewService("math", square.Bind(Func(func(n int) int { return n * n })))
 	node := newCluster(t, []Definition{flow}, worker).nodes[0]
 
 	if len(service.Bindings) != 0 || node.bindings["math/square@v2"] == nil {
@@ -99,6 +99,26 @@ func TestReadOnlyRejectsInvalidDeclarations(t *testing.T) {
 	}
 }
 
+func TestBindingMustMatchDeclaredMode(t *testing.T) {
+	service := NewService("storage")
+	cfg := newCluster(t, nil, service).nodes[0].cfg
+	lookup := NewOperation[int, int](service, "lookup")
+	save := NewOperation[int, int](service, "save").Atomic()
+
+	for name, binding := range map[string]Binding{
+		"nil handler":         lookup.Bind(nil),
+		"nil atomic handler":  save.BindAtomic(nil),
+		"unexpected atomic":   lookup.BindAtomic(func(_ Transaction, v int) (int, error) { return v, nil }),
+		"missing transaction": save.Bind(Func(func(v int) int { return v })),
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := NewNode(cfg, NewService("storage", binding)); err == nil {
+				t.Fatal("accepted invalid binding")
+			}
+		})
+	}
+}
+
 func TestBindingValidation(t *testing.T) {
 	failed := errors.New("handler failed")
 	handle := func(v bindingValue) (bindingValue, error) {
@@ -109,10 +129,11 @@ func TestBindingValidation(t *testing.T) {
 		return v - 2, nil
 	}
 
-	plain := Bind(NewOperation[bindingValue, bindingValue](NewService("svc"), "plain"),
-		func(_ Call, v bindingValue) (bindingValue, error) { return handle(v) })
-	atomic := BindAtomic(NewOperation[bindingValue, bindingValue](NewService("svc"), "atomic").Atomic(),
-		func(_ Transaction, v bindingValue) (bindingValue, error) { return handle(v) })
+	service := NewService("svc")
+	plain := NewOperation[bindingValue, bindingValue](service, "plain").
+		Bind(func(_ Call, v bindingValue) (bindingValue, error) { return handle(v) })
+	atomic := NewOperation[bindingValue, bindingValue](service, "atomic").Atomic().
+		BindAtomic(func(_ Transaction, v bindingValue) (bindingValue, error) { return handle(v) })
 
 	for name, invoke := range map[string]func(json.RawMessage) (json.RawMessage, error){
 		"plain":  func(raw json.RawMessage) (json.RawMessage, error) { return plain.execute(Call{}, raw) },
