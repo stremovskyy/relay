@@ -100,7 +100,7 @@ func TestAtomicPublicationSharesWorkflowCommit(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	op := Op[string, string]("publisher", "publish", "v1", Atomic())
+	op := NewOperation[string, string](NewService("publisher"), "publish").Atomic()
 	w := MustDefine(
 		"publication",
 		"v1",
@@ -173,7 +173,7 @@ func TestSubmitAtomicRollsBackAndDoesNotPrepareIdempotentRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	op := Op[string, string]("one", "work", "v1").ReadOnly()
+	op := NewOperation[string, string](NewService("one"), "work").ReadOnly()
 	w := MustDefine(
 		"atomic-start",
 		"v1",
@@ -249,7 +249,7 @@ func TestAtomicHandlerIgnoredManagedFailureRollsBack(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	op := Op[string, string]("publisher", "publish", "v1", Atomic())
+	op := NewOperation[string, string](NewService("publisher"), "publish").Atomic()
 	w := MustDefine(
 		"atomic-guard",
 		"v1",
@@ -329,7 +329,7 @@ func TestSubmitAtomicIgnoredManagedErrorRollsBack(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	op := Op[string, string]("starter", "work", "v1").ReadOnly()
+	op := NewOperation[string, string](NewService("starter"), "work").ReadOnly()
 	flow := MustDefine("atomic-accept", "v1", func(b *Builder, in Ref[string]) Plan[string] {
 		return Plan[string]{Result: CallTask(b, op, in)}
 	})
@@ -468,17 +468,17 @@ func TestStopAfterClaimPreventsNewSQLWork(t *testing.T) {
 
 				return in, err
 			}
-			op := Op[int, int]("svc", "write", "v1")
+			op := NewOperation[int, int](NewService("svc"), "write")
 			binding := Bind(op, func(c Call, in int) (int, error) {
 				return Local(c, "write", func(tx Transaction) (int, error) { return write(tx, in) })
 			})
 
 			if mode == "atomic" {
-				op = Op[int, int]("svc", "write", "v1", Atomic())
+				op = NewOperation[int, int](NewService("svc"), "write").Atomic()
 				binding = BindAtomic(op, write)
 			}
 
-			done := Op[int, int]("svc", "done", "v1")
+			done := NewOperation[int, int](NewService("svc"), "done")
 			w := MustDefine("cancel", "v1", func(b *Builder, in Ref[int]) Plan[int] {
 				return Plan[int]{Result: CallTask(b, done, CallTask(b, op, in))}
 			})
@@ -518,7 +518,7 @@ func TestStopAfterClaimPreventsNewSQLWork(t *testing.T) {
 func TestLocalReplayAndTypeConflict(t *testing.T) {
 	ctx := context.Background()
 	_, journal := sqlDatabase(t)
-	op := Op[int, int]("worker", "save", "v1")
+	op := NewOperation[int, int](NewService("worker"), "save")
 	w := MustDefine("checkpoint", "v1", func(b *Builder, in Ref[int]) Plan[int] {
 		return Plan[int]{Result: CallTask(b, op, in)}
 	})

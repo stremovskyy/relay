@@ -18,8 +18,8 @@ func (v bindingValue) Validate() error {
 
 func TestNewOperation(t *testing.T) {
 	service := NewService("math")
-	square := NewOperation(service, "square", func(n int) int { return n * n })
-	want := Op[int, int]("math", "square", "v1").definition()
+	square := NewOperation(service, "square", Func(func(n int) int { return n * n }))
+	want := NewOperation[int, int](service, "square").definition()
 
 	if square.definition() != want || len(service.Bindings) != 1 || *service.Bindings[0].spec != want {
 		t.Fatalf("unexpected declaration or binding: %+v", square.definition())
@@ -30,17 +30,47 @@ func TestNewOperation(t *testing.T) {
 	if err != nil || string(result) != "25" {
 		t.Fatalf("square: %s, %v", result, err)
 	}
+}
 
-	NewOperation[int, int](service, "missing", nil).ReadOnly()
+func TestNewOperationRejectsInvalidHandlers(t *testing.T) {
+	cfg := newCluster(t, nil, NewService("math")).nodes[0].cfg
+	square := Func(func(n int) int { return n * n })
 
-	if service.Bindings[1].invalid == "" {
-		t.Fatal("nil handler accepted")
+	for name, handlers := range map[string][]func(Call, int) (int, error){
+		"nil":       {nil},
+		"nil func":  {Func[int, int](nil)},
+		"duplicate": {square, square},
+	} {
+		t.Run(name, func(t *testing.T) {
+			service := NewService("math")
+			NewOperation(service, "square", handlers...).ReadOnly()
+
+			if _, err := NewNode(cfg, service); err == nil {
+				t.Fatal("accepted invalid handlers")
+			}
+		})
+	}
+}
+
+func TestNewOperationSharedContract(t *testing.T) {
+	service := NewService("math")
+	square := NewOperation[int, int](service, "square").Version("v2").ReadOnly()
+	flow := Pipe[int, int]("squares").Then(square).MustBuild()
+	worker := NewService("math", Bind(square, Func(func(n int) int { return n * n })))
+	node := newCluster(t, []Definition{flow}, worker).nodes[0]
+
+	if len(service.Bindings) != 0 || node.bindings["math/square@v2"] == nil {
+		t.Fatal("only the worker should register the implementation")
+	}
+
+	if _, err := NewNode(node.cfg, service); err == nil {
+		t.Fatal("accepted a missing local handler")
 	}
 }
 
 func TestReadOnlyChangesOnlyFutureWorkflowsAndNodes(t *testing.T) {
 	service := NewService("math")
-	square := NewOperation(service, "square", func(n int) int { return n * n })
+	square := NewOperation(service, "square", Func(func(n int) int { return n * n }))
 	plain := Pipe[int, int]("square").Then(square).MustBuild()
 	first := newCluster(t, []Definition{plain}, service).nodes[0]
 
@@ -59,8 +89,8 @@ func TestReadOnlyChangesOnlyFutureWorkflowsAndNodes(t *testing.T) {
 }
 
 func TestReadOnlyRejectsInvalidDeclarations(t *testing.T) {
-	missing := NewOperation(nil, "missing", func(n int) int { return n }).ReadOnly()
-	reversible := Op[int, int]("math", "square", "v1", Reversible()).ReadOnly()
+	missing := NewOperation(nil, "missing", Func(func(n int) int { return n })).ReadOnly()
+	reversible := NewOperation[int, int](NewService("math"), "square").Reversible().ReadOnly()
 
 	for _, op := range []Operation[int, int]{missing, reversible} {
 		if _, err := Pipe[int, int]("test").Then(op).Build(); !errors.Is(err, ErrInvalidPlan) {
@@ -79,9 +109,9 @@ func TestBindingValidation(t *testing.T) {
 		return v - 2, nil
 	}
 
-	plain := Bind(Op[bindingValue, bindingValue]("svc", "plain", "v1"),
+	plain := Bind(NewOperation[bindingValue, bindingValue](NewService("svc"), "plain"),
 		func(_ Call, v bindingValue) (bindingValue, error) { return handle(v) })
-	atomic := BindAtomic(Op[bindingValue, bindingValue]("svc", "atomic", "v1", Atomic()),
+	atomic := BindAtomic(NewOperation[bindingValue, bindingValue](NewService("svc"), "atomic").Atomic(),
 		func(_ Transaction, v bindingValue) (bindingValue, error) { return handle(v) })
 
 	for name, invoke := range map[string]func(json.RawMessage) (json.RawMessage, error){

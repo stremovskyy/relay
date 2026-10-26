@@ -17,15 +17,14 @@ type RetryPolicy struct {
 }
 
 // WithRetry records the policy in the workflow plan. Changes require a new plan version.
-func WithRetry(policy RetryPolicy) OperationOption {
-	return func(s *OperationSpec) {
+func (op Operation[I, O]) WithRetry(policy RetryPolicy) Operation[I, O] {
+	return op.configure(func(s *OperationSpec) {
 		s.Retry = nil
 
 		if policy != (RetryPolicy{}) {
-			p := policy
-			s.Retry = &p
+			s.Retry = &policy
 		}
-	}
+	})
 }
 
 func (p RetryPolicy) valid() bool {

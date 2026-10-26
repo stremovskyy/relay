@@ -9,10 +9,10 @@ import (
 
 func TestRetryPolicyFollowsAcceptedPlan(t *testing.T) {
 	ctx := context.Background()
-	plain := Op[int, int]("worker", "deliver", "v1")
-	custom := Op[int, int]("worker", "deliver", "v1", WithRetry(RetryPolicy{
+	plain := NewOperation[int, int](NewService("worker"), "deliver")
+	custom := NewOperation[int, int](NewService("worker"), "deliver").WithRetry(RetryPolicy{
 		MaxAttempts: 3, MinDelay: time.Second, MaxDelay: time.Hour,
-	}))
+	})
 	define := func(version string, op Operation[int, int]) Workflow[int, int] {
 		return MustDefine("delivery", version, func(b *Builder, in Ref[int]) Plan[int] {
 			return Plan[int]{Result: CallTask(b, op, in)}
@@ -25,7 +25,7 @@ func TestRetryPolicyFollowsAcceptedPlan(t *testing.T) {
 		t.Fatal("retry policy missing from manifest hash")
 	}
 
-	empty := Op[int, int]("worker", "deliver", "v1", WithRetry(RetryPolicy{}))
+	empty := NewOperation[int, int](NewService("worker"), "deliver").WithRetry(RetryPolicy{})
 
 	if old.Definition().Hash != define("v1", empty).Definition().Hash {
 		t.Fatal("empty override changed the manifest")
@@ -105,7 +105,7 @@ func TestRetryPolicyValidation(t *testing.T) {
 	for _, p := range []RetryPolicy{
 		{MaxAttempts: -1}, {MinDelay: -1}, {MaxDelay: -1}, {MinDelay: time.Hour, MaxDelay: time.Second},
 	} {
-		op := Op[int, int]("worker", "send", "v1", WithRetry(p))
+		op := NewOperation[int, int](NewService("worker"), "send").WithRetry(p)
 		_, err := Define("delivery", "v1", func(b *Builder, in Ref[int]) Plan[int] {
 			return Plan[int]{Result: CallTask(b, op, in)}
 		})
@@ -116,7 +116,7 @@ func TestRetryPolicyValidation(t *testing.T) {
 	}
 
 	c := newCluster(t, nil, NewService("worker"))
-	op := Op[int, int]("worker", "send", "v1", WithRetry(RetryPolicy{MinDelay: time.Minute}))
+	op := NewOperation[int, int](NewService("worker"), "send").WithRetry(RetryPolicy{MinDelay: time.Minute})
 	flow := MustDefine("delivery", "v1", func(b *Builder, in Ref[int]) Plan[int] {
 		return Plan[int]{Result: CallTask(b, op, in)}
 	})

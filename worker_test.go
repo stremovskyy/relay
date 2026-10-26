@@ -114,7 +114,7 @@ func TestShutdownDrainsClaimedHandlersOnly(t *testing.T) {
 
 func TestWorkerSkipsOtherPlansAcrossFullPage(t *testing.T) {
 	ctx := context.Background()
-	op := Op[int, int]("svc", "work", "v1").ReadOnly()
+	op := NewOperation[int, int](NewService("svc"), "work").ReadOnly()
 	flow := func(v string) Workflow[int, int] {
 		return MustDefine(
 			"job",
@@ -189,13 +189,13 @@ func TestWorkerSkipsOtherPlansAcrossFullPage(t *testing.T) {
 }
 
 func TestPlanAttemptTimeoutOverridesWorker(t *testing.T) {
-	op := Op[int, int]("svc", "work", "v1", WithAttemptTimeout(15*time.Millisecond))
+	op := NewOperation[int, int](NewService("svc"), "work").WithAttemptTimeout(15 * time.Millisecond)
 	w := MustDefine(
 		"deadline",
 		"v1",
 		func(b *Builder, i Ref[int]) Plan[int] { return Plan[int]{Result: CallTask(b, op, i)} },
 	)
-	plain := Op[int, int]("svc", "work", "v1")
+	plain := NewOperation[int, int](NewService("svc"), "work")
 	c := newCluster(t, []Definition{w}, NewService("svc", Bind(plain, func(call Call, i int) (int, error) {
 		deadline, ok := call.Context().Deadline()
 

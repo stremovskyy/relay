@@ -68,8 +68,8 @@ func TestPruneKeepsIdentityAndDropsPages(t *testing.T) {
 
 func TestPruneWaitsForAfterSuccess(t *testing.T) {
 	ctx := context.Background()
-	main := Op[int, int]("svc", "primary", "v1")
-	after := Op[int, int]("svc", "notify", "v1")
+	main := NewOperation[int, int](NewService("svc"), "primary")
+	after := NewOperation[int, int](NewService("svc"), "notify")
 	flow := MustDefine("notify", "v1", func(b *Builder, i Ref[int]) Plan[int] {
 		result := CallTask(b, main, i)
 

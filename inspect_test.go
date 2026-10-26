@@ -172,7 +172,7 @@ func TestInspectionPageAcrossWindowsAndRevisions(t *testing.T) {
 
 func TestStatusIndexAndRestart(t *testing.T) {
 	ctx := context.Background()
-	op := Op[int, string]("worker", "output", "v1").ReadOnly()
+	op := NewOperation[int, string](NewService("worker"), "output").ReadOnly()
 	w := MustDefine("result", "v1", func(b *Builder, in Ref[[]int]) Plan[[]string] {
 		return Plan[[]string]{Result: Each(b, op, in)}
 	})
@@ -282,7 +282,7 @@ func TestStatusIndexAndRestart(t *testing.T) {
 
 func TestDiagnosticsUsesOnlyAllowlistedFields(t *testing.T) {
 	ctx := context.Background()
-	op := Op[int, int]("privateService", "privateOperation", "v1").ReadOnly()
+	op := NewOperation[int, int](NewService("privateService"), "privateOperation").ReadOnly()
 	w := MustDefine(
 		"privatePlan",
 		"v1",
@@ -365,8 +365,8 @@ func TestDiagnosticsUsesOnlyAllowlistedFields(t *testing.T) {
 
 func TestDiagnosticsAfterSuccessIndependent(t *testing.T) {
 	ctx := context.Background()
-	main := Op[int, int]("worker", "main", "v1").ReadOnly()
-	notify := Op[int, int]("worker", "notify", "v1").ReadOnly()
+	main := NewOperation[int, int](NewService("worker"), "main").ReadOnly()
+	notify := NewOperation[int, int](NewService("worker"), "notify").ReadOnly()
 	w := MustDefine("notify", "v1", func(b *Builder, in Ref[[]int]) Plan[[]int] {
 		result := Each(b, main, in)
 

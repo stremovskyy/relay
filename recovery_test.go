@@ -76,7 +76,7 @@ func TestLostJournalAfterExternalCommitRecoversOnNewReplica(t *testing.T) {
 }
 
 func TestEachProducesOrderedResultsAndCompletesJoin(t *testing.T) {
-	op := Op[int, int]("worker", "double", "v1").ReadOnly()
+	op := NewOperation[int, int](NewService("worker"), "double").ReadOnly()
 	w := MustDefine(
 		"each",
 		"v1",
@@ -108,7 +108,7 @@ func TestEachProducesOrderedResultsAndCompletesJoin(t *testing.T) {
 }
 
 func TestEachFailureCompensatesOnlySuccessfulChildren(t *testing.T) {
-	op := Op[int, int]("worker", "allocate", "v1", Reversible())
+	op := NewOperation[int, int](NewService("worker"), "allocate").Reversible()
 	w := MustDefine("each-recovery", "v1", func(b *Builder, in Ref[[]int]) Plan[[]int] {
 		return Plan[[]int]{Result: Each(b, op, in), OnFailure: Compensate}
 	})
@@ -151,9 +151,9 @@ type pair struct {
 }
 
 func TestNoCompensationBeforeAllStartedBranchesAreResolved(t *testing.T) {
-	left := Op[string, string]("storage", "create", "v1", Reversible())
-	right := Op[string, string]("search", "create", "v1", Reversible())
-	finish := Op[pair, string]("workspace", "activate", "v1").ReadOnly()
+	left := NewOperation[string, string](NewService("storage"), "create").Reversible()
+	right := NewOperation[string, string](NewService("search"), "create").Reversible()
+	finish := NewOperation[pair, string](NewService("workspace"), "activate").ReadOnly()
 	w := MustDefine("workspace", "v1", func(b *Builder, in Ref[string]) Plan[string] {
 		l := CallTask(b, left, in)
 		r := CallTask(b, right, in)
@@ -287,7 +287,7 @@ func TestClosedAndZeroCallCannotExecuteEffect(t *testing.T) {
 }
 
 func TestEarlySignalIsDurableAndConflictingDuplicateRejected(t *testing.T) {
-	op := Op[string, string]("worker", "wait", "v1").ReadOnly()
+	op := NewOperation[string, string](NewService("worker"), "wait").ReadOnly()
 	w := MustDefine(
 		"signal",
 		"v1",
@@ -461,7 +461,7 @@ func TestProviderIdempotencyWindowStopsUnsafeLateExecute(t *testing.T) {
 }
 
 func TestIgnoredAwaitCannotReportSuccess(t *testing.T) {
-	op := Op[string, string]("worker", "wait", "v1").ReadOnly()
+	op := NewOperation[string, string](NewService("worker"), "wait").ReadOnly()
 	w := MustDefine(
 		"signal-gate",
 		"v1",
@@ -487,8 +487,8 @@ func TestIgnoredAwaitCannotReportSuccess(t *testing.T) {
 
 func TestCancellationFencesNewEffectsAndReconcilesPriorIntent(t *testing.T) {
 	ctx := context.Background()
-	charge := Op[int, int]("bank", "charge", "v1")
-	receipt := Op[int, int]("bank", "receipt", "v1")
+	charge := NewOperation[int, int](NewService("bank"), "charge")
+	receipt := NewOperation[int, int](NewService("bank"), "receipt")
 	w := MustDefine("pay", "v1", func(b *Builder, in Ref[int]) Plan[int] {
 		return Plan[int]{Result: CallTask(b, receipt, CallTask(b, charge, in))}
 	})

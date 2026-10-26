@@ -15,12 +15,12 @@ func TestQuickstart(t *testing.T) {
 	numbers := []int{3, 4}
 	var squareCalls atomic.Int32
 	service := relay.NewService("math")
-	square := relay.NewOperation(service, "square", func(n int) int {
+	square := relay.NewOperation(service, "square", relay.Func(func(n int) int {
 		squareCalls.Add(1)
 
 		return n * n
-	}).ReadOnly()
-	sum := relay.Handle(service, "sum", func(call relay.Call, squares []int) (int, error) {
+	})).ReadOnly()
+	sum := relay.NewOperation(service, "sum", func(call relay.Call, squares []int) (int, error) {
 		if call.Attempt() == 1 {
 			t.Logf("square %v -> %v", numbers, squares)
 			t.Log("sum failed, retrying only sum")

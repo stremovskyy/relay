@@ -31,6 +31,7 @@ func TestGeneratesTypedBindingsAndPlan(t *testing.T) {
 	for _, part := range []string{
 		"BindStorage(server Storage) *relay.Service",
 		"type CreatePlan struct",
+		`relay.NewOperation[Request, Ready](relay.NewService("storage"), "allocate").Reversible()`,
 		"WithCompensation[Request, Ready]",
 		"func (p StoragePlan) Allocate(arg0 relay.Ref[Request]) relay.Ref[Ready]",
 		"return relay.CallTask(p.builder, StorageAllocateOperation, arg0)",
@@ -102,7 +103,7 @@ var root = p.Clean(".")
 
 	for _, part := range []string{
 		`clock "time"`,
-		`StorageLookupOperation = relay.Op[string, clock.Time]("storage", "lookup", "v2").ReadOnly()`,
+		`StorageLookupOperation = relay.NewOperation[string, clock.Time](relay.NewService("storage"), "lookup").Version("v2").ReadOnly()`,
 		"relay.Bind(StorageLookupOperation, server.Lookup)",
 	} {
 		if !strings.Contains(s, part) {

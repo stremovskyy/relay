@@ -22,18 +22,20 @@ func writeService(b *bytes.Buffer, svc service, withPlan bool) {
 			b.WriteString("}\n\n")
 		}
 
-		fmt.Fprintf(b, "var %s%sOperation = relay.Op[%s, %s](%q, %q, %q",
-			svc.Name, m.Name, m.Input, m.Output, svc.ID, m.Operation, m.Version)
+		fmt.Fprintf(b, "var %s%sOperation = relay.NewOperation[%s, %s](relay.NewService(%q), %q)",
+			svc.Name, m.Name, m.Input, m.Output, svc.ID, m.Operation)
+
+		if m.Version != "" {
+			fmt.Fprintf(b, ".Version(%q)", m.Version)
+		}
 
 		if m.Atomic {
-			b.WriteString(", relay.Atomic()")
+			b.WriteString(".Atomic()")
 		}
 
 		if m.Undo != "" {
-			b.WriteString(", relay.Reversible()")
+			b.WriteString(".Reversible()")
 		}
-
-		b.WriteByte(')')
 
 		if m.ReadOnly {
 			b.WriteString(".ReadOnly()")

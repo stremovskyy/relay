@@ -293,8 +293,8 @@ func parseMethod(fset *token.FileSet, f *ast.Field, undo string) (method, error)
 
 	m := method{
 		Name: name, Args: args[1:], Input: args[1].Type, Output: results[0].Type,
-		Operation: firstCase(name, unicode.ToLower), Version: "v1",
-		Atomic: args[0].Type == "relay.Transaction", Undo: undo,
+		Operation: firstCase(name, unicode.ToLower),
+		Atomic:    args[0].Type == "relay.Transaction", Undo: undo,
 	}
 
 	if op := annotation(f.Doc, "op"); op != nil {

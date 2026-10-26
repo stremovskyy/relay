@@ -29,9 +29,9 @@ type testCompleted struct {
 }
 
 var (
-	testCharge  = Op[testRequest, testCharged]("banker", "charge", "v1")
-	testReceipt = Op[testCharged, testCompleted]("receipts", "register", "v1")
-	testNotify  = Op[testCompleted, Unit]("notifier", "send", "v1")
+	testCharge  = NewOperation[testRequest, testCharged](NewService("banker"), "charge")
+	testReceipt = NewOperation[testCharged, testCompleted](NewService("receipts"), "register")
+	testNotify  = NewOperation[testCompleted, Unit](NewService("notifier"), "send")
 )
 
 func paymentWorkflow() Workflow[testRequest, testCompleted] {
@@ -452,7 +452,7 @@ func TestCancelBeforeAnyWorkQuiescesEveryParticipant(t *testing.T) {
 
 func TestEffectReplayDoesNotRewriteJournal(t *testing.T) {
 	ctx := context.Background()
-	op := Op[int, int]("worker", "submit", "v1")
+	op := NewOperation[int, int](NewService("worker"), "submit")
 	w := MustDefine("replay", "v1", func(b *Builder, in Ref[int]) Plan[int] {
 		return Plan[int]{Result: CallTask(b, op, in)}
 	})

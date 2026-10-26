@@ -102,21 +102,43 @@ func schemaName(t reflect.Type) string {
 	}
 }
 
-// Op declares an operation. Define checks the identity when building the plan.
-func Op[I, O any](service, name, version string, options ...OperationOption) Operation[I, O] {
-	s := OperationSpec{
-		Service:    service,
+// NewOperation declares a v1 operation. Supply one handler to register it on
+// service, or omit the handler and use [Bind] or [BindAtomic] in the worker.
+// [Func] adapts a plain Go function to the handler signature.
+func NewOperation[I, O any](service *Service, name string, handler ...func(Call, I) (O, error)) Operation[I, O] {
+	if service == nil {
+		return Operation[I, O]{}
+	}
+
+	if len(handler) > 1 {
+		service.invalid = "multiple handlers for operation " + name
+
+		return Operation[I, O]{}
+	}
+
+	op := Operation[I, O]{spec: &OperationSpec{
+		Service:    service.Name,
 		Name:       name,
-		Version:    version,
+		Version:    defaultContractVersion,
 		InputType:  typeName[I](),
 		OutputType: typeName[O](),
+	}}
+
+	if len(handler) == 1 {
+		service.Bindings = append(service.Bindings, Bind(op, handler[0]))
 	}
 
-	for _, option := range options {
-		option(&s)
+	return op
+}
+
+// Func adapts a plain function for [NewOperation]. It does not register a
+// handler or mark the operation read-only.
+func Func[I, O any](fn func(I) O) func(Call, I) (O, error) {
+	if fn == nil {
+		return nil
 	}
 
-	return Operation[I, O]{spec: &s}
+	return func(_ Call, input I) (O, error) { return fn(input), nil }
 }
 
 func (op Operation[I, O]) definition() OperationSpec {
@@ -127,35 +149,39 @@ func (op Operation[I, O]) definition() OperationSpec {
 	return *op.spec
 }
 
-// ReadOnly declares that the operation has no mutable business effects.
-// Relay can batch read-only collection items and omit them from recovery.
-// Call it during setup, before building workflows or creating nodes.
-func (op Operation[I, O]) ReadOnly() Operation[I, O] {
+func (op Operation[I, O]) configure(set func(*OperationSpec)) Operation[I, O] {
 	if op.spec != nil {
-		op.spec.ReadOnly = true
+		set(op.spec)
 	}
 
 	return op
 }
 
-// OperationOption configures an operation at declaration time.
-type OperationOption func(*OperationSpec)
-
-// WithVersion overrides the operation version for [NewOperation] or [Handle].
-func WithVersion(version string) OperationOption {
-	return func(s *OperationSpec) { s.Version = version }
+// Version sets the operation version independently of the workflow version.
+func (op Operation[I, O]) Version(version string) Operation[I, O] {
+	return op.configure(func(s *OperationSpec) { s.Version = version })
 }
 
-// WithAttemptTimeout sets a plan-specific handler deadline. Zero uses Config.AttemptTimeout.
-func WithAttemptTimeout(timeout time.Duration) OperationOption {
-	return func(s *OperationSpec) { s.AttemptTimeout = timeout }
+// ReadOnly declares that the operation has no mutable business effects.
+// Relay can batch read-only collection items and omit them from recovery.
+func (op Operation[I, O]) ReadOnly() Operation[I, O] {
+	return op.configure(func(s *OperationSpec) { s.ReadOnly = true })
+}
+
+// WithAttemptTimeout sets a handler deadline. Zero uses Config.AttemptTimeout.
+func (op Operation[I, O]) WithAttemptTimeout(timeout time.Duration) Operation[I, O] {
+	return op.configure(func(s *OperationSpec) { s.AttemptTimeout = timeout })
 }
 
 // Reversible requires a matching compensation handler.
-func Reversible() OperationOption { return func(s *OperationSpec) { s.Reversible = true } }
+func (op Operation[I, O]) Reversible() Operation[I, O] {
+	return op.configure(func(s *OperationSpec) { s.Reversible = true })
+}
 
-// Atomic requires a handler bound with BindAtomic.
-func Atomic() OperationOption { return func(s *OperationSpec) { s.Atomic = true } }
+// Atomic requires a handler bound with [BindAtomic].
+func (op Operation[I, O]) Atomic() Operation[I, O] {
+	return op.configure(func(s *OperationSpec) { s.Atomic = true })
+}
 
 // Compensation carries the original input and confirmed output to an undo handler.
 type Compensation[I, O any] struct {
@@ -284,37 +310,6 @@ type Service struct {
 // NewService creates a service for registering handlers before [NewNode].
 func NewService(name string, bindings ...Binding) *Service {
 	return &Service{Name: name, Bindings: bindings}
-}
-
-// Handle registers a handler on service during setup. It defaults to v1.
-// Use Op and Bind separately when the contract is shared with another service.
-func Handle[I, O any](
-	service *Service,
-	name string,
-	fn func(Call, I) (O, error),
-	options ...OperationOption,
-) Operation[I, O] {
-	if service == nil {
-		return Operation[I, O]{}
-	}
-
-	op := Op[I, O](service.Name, name, defaultContractVersion, options...)
-	service.Bindings = append(service.Bindings, Bind(op, fn))
-
-	return op
-}
-
-// NewOperation registers a plain Go function on service. It defaults to v1.
-// Use [Operation.ReadOnly] for computations without side effects.
-// Use [Handle] for managed effects, errors or retries.
-func NewOperation[I, O any](service *Service, name string, fn func(I) O, options ...OperationOption) Operation[I, O] {
-	var handler func(Call, I) (O, error)
-
-	if fn != nil {
-		handler = func(_ Call, input I) (O, error) { return fn(input), nil }
-	}
-
-	return Handle(service, name, handler, options...)
 }
 
 // BindService is used by generated bindings to validate an implementation

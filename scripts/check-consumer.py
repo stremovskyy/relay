@@ -102,6 +102,8 @@ import "{MODULE}"
 type Math interface {{
     //relay:readonly
     Square(relay.Call, int) (int, error)
+    //relay:op save v2
+    Save(relay.Transaction, int) (relay.Unit, error)
 }}
 """)
     generator = work / 'bin/relaygen'

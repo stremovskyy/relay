@@ -28,8 +28,8 @@ and connects them in one workflow.
 
 ```go
 mathService := relay.NewService("math")
-square := relay.NewOperation(mathService, "square", squareNumberHandler).ReadOnly()
-sum := relay.NewOperation(mathService, "sum", addNumbersHandler).ReadOnly()
+square := relay.NewOperation(mathService, "square", relay.Func(squareNumberHandler)).ReadOnly()
+sum := relay.NewOperation(mathService, "sum", relay.Func(addNumbersHandler)).ReadOnly()
 
 sumOfSquares := relay.Pipe[[]int, int]("sum-of-squares").
     Each(square).
@@ -37,6 +37,7 @@ sumOfSquares := relay.Pipe[[]int, int]("sum-of-squares").
     MustBuild()
 ```
 
+`relay.Func` adapts each ordinary Go function to the Relay handler signature.
 `.ReadOnly()` tells Relay that both functions are safe to repeat without
 changing business data. Relay can then process several squares in one batch.
 
@@ -63,10 +64,10 @@ go mod edit -replace github.com/stremovskyy/relay=../relay
 go get github.com/stremovskyy/relay
 ```
 
-Import `github.com/stremovskyy/relay`. Use `relay.Handle` for handlers that
-take a `relay.Call` and return a result and an error. If several services
-share a contract, declare the operation with `relay.Op` and attach its
-implementation with `relay.Bind` in the worker.
+Import `github.com/stremovskyy/relay`. If a handler takes a `relay.Call` and
+returns a result and an error, pass it directly to `relay.NewOperation`.
+For a [shared contract](docs/API.md#contracts), specify the input and output
+types, omit the handler and attach it with `relay.Bind` in the worker.
 Create the worker with `relay.NewNode` and process requests with
 `node.Serve(ctx)`. Configure [signing keys](docs/SECURITY.md) and a journal.
 [MySQL or PostgreSQL](docs/ADAPTERS.md#sql-transport) can also deliver work

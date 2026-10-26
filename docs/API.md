@@ -16,33 +16,49 @@ The [sum of squares example](../examples/quickstart/main.go) uses `import "githu
 
 ## Contracts
 
-`relay.NewService(name)` returns a `*relay.Service`. Pass it directly to
-`relay.NewOperation` or `relay.Handle` to register a handler and get a typed operation
-for your plan. Finish registration before passing the same service to `relay.NewNode`.
-
-| Helper | Handler | Use |
-|---|---|---|
-| `relay.NewOperation(service, name, fn, options...)` | `func(I) O` | Register a plain Go function. |
-| `relay.Handle(service, name, fn, options...)` | `func(relay.Call, I) (O, error)` | Access the call context, return errors or request a retry. |
-
-Relay assumes that an operation can have side effects. Chain `.ReadOnly()`
-on `NewOperation`, `Handle` or `Op` only if the handler has none. Relay can
-batch read-only `Each` items and skip them during compensation.
-For external writes, use `Handle` with [managed effects](EFFECTS.md).
+Use `relay.NewOperation` to declare a typed operation. Pass one handler to
+register it on the service. Go infers the input and output types.
 
 ```go
-square := relay.NewOperation(mathService, "square", squareNumberHandler).ReadOnly()
+mathService := relay.NewService("math")
+square := relay.NewOperation(mathService, "square", relay.Func(squareNumberHandler)).ReadOnly()
+sum := relay.NewOperation(mathService, "sum", sumHandler).ReadOnly()
 ```
 
-Finish configuring an operation before building plans or creating nodes.
+- `relay.Func` adapts a plain `func(I) O`, as in the [Quickstart](../examples/quickstart/main.go).
+- Pass a `func(relay.Call, I) (O, error)` directly. The [retry example](../quickstart_test.go)
+  uses this signature to retry only the addition. Use `relay.Call` for
+  [managed effects](EFFECTS.md).
+
+Chain `.ReadOnly()` only for operations without side effects. Relay can batch
+read-only `Each` items and skip them during compensation. The default operation
+version is `v1`. Chain `.Version("v2")` to change it independently of the workflow.
+
+### Shared contracts
+
+If the caller and worker live in different packages, declare the operation
+without a handler. Specify the types explicitly so both sides use the same
+contract.
+
+```go
+// Package contracts
+var payments = relay.NewService("payments")
+var Charge = relay.NewOperation[Request, Receipt](payments, "charge")
+```
+
+The worker supplies the implementation when it starts.
+
+```go
+payments := relay.NewService("payments", relay.Bind(contracts.Charge, chargeHandler))
+```
+
+Omitting the handler leaves the contract unbound. Passing a nil handler or
+more than one handler fails validation in `NewNode`. For a local SQL transaction,
+declare the operation with `.Atomic()` and use [`relay.BindAtomic`](LOCAL_SQL.md#atomic-publication).
+
+Finish configuring operations before building plans or creating nodes.
 Copies of an operation share the same declaration. Built workflows and
 nodes keep their own settings.
-
-Both registration helpers default to `v1`. To version one operation independently, pass
-`relay.WithVersion("v2")` after the handler.
-
-For shared contracts, declare `relay.Op[I, O]` with an explicit version in a
-common package. The worker attaches the implementation with `relay.Bind` or [`relay.BindAtomic`](LOCAL_SQL.md#atomic-publication).
 
 ### Optional code generation
 
@@ -214,14 +230,14 @@ out of a rechecking step.
 A delivery that needs a long backoff can use its own policy.
 
 ```go
-deliver := relay.Op[Event, Receipt]("delivery", "send", "v1",
-    relay.WithAttemptTimeout(35*time.Second),
-    relay.WithRetry(relay.RetryPolicy{
+delivery := relay.NewService("delivery")
+deliver := relay.NewOperation(delivery, "send", sendHandler).
+    WithAttemptTimeout(35 * time.Second).
+    WithRetry(relay.RetryPolicy{
         MaxAttempts: 700,
         MinDelay:    time.Second,
         MaxDelay:    time.Hour,
-    }),
-)
+    })
 ```
 
 Each invocation gets up to 35 seconds, including work done by adapters.

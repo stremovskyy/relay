@@ -13,7 +13,7 @@ import (
 )
 
 func TestIgnoredEffectInputConflictCannotSucceed(t *testing.T) {
-	op := Op[int, int]("worker", "charge", "v1")
+	op := NewOperation[int, int](NewService("worker"), "charge")
 	w := MustDefine(
 		"guard",
 		"v1",
@@ -50,7 +50,7 @@ func TestIgnoredEffectInputConflictCannotSucceed(t *testing.T) {
 }
 
 func TestIgnoredLocalFailureCannotSucceed(t *testing.T) {
-	op := Op[int, int]("worker", "local", "v1")
+	op := NewOperation[int, int](NewService("worker"), "local")
 	w := MustDefine(
 		"guard-local",
 		"v1",
@@ -83,7 +83,7 @@ func TestIgnoredLocalFailureCannotSucceed(t *testing.T) {
 }
 
 func TestIgnoredInvalidEarlySignalCannotSucceed(t *testing.T) {
-	op := Op[int, int]("worker", "wait", "v1").ReadOnly()
+	op := NewOperation[int, int](NewService("worker"), "wait").ReadOnly()
 	w := MustDefine(
 		"guard-signal",
 		"v1",
@@ -115,7 +115,7 @@ func TestIgnoredInvalidEarlySignalCannotSucceed(t *testing.T) {
 }
 
 func TestEachPublishesAttentionAndResumeClearsIt(t *testing.T) {
-	op := Op[int, int]("worker", "item", "v1").ReadOnly()
+	op := NewOperation[int, int](NewService("worker"), "item").ReadOnly()
 	w := MustDefine(
 		"group-attention",
 		"v1",
@@ -176,14 +176,14 @@ func TestCancelledFinalFanoutNeverNotifies(t *testing.T) {
 		}
 
 		t.Run(name, func(t *testing.T) {
-			op := Op[int, int]("worker", "allocate", "v1", Reversible())
+			op := NewOperation[int, int](NewService("worker"), "allocate").Reversible()
 			target := "worker"
 
 			if remote {
 				target = "notifier"
 			}
 
-			notify := Op[[]int, Unit](target, "notify", "v1")
+			notify := NewOperation[[]int, Unit](NewService(target), "notify")
 			w := MustDefine("cancel-fanout", "v1", func(b *Builder, in Ref[[]int]) Plan[[]int] {
 				result := Each(b, op, in)
 
@@ -252,7 +252,7 @@ func TestInvalidFailureKindIsNotTreatedAsRetry(t *testing.T) {
 }
 
 func TestConcurrentManagedOperationsFailClosed(t *testing.T) {
-	op := Op[int, int]("worker", "effect", "v1")
+	op := NewOperation[int, int](NewService("worker"), "effect")
 	w := MustDefine(
 		"concurrent-call",
 		"v1",

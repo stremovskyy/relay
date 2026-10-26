@@ -130,7 +130,7 @@ func TestEachPagesRestartSignalsAndReplay(t *testing.T) {
 
 func TestEachPagesCancelSkipsFutureAndReversesCommitted(t *testing.T) {
 	ctx := context.Background()
-	op := Op[int, int]("worker", "reserve", "v1", Reversible())
+	op := NewOperation[int, int](NewService("worker"), "reserve").Reversible()
 	w := MustDefine("paged", "v1", func(b *Builder, in Ref[[]int]) Plan[[]int] {
 		return Plan[[]int]{Result: Each(b, op, in), OnFailure: Compensate}
 	})
@@ -192,8 +192,8 @@ func TestEachPagesCancelSkipsFutureAndReversesCommitted(t *testing.T) {
 
 func TestEachPagesRemoteRejectionAndRecovery(t *testing.T) {
 	ctx := context.Background()
-	item := Op[int, int]("worker", "reserve", "v1", Reversible())
-	join := Op[[]int, int]("owner", "join", "v1").ReadOnly()
+	item := NewOperation[int, int](NewService("worker"), "reserve").Reversible()
+	join := NewOperation[[]int, int](NewService("owner"), "join").ReadOnly()
 	w := MustDefine("paged", "v1", func(b *Builder, in Ref[[]int]) Plan[int] {
 		return Plan[int]{Result: CallTask(b, join, Each(b, item, in)), OnFailure: Compensate}
 	})
@@ -257,7 +257,7 @@ func TestEachPagesRemoteRejectionAndRecovery(t *testing.T) {
 
 func TestEachPagesResultLimitAndCorruptHistory(t *testing.T) {
 	ctx := context.Background()
-	op := Op[int, string]("worker", "text", "v1").ReadOnly()
+	op := NewOperation[int, string](NewService("worker"), "text").ReadOnly()
 	w := MustDefine("paged", "v1", func(b *Builder, in Ref[[]int]) Plan[[]string] {
 		return Plan[[]string]{Result: Each(b, op, in)}
 	})
@@ -680,9 +680,9 @@ func TestEachHistoryValidatesCompactWindowAfterReuse(t *testing.T) {
 func TestEachPagedDependencyAcrossServices(t *testing.T) {
 	ctx := context.Background()
 	items := numberedItems(eachWindow + 3)
-	source := Op[[]int, []int]("source", "items", "v1").ReadOnly()
-	item := Op[int, int]("worker", "item", "v1").ReadOnly()
-	join := Op[[]int, int]("owner", "join", "v1").ReadOnly()
+	source := NewOperation[[]int, []int](NewService("source"), "items").ReadOnly()
+	item := NewOperation[int, int](NewService("worker"), "item").ReadOnly()
+	join := NewOperation[[]int, int](NewService("owner"), "join").ReadOnly()
 	w := MustDefine("paged", "v1", func(b *Builder, in Ref[[]int]) Plan[int] {
 		return Plan[int]{Result: CallTask(b, join, Each(b, item, CallTask(b, source, in)))}
 	})

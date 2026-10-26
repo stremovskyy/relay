@@ -9,8 +9,9 @@ import (
 )
 
 func TestPipeMatchesExplicitPlan(t *testing.T) {
-	square := Op[int, int]("math", "square", "v1").ReadOnly()
-	sum := Op[[]int, int]("math", "sum", "v1").ReadOnly()
+	math := NewService("math")
+	square := NewOperation[int, int](math, "square").ReadOnly()
+	sum := NewOperation[[]int, int](math, "sum").ReadOnly()
 	explicit := MustDefine("sum-of-squares", "v1", func(b *Builder, numbers Ref[[]int]) Plan[int] {
 		squares := Each(b, square, numbers)
 
@@ -23,7 +24,7 @@ func TestPipeMatchesExplicitPlan(t *testing.T) {
 		t.Fatalf("pipeline changed the manifest: got %+v, want %+v", got, want)
 	}
 
-	format := Op[int, string]("display", "format", "v1").ReadOnly()
+	format := NewOperation[int, string](NewService("display"), "format").ReadOnly()
 	display, err := Pipe[[]int, string]("display-total").Each(square).Then(sum).Then(format).Build()
 	if err != nil {
 		t.Fatal(err)
@@ -38,8 +39,8 @@ func TestPipeMatchesExplicitPlan(t *testing.T) {
 
 func TestPipeVersionsAreIndependent(t *testing.T) {
 	service := NewService("math")
-	square := NewOperation(service, "square", func(n int) int { return n * n }, WithVersion("v2")).ReadOnly()
-	double := Handle(service, "double", func(_ Call, n int) (int, error) { return 2 * n, nil }).ReadOnly()
+	square := NewOperation(service, "square", Func(func(n int) int { return n * n })).Version("v2").ReadOnly()
+	double := NewOperation(service, "double", func(_ Call, n int) (int, error) { return 2 * n, nil }).ReadOnly()
 	pipe := Pipe[int, int]("calculate").Then(square).Then(double)
 	first := pipe.MustBuild().Definition()
 	next := pipe.Version("v3").MustBuild().Definition()
@@ -59,7 +60,7 @@ func TestPipeVersionsAreIndependent(t *testing.T) {
 }
 
 func TestPipeSingleAndRepeatedSteps(t *testing.T) {
-	step := Op[int, int]("math", "add", "v1").ReadOnly()
+	step := NewOperation[int, int](NewService("math"), "add").ReadOnly()
 	chain := Pipe[int, int]("repeat").Then(step)
 	single := chain.MustBuild()
 
@@ -92,8 +93,9 @@ func TestPipeSingleAndRepeatedSteps(t *testing.T) {
 }
 
 func TestPipeRejectsInvalidSteps(t *testing.T) {
-	op := Op[int, int]("worker", "work", "v1")
-	text := Op[string, int]("worker", "parse", "v1")
+	worker := NewService("worker")
+	op := NewOperation[int, int](worker, "work")
+	text := NewOperation[string, int](worker, "parse")
 	var missing *Operation[int, int]
 
 	for _, tc := range []struct {
@@ -105,8 +107,8 @@ func TestPipeRejectsInvalidSteps(t *testing.T) {
 		{Pipe[int, int]("test").Then(missing), "nil operation"},
 		{Pipe[int, int]("test").Each(op), "expected []int"},
 		{Pipe[int, int]("test").Then(op).Then(text), "step 2 (worker/parse@v1): expected string, got int"},
-		{Pipe[int, int]("test").Then(Op[int, string]("x", "y", "v1")), "pipeline result"},
-		{Pipe[int, int]("test").Then(Op[int, int]("worker", "", "v1")), "invalid operation"},
+		{Pipe[int, int]("test").Then(NewOperation[int, string](NewService("x"), "y")), "pipeline result"},
+		{Pipe[int, int]("test").Then(NewOperation[int, int](worker, "")), "invalid operation"},
 	} {
 		_, err := tc.pipe.Build()
 
@@ -117,7 +119,7 @@ func TestPipeRejectsInvalidSteps(t *testing.T) {
 }
 
 func TestInvalidPlansAreRejectedBeforeExecution(t *testing.T) {
-	op := Op[int, int]("worker", "work", "v1")
+	op := NewOperation[int, int](NewService("worker"), "work")
 	cases := map[string]func(*Builder, Ref[int]) Plan[int]{
 		"empty": func(*Builder, Ref[int]) Plan[int] { return Plan[int]{} },
 		"unused": func(b *Builder, in Ref[int]) Plan[int] {
@@ -159,8 +161,8 @@ func TestDefinitionIsImmutableAndHashStable(t *testing.T) {
 }
 
 func TestAfterSuccessAlwaysDependsOnMainResult(t *testing.T) {
-	op := Op[int, int]("a", "main", "v1")
-	after := Op[int, int]("b", "after", "v1")
+	op := NewOperation[int, int](NewService("a"), "main")
+	after := NewOperation[int, int](NewService("b"), "after")
 	w := MustDefine("after-gate", "v1", func(b *Builder, in Ref[int]) Plan[int] {
 		main := CallTask(b, op, in)
 
@@ -187,7 +189,7 @@ func TestObjectRejectsWrongAndUnknownFieldTypes(t *testing.T) {
 	type input struct {
 		Name string `json:"name"`
 	}
-	op := Op[input, int]("worker", "object", "v1").ReadOnly()
+	op := NewOperation[input, int](NewService("worker"), "object").ReadOnly()
 
 	for _, scenario := range []string{"wrong-type", "unknown-field", "typed-nil"} {
 		t.Run(scenario, func(t *testing.T) {
@@ -216,7 +218,7 @@ func TestObjectRejectsWrongAndUnknownFieldTypes(t *testing.T) {
 }
 
 func TestNilBuilderHelpersReturnInvalidReference(t *testing.T) {
-	op := Op[int, int]("worker", "nil-builder", "v1")
+	op := NewOperation[int, int](NewService("worker"), "nil-builder")
 	refs := []Action{Const[int](nil, 1), Object[struct{}](nil, nil), Each(nil, op, Ref[[]int]{})}
 
 	for _, ref := range refs {
@@ -231,7 +233,7 @@ func TestPendingRunRejectsChangedUnderlyingType(t *testing.T) {
 	ctx := context.Background()
 	const original = 9007199254740993
 	type Amount int64
-	op := Op[Amount, int64]("bank", "record", "v1")
+	op := NewOperation[Amount, int64](NewService("bank"), "record")
 	w := MustDefine("record", "v1", func(b *Builder, in Ref[Amount]) Plan[int64] {
 		return Plan[int64]{Result: CallTask(b, op, in)}
 	})
@@ -246,7 +248,7 @@ func TestPendingRunRejectsChangedUnderlyingType(t *testing.T) {
 	// Both declarations have the same package path and reflected name.
 	{
 		type Amount float64
-		changed := Op[Amount, int64]("bank", "record", "v1")
+		changed := NewOperation[Amount, int64](NewService("bank"), "record")
 		next := MustDefine("record", "v1", func(b *Builder, in Ref[Amount]) Plan[int64] {
 			return Plan[int64]{Result: CallTask(b, changed, in)}
 		})

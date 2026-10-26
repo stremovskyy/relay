@@ -27,7 +27,7 @@ func TestTenantAdmissionAcrossWriters(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			op := relay.Op[int, int]("worker", "run", "v1").ReadOnly()
+			op := relay.NewOperation[int, int](relay.NewService("worker"), "run").ReadOnly()
 			flow := relay.MustDefine("job", "v1", func(b *relay.Builder, i relay.Ref[int]) relay.Plan[int] {
 				return relay.Plan[int]{Result: relay.CallTask(b, op, i)}
 			})
@@ -124,7 +124,7 @@ func TestPruneAndListSQL(t *testing.T) {
 			defer cancel()
 
 			cfg := tc.worker(t, "prune-"+rand.Text(), "worker")
-			op := relay.Op[int, int]("worker", "work", "v1").ReadOnly()
+			op := relay.NewOperation[int, int](relay.NewService("worker"), "work").ReadOnly()
 			flow := relay.MustDefine("batch", "v1", func(b *relay.Builder, in relay.Ref[[]int]) relay.Plan[[]int] {
 				return relay.Plan[[]int]{Result: relay.Each(b, op, in)}
 			})
@@ -205,7 +205,7 @@ func TestWorkerReplacementRollsBackAtomicWrite(t *testing.T) {
 			}
 
 			ns := "replace-" + rand.Text()
-			op := relay.Op[int, int]("worker", "save", "v1", relay.Atomic())
+			op := relay.NewOperation[int, int](relay.NewService("worker"), "save").Atomic()
 			flow := relay.MustDefine("handoff", "v1", func(b *relay.Builder, in relay.Ref[int]) relay.Plan[int] {
 				return relay.Plan[int]{Result: relay.CallTask(b, op, in)}
 			})

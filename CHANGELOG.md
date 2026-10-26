@@ -4,16 +4,15 @@
 
 ### Contracts
 
-- [Quickstart](examples/quickstart/main.go) registers plain functions with
-  `relay.NewOperation` and uses `memory.Config` for a private journal and queue.
-  Chain `.ReadOnly()` on `NewOperation`, `Handle` or `Op` for read-only work.
-  `relay.Handle` registers functions that take a `relay.Call` and return errors.
-- `NewOperation`, `Handle` and `Pipe` default to `v1`. Set an operation version with
-  `relay.WithVersion` and a workflow version with `Pipe(...).Version(...)`.
+- [Quickstart](examples/quickstart/main.go) uses `relay.NewOperation` with
+  `relay.Func` for plain functions. Pass a handler that takes `relay.Call`
+  directly or omit it to [share a contract](docs/API.md#shared-contracts).
+- Operations and workflows default to `v1`. Each has a `.Version` method.
+  Chain `.ReadOnly()`, `.Atomic()` or `.Reversible()` on the operation.
 - The optional [generator](docs/API.md#optional-code-generation) emits
   operations and bindings. Add `//relay:plan` for typed plan methods.
 - `relay.NewService` and generated binders return `*relay.Service`. Pass the
-  service directly to `NewOperation`, `Handle` and `NewNode`. Regenerate existing bindings.
+  service directly to `NewOperation` and `NewNode`. Regenerate existing bindings.
   `relay.NewNode` infers the service name when given a single service.
   `node.ServeAsync` runs a worker in the background and returns a context and
   a stop function.

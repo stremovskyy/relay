@@ -12,7 +12,7 @@ func startSignalTest(
 	handler func(Call, string) (string, error),
 ) (*cluster, Run[string], string) {
 	t.Helper()
-	op := Op[string, string]("worker", "wait", "v1").ReadOnly()
+	op := NewOperation[string, string](NewService("worker"), "wait").ReadOnly()
 	w := MustDefine("signal-wait", "v1", func(b *Builder, in Ref[string]) Plan[string] {
 		return Plan[string]{Result: CallTask(b, op, in)}
 	})

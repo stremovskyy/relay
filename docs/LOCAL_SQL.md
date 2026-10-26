@@ -54,6 +54,7 @@ independent business actions into plan steps.
 
 ## Atomic publication
 
+Chain `.Atomic()` on a [shared operation](API.md#shared-contracts).
 Use `relay.BindAtomic` for a handler that takes `relay.Transaction`.
 The optional [generator](API.md#optional-code-generation) selects it from the method signature.
 For the final step, Relay commits the business rows, workflow result and
