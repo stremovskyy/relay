@@ -13,12 +13,15 @@ import (
 
 func batchWorker(t *testing.T, handler func(Call, int) (int, error)) (*cluster, Workflow[[]int, []int]) {
 	t.Helper()
-	op := NewOperation[int, int](NewService("worker"), "item").ReadOnly()
+	op := NewOperation[int, int]("worker", "item").ReadOnly()
 	w := MustDefine("batch", "v1", func(b *Builder, in Ref[[]int]) Plan[[]int] {
 		return Plan[[]int]{Result: Each(b, op, in)}
 	})
 
-	return newCluster(t, []Definition{w}, NewService("worker", op.Bind(handler))), w
+	workerService := NewService("worker")
+	op.On(workerService).Bind(handler)
+
+	return newCluster(t, []Definition{w}, workerService), w
 }
 
 type observedScan struct {
@@ -276,11 +279,12 @@ func TestBatchCancellationStopsAllNewEffects(t *testing.T) {
 			return 1, nil
 		},
 	}
-	op := NewOperation[int, int](NewService("worker"), "update")
+	op := NewOperation[int, int]("worker", "update")
 	w := MustDefine("cancel-batch", "v1", func(b *Builder, in Ref[[]int]) Plan[[]int] {
 		return Plan[[]int]{Result: Each(b, op, in)}
 	})
-	c := newCluster(t, []Definition{w}, NewService("worker", op.Bind(func(call Call, i int) (int, error) {
+	workerService := NewService("worker")
+	op.On(workerService).Bind(func(call Call, i int) (int, error) {
 		started <- struct{}{}
 
 		select {
@@ -289,7 +293,8 @@ func TestBatchCancellationStopsAllNewEffects(t *testing.T) {
 		case <-ctx.Done():
 			return 0, ctx.Err()
 		}
-	})))
+	})
+	c := newCluster(t, []Definition{w}, workerService)
 	n := c.nodes[0]
 	r, err := w.On(n).ForTenant("t").Submit(ctx, "cancel", []int{1, 2, 3, 4})
 	if err != nil {
@@ -326,14 +331,18 @@ func TestBatchCancellationStopsAllNewEffects(t *testing.T) {
 
 func TestClaimReportsCollectionOnceAndDuplicateDeliveryStillAcks(t *testing.T) {
 	ctx := context.Background()
-	item := NewOperation[int, int](NewService("worker"), "item").ReadOnly()
-	join := NewOperation[[]int, int](NewService("join"), "count").ReadOnly()
+	item := NewOperation[int, int]("worker", "item").ReadOnly()
+	join := NewOperation[[]int, int]("join", "count").ReadOnly()
 	w := MustDefine("remote", "v1", func(b *Builder, in Ref[[]int]) Plan[int] {
 		return Plan[int]{Result: CallTask(b, join, Each(b, item, in))}
 	})
+	workerService := NewService("worker")
+	item.On(workerService).Bind(func(_ Call, i int) (int, error) { return i, nil })
+	joinService := NewService("join")
+	join.On(joinService).Bind(func(_ Call, items []int) (int, error) { return len(items), nil })
 	c := newCluster(t, []Definition{w},
-		NewService("worker", item.Bind(func(_ Call, i int) (int, error) { return i, nil })),
-		NewService("join", join.Bind(func(_ Call, items []int) (int, error) { return len(items), nil })))
+		workerService,
+		joinService)
 	worker, receiver := c.nodes[0], c.nodes[1]
 	run, err := w.On(worker).ForTenant("t").Submit(ctx, "k", []int{1, 2, 3})
 	if err != nil {

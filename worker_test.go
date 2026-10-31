@@ -114,7 +114,7 @@ func TestShutdownDrainsClaimedHandlersOnly(t *testing.T) {
 
 func TestWorkerSkipsOtherPlansAcrossFullPage(t *testing.T) {
 	ctx := context.Background()
-	op := NewOperation[int, int](NewService("svc"), "work").ReadOnly()
+	op := NewOperation[int, int]("svc", "work").ReadOnly()
 	flow := func(v string) Workflow[int, int] {
 		return MustDefine(
 			"job",
@@ -123,7 +123,8 @@ func TestWorkerSkipsOtherPlansAcrossFullPage(t *testing.T) {
 		)
 	}
 	first, second := flow("v1"), flow("v2")
-	service := NewService("svc", op.Bind(func(_ Call, in int) (int, error) { return in, nil }))
+	service := NewService("svc")
+	op.On(service).Bind(func(_ Call, in int) (int, error) { return in, nil })
 	c := newCluster(t, []Definition{first}, service)
 	old := c.nodes[0]
 	old.cfg.Concurrency = 1
@@ -189,14 +190,15 @@ func TestWorkerSkipsOtherPlansAcrossFullPage(t *testing.T) {
 }
 
 func TestPlanAttemptTimeoutOverridesWorker(t *testing.T) {
-	op := NewOperation[int, int](NewService("svc"), "work").WithAttemptTimeout(15 * time.Millisecond)
+	op := NewOperation[int, int]("svc", "work").WithAttemptTimeout(15 * time.Millisecond)
 	w := MustDefine(
 		"deadline",
 		"v1",
 		func(b *Builder, i Ref[int]) Plan[int] { return Plan[int]{Result: CallTask(b, op, i)} },
 	)
-	plain := NewOperation[int, int](NewService("svc"), "work")
-	c := newCluster(t, []Definition{w}, NewService("svc", plain.Bind(func(call Call, i int) (int, error) {
+	plain := NewOperation[int, int]("svc", "work")
+	svcService := NewService("svc")
+	plain.On(svcService).Bind(func(call Call, i int) (int, error) {
 		deadline, ok := call.Context().Deadline()
 
 		if !ok || time.Until(deadline) > 100*time.Millisecond {
@@ -206,7 +208,8 @@ func TestPlanAttemptTimeoutOverridesWorker(t *testing.T) {
 		<-call.Context().Done()
 
 		return 0, call.Context().Err()
-	})))
+	})
+	c := newCluster(t, []Definition{w}, svcService)
 	ctx := context.Background()
 	r, err := w.On(c.nodes[0]).ForTenant("t").Submit(ctx, "k", 1)
 	if err != nil {

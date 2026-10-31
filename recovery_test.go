@@ -43,12 +43,9 @@ func TestLostJournalAfterExternalCommitRecoversOnNewReplica(t *testing.T) {
 			return testCharged{"committed", 250}, nil
 		},
 	}
-	svcs[0] = NewService(
-		"banker",
-		testCharge.Bind(
-			func(c Call, in testRequest) (testCharged, error) { return Effect(c, "capture", adapter, in) },
-		),
-	)
+	svcs[0] = NewService("banker")
+	testCharge.On(svcs[0]).
+		Bind(func(c Call, in testRequest) (testCharged, error) { return Effect(c, "capture", adapter, in) })
 	c := newCluster(t, []Definition{w}, svcs...)
 	failing = &brokenStore{Store: c.nodes[0].cfg.Store}
 	c.nodes[0].cfg.Store = failing
@@ -75,18 +72,21 @@ func TestLostJournalAfterExternalCommitRecoversOnNewReplica(t *testing.T) {
 }
 
 func TestEachProducesOrderedResultsAndCompletesJoin(t *testing.T) {
-	op := NewOperation[int, int](NewService("worker"), "double").ReadOnly()
+	op := NewOperation[int, int]("worker", "double").ReadOnly()
 	w := MustDefine(
 		"each",
 		"v1",
 		func(b *Builder, in Ref[[]int]) Plan[[]int] { return Plan[[]int]{Result: Each(b, op, in)} },
 	)
 	var calls atomic.Int32
+	workerService := NewService("worker")
+
+	op.On(workerService).Bind(func(c Call, in int) (int, error) { calls.Add(1); return in * 2, nil })
 	c := newCluster(
 		t,
 		[]Definition{w},
 
-		NewService("worker", op.Bind(func(c Call, in int) (int, error) { calls.Add(1); return in * 2, nil })),
+		workerService,
 	)
 	run, err := w.On(c.nodes[0]).ForTenant("tenant").Submit(context.Background(), "items", []int{3, 1, 9, 2})
 	if err != nil {
@@ -107,18 +107,19 @@ func TestEachProducesOrderedResultsAndCompletesJoin(t *testing.T) {
 }
 
 func TestEachFailureCompensatesOnlySuccessfulChildren(t *testing.T) {
-	op := NewOperation[int, int](NewService("worker"), "allocate").Reversible()
+	op := NewOperation[int, int]("worker", "allocate").Reversible()
 	w := MustDefine("each-recovery", "v1", func(b *Builder, in Ref[[]int]) Plan[[]int] {
 		return Plan[[]int]{Result: Each(b, op, in), OnFailure: Compensate}
 	})
 	var undos atomic.Int32
-	binding := WithCompensation[int, int](op.Bind(func(c Call, in int) (int, error) {
+	worker := NewService("worker")
+	op.On(worker).Bind(func(c Call, in int) (int, error) {
 		if in == 2 {
 			return 0, Reject("no_capacity")
 		}
 
 		return in * 10, nil
-	}), func(c Call, in Compensation[int, int]) (Unit, error) {
+	}).WithCompensation(func(c Call, in Compensation[int, int]) (Unit, error) {
 		if in.Input == 2 {
 			t.Error("compensated rejected child")
 		}
@@ -127,7 +128,7 @@ func TestEachFailureCompensatesOnlySuccessfulChildren(t *testing.T) {
 
 		return Unit{}, nil
 	})
-	c := newCluster(t, []Definition{w}, NewService("worker", binding))
+	c := newCluster(t, []Definition{w}, worker)
 	run, err := w.On(c.nodes[0]).ForTenant("t").Submit(context.Background(), "k", []int{1, 2, 3})
 	if err != nil {
 		t.Fatal(err)
@@ -150,9 +151,9 @@ type pair struct {
 }
 
 func TestNoCompensationBeforeAllStartedBranchesAreResolved(t *testing.T) {
-	left := NewOperation[string, string](NewService("storage"), "create").Reversible()
-	right := NewOperation[string, string](NewService("search"), "create").Reversible()
-	finish := NewOperation[pair, string](NewService("workspace"), "activate").ReadOnly()
+	left := NewOperation[string, string]("storage", "create").Reversible()
+	right := NewOperation[string, string]("search", "create").Reversible()
+	finish := NewOperation[pair, string]("workspace", "activate").ReadOnly()
 	w := MustDefine("workspace", "v1", func(b *Builder, in Ref[string]) Plan[string] {
 		l := CallTask(b, left, in)
 		r := CallTask(b, right, in)
@@ -173,33 +174,27 @@ func TestNoCompensationBeforeAllStartedBranchesAreResolved(t *testing.T) {
 
 		return "storage", nil
 	}}
+	workspaceService := NewService("workspace")
+	finish.On(workspaceService).
+		Bind(func(Call, pair) (string, error) { t.Error("activated failed workspace"); return "", nil })
+	storageService := NewService("storage")
+	left.On(storageService).
+		Bind(func(c Call, in string) (string, error) { return Effect(c, "create", adapter, in) }).
+		WithCompensation(func(Call, Compensation[string, string]) (Unit, error) { undone.Add(1); return Unit{}, nil })
+	searchService := NewService("search")
+	right.On(searchService).
+		Bind(func(Call, string) (string, error) { return "", Reject("no_capacity") }).
+		WithCompensation(func(Call, Compensation[string, string]) (Unit, error) {
+			t.Error("undo of rejected creation")
+
+			return Unit{}, nil
+		})
 	c := newCluster(
 		t,
 		[]Definition{w},
-		NewService(
-			"workspace",
-
-			finish.Bind(func(Call, pair) (string, error) { t.Error("activated failed workspace"); return "", nil }),
-		),
-		NewService(
-			"storage",
-			WithCompensation[string, string](
-				left.Bind(func(c Call, in string) (string, error) { return Effect(c, "create", adapter, in) }),
-
-				func(Call, Compensation[string, string]) (Unit, error) { undone.Add(1); return Unit{}, nil },
-			),
-		),
-		NewService(
-			"search",
-			WithCompensation[string, string](
-				right.Bind(func(Call, string) (string, error) { return "", Reject("no_capacity") }),
-				func(Call, Compensation[string, string]) (Unit, error) {
-					t.Error("undo of rejected creation")
-
-					return Unit{}, nil
-				},
-			),
-		),
+		workspaceService,
+		storageService,
+		searchService,
 	)
 	run, err := w.On(c.nodes[0]).ForTenant("t").Submit(context.Background(), "k", "workspace")
 	if err != nil {
@@ -228,10 +223,8 @@ func TestHandlerPanicParksRun(t *testing.T) {
 	w := paymentWorkflow()
 	var notifications atomic.Int32
 	svcs := basicServices(&notifications)
-	svcs[0] = NewService(
-		"banker",
-		testCharge.Bind(func(Call, testRequest) (testCharged, error) { panic("sensitive failure detail") }),
-	)
+	svcs[0] = NewService("banker")
+	testCharge.On(svcs[0]).Bind(func(Call, testRequest) (testCharged, error) { panic("sensitive failure detail") })
 	c := newCluster(t, []Definition{w}, svcs...)
 	run := startTest(t, c, w)
 	c.pump(t, 20)
@@ -267,13 +260,9 @@ func TestClosedAndZeroCallCannotExecuteEffect(t *testing.T) {
 	w := paymentWorkflow()
 	var notification atomic.Int32
 	svcs := basicServices(&notification)
-	svcs[0] = NewService(
-		"banker",
-		testCharge.Bind(
-
-			func(c Call, in testRequest) (testCharged, error) { held = c; return testCharged{"p", in.Amount}, nil },
-		),
-	)
+	svcs[0] = NewService("banker")
+	testCharge.On(svcs[0]).
+		Bind(func(c Call, in testRequest) (testCharged, error) { held = c; return testCharged{"p", in.Amount}, nil })
 	c := newCluster(t, []Definition{w}, svcs...)
 	startTest(t, c, w)
 	c.pump(t, 20)
@@ -285,19 +274,19 @@ func TestClosedAndZeroCallCannotExecuteEffect(t *testing.T) {
 }
 
 func TestEarlySignalIsDurableAndConflictingDuplicateRejected(t *testing.T) {
-	op := NewOperation[string, string](NewService("worker"), "wait").ReadOnly()
+	op := NewOperation[string, string]("worker", "wait").ReadOnly()
 	w := MustDefine(
 		"signal",
 		"v1",
 		func(b *Builder, in Ref[string]) Plan[string] { return Plan[string]{Result: CallTask(b, op, in)} },
 	)
+	workerService := NewService("worker")
+	op.On(workerService).
+		Bind(func(c Call, in string) (string, error) { return Await[string](c, "callback", time.Second) })
 	c := newCluster(
 		t,
 		[]Definition{w},
-		NewService(
-			"worker",
-			op.Bind(func(c Call, in string) (string, error) { return Await[string](c, "callback", time.Second) }),
-		),
+		workerService,
 	)
 	run, err := w.On(c.nodes[0]).ForTenant("t").Submit(context.Background(), "k", "input")
 	if err != nil {
@@ -375,12 +364,13 @@ func TestPartialRejectedAndUnknownEffectsDoNotSettle(t *testing.T) {
 			return testCharged{}, Reject("declined")
 		},
 	}
-	svcs[0] = NewService("banker", testCharge.Bind(func(c Call, in testRequest) (testCharged, error) {
+	svcs[0] = NewService("banker")
+	testCharge.On(svcs[0]).Bind(func(c Call, in testRequest) (testCharged, error) {
 		_, _ = Effect(c, "first", unknown, in)
 		_, err := Effect(c, "second", rejectedEffect, in)
 
 		return testCharged{}, err
-	}))
+	})
 	c := newCluster(t, []Definition{w}, svcs...)
 	run := startTest(t, c, w)
 	c.pump(t, 30)
@@ -395,7 +385,8 @@ func TestNotifierCanResumeAfterMainSuccess(t *testing.T) {
 	var notifications atomic.Int32
 	var recovered atomic.Bool
 	svcs := basicServices(&notifications)
-	svcs[2] = NewService("notifier", testNotify.Bind(func(Call, testCompleted) (Unit, error) {
+	svcs[2] = NewService("notifier")
+	testNotify.On(svcs[2]).Bind(func(Call, testCompleted) (Unit, error) {
 		if !recovered.Load() {
 			return Unit{}, Attention("push_operator_needed")
 		}
@@ -403,7 +394,7 @@ func TestNotifierCanResumeAfterMainSuccess(t *testing.T) {
 		notifications.Add(1)
 
 		return Unit{}, nil
-	}))
+	})
 	c := newCluster(t, []Definition{w}, svcs...)
 	run := startTest(t, c, w)
 	c.pump(t, 30)
@@ -443,12 +434,13 @@ func TestProviderIdempotencyWindowStopsUnsafeLateExecute(t *testing.T) {
 			return testCharged{}, Retry("safe_but_not_forever", time.Millisecond)
 		},
 	}
-	svcs[0] = NewService("banker", testCharge.Bind(func(c Call, in testRequest) (testCharged, error) {
+	svcs[0] = NewService("banker")
+	testCharge.On(svcs[0]).Bind(func(c Call, in testRequest) (testCharged, error) {
 		return (EffectClient[testRequest, testCharged]{Name: "provider", Adapter: provider, MaximumExecuteAge: time.Millisecond}).Do(
 			c,
 			in,
 		)
-	}))
+	})
 	c := newCluster(t, []Definition{w}, svcs...)
 	run := startTest(t, c, w)
 	c.pump(t, 30)
@@ -459,17 +451,19 @@ func TestProviderIdempotencyWindowStopsUnsafeLateExecute(t *testing.T) {
 }
 
 func TestIgnoredAwaitCannotReportSuccess(t *testing.T) {
-	op := NewOperation[string, string](NewService("worker"), "wait").ReadOnly()
+	op := NewOperation[string, string]("worker", "wait").ReadOnly()
 	w := MustDefine(
 		"signal-gate",
 		"v1",
 		func(b *Builder, in Ref[string]) Plan[string] { return Plan[string]{Result: CallTask(b, op, in)} },
 	)
-	c := newCluster(t, []Definition{w}, NewService("worker", op.Bind(func(c Call, in string) (string, error) {
+	workerService := NewService("worker")
+	op.On(workerService).Bind(func(c Call, in string) (string, error) {
 		_, _ = Await[string](c, "callback", 20*time.Millisecond)
 
 		return "fake", nil
-	})))
+	})
+	c := newCluster(t, []Definition{w}, workerService)
 	run, err := w.On(c.nodes[0]).ForTenant("t").Submit(context.Background(), "k", "in")
 	if err != nil {
 		t.Fatal(err)
@@ -485,8 +479,8 @@ func TestIgnoredAwaitCannotReportSuccess(t *testing.T) {
 
 func TestCancellationFencesNewEffectsAndReconcilesPriorIntent(t *testing.T) {
 	ctx := context.Background()
-	charge := NewOperation[int, int](NewService("bank"), "charge")
-	receipt := NewOperation[int, int](NewService("bank"), "receipt")
+	charge := NewOperation[int, int]("bank", "charge")
+	receipt := NewOperation[int, int]("bank", "receipt")
 	w := MustDefine("pay", "v1", func(b *Builder, in Ref[int]) Plan[int] {
 		return Plan[int]{Result: CallTask(b, receipt, CallTask(b, charge, in))}
 	})
@@ -517,7 +511,8 @@ func TestCancellationFencesNewEffectsAndReconcilesPriorIntent(t *testing.T) {
 					return in, nil
 				},
 			}
-			svc := NewService("bank", charge.Bind(func(c Call, in int) (int, error) {
+			svc := NewService("bank")
+			charge.On(svc).Bind(func(c Call, in int) (int, error) {
 				if scenario == "before-retry" && c.Attempt() == 1 {
 					return 0, Retry("unavailable_before_intent", time.Millisecond)
 				}
@@ -529,11 +524,12 @@ func TestCancellationFencesNewEffectsAndReconcilesPriorIntent(t *testing.T) {
 				}
 
 				return Effect(c, "charge", adapter, in)
-			}), receipt.Bind(func(Call, int) (int, error) {
+			})
+			receipt.On(svc).Bind(func(Call, int) (int, error) {
 				t.Error("started receipt after cancellation")
 
 				return 0, nil
-			}))
+			})
 			c := newCluster(t, []Definition{w}, svc)
 			var err error
 			run, err = w.On(c.nodes[0]).ForTenant("tenant").Submit(ctx, "pay", 100)

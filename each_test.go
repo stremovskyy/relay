@@ -130,16 +130,17 @@ func TestEachPagesRestartSignalsAndReplay(t *testing.T) {
 
 func TestEachPagesCancelSkipsFutureAndReversesCommitted(t *testing.T) {
 	ctx := context.Background()
-	op := NewOperation[int, int](NewService("worker"), "reserve").Reversible()
+	op := NewOperation[int, int]("worker", "reserve").Reversible()
 	w := MustDefine("paged", "v1", func(b *Builder, in Ref[[]int]) Plan[[]int] {
 		return Plan[[]int]{Result: Each(b, op, in), OnFailure: Compensate}
 	})
 	var calls, undo []int
-	binding := WithCompensation(op.Bind(func(_ Call, i int) (int, error) {
+	worker := NewService("worker")
+	op.On(worker).Bind(func(_ Call, i int) (int, error) {
 		calls = append(calls, i)
 
 		return i + 1, nil
-	}), func(_ Call, u Compensation[int, int]) (Unit, error) {
+	}).WithCompensation(func(_ Call, u Compensation[int, int]) (Unit, error) {
 		if u.Output != u.Input+1 || u.OriginalStep != itemID(w.Definition().Result, u.Input) {
 			t.Fatal("wrong archived step", u)
 		}
@@ -148,7 +149,7 @@ func TestEachPagesCancelSkipsFutureAndReversesCommitted(t *testing.T) {
 
 		return Unit{}, nil
 	})
-	c := newCluster(t, []Definition{w}, NewService("worker", binding))
+	c := newCluster(t, []Definition{w}, worker)
 	r, err := w.On(c.nodes[0]).ForTenant("t").Submit(ctx, "stop", numberedItems(3*eachWindow))
 	if err != nil {
 		t.Fatal(err)
@@ -192,19 +193,20 @@ func TestEachPagesCancelSkipsFutureAndReversesCommitted(t *testing.T) {
 
 func TestEachPagesRemoteRejectionAndRecovery(t *testing.T) {
 	ctx := context.Background()
-	item := NewOperation[int, int](NewService("worker"), "reserve").Reversible()
-	join := NewOperation[[]int, int](NewService("owner"), "join").ReadOnly()
+	item := NewOperation[int, int]("worker", "reserve").Reversible()
+	join := NewOperation[[]int, int]("owner", "join").ReadOnly()
 	w := MustDefine("paged", "v1", func(b *Builder, in Ref[[]int]) Plan[int] {
 		return Plan[int]{Result: CallTask(b, join, Each(b, item, in)), OnFailure: Compensate}
 	})
 	var undo []int
-	binding := WithCompensation(item.Bind(func(_ Call, i int) (int, error) {
+	worker := NewService("worker")
+	item.On(worker).Bind(func(_ Call, i int) (int, error) {
 		if i == 1 {
 			return 0, Reject("refused")
 		}
 
 		return i + 1, nil
-	}), func(_ Call, u Compensation[int, int]) (Unit, error) {
+	}).WithCompensation(func(_ Call, u Compensation[int, int]) (Unit, error) {
 		if u.Output != u.Input+1 {
 			t.Fatal(u)
 		}
@@ -213,15 +215,17 @@ func TestEachPagesRemoteRejectionAndRecovery(t *testing.T) {
 
 		return Unit{}, nil
 	})
+	ownerService := NewService("owner")
+	join.On(ownerService).Bind(func(Call, []int) (int, error) {
+		t.Fatal("joined a failed collection")
+
+		return 0, nil
+	})
 	c := newCluster(
 		t,
 		[]Definition{w},
-		NewService("worker", binding),
-		NewService("owner", join.Bind(func(Call, []int) (int, error) {
-			t.Fatal("joined a failed collection")
-
-			return 0, nil
-		})),
+		worker,
+		ownerService,
 	)
 	input := numberedItems(eachWindow + 2)
 	r, err := w.On(c.nodes[0]).ForTenant("t").Submit(ctx, "remote", input)
@@ -257,14 +261,16 @@ func TestEachPagesRemoteRejectionAndRecovery(t *testing.T) {
 
 func TestEachPagesResultLimitAndCorruptHistory(t *testing.T) {
 	ctx := context.Background()
-	op := NewOperation[int, string](NewService("worker"), "text").ReadOnly()
+	op := NewOperation[int, string]("worker", "text").ReadOnly()
 	w := MustDefine("paged", "v1", func(b *Builder, in Ref[[]int]) Plan[[]string] {
 		return Plan[[]string]{Result: Each(b, op, in)}
 	})
+	workerService := NewService("worker")
+	op.On(workerService).Bind(func(Call, int) (string, error) { return strings.Repeat("x", 92), nil })
 	c := newCluster(
 		t,
 		[]Definition{w},
-		NewService("worker", op.Bind(func(Call, int) (string, error) { return strings.Repeat("x", 92), nil })),
+		workerService,
 	)
 	n := c.nodes[0]
 	n.cfg.MaxMessageBytes = 4096
@@ -680,23 +686,29 @@ func TestEachHistoryValidatesCompactWindowAfterReuse(t *testing.T) {
 func TestEachPagedDependencyAcrossServices(t *testing.T) {
 	ctx := context.Background()
 	items := numberedItems(eachWindow + 3)
-	source := NewOperation[[]int, []int](NewService("source"), "items").ReadOnly()
-	item := NewOperation[int, int](NewService("worker"), "item").ReadOnly()
-	join := NewOperation[[]int, int](NewService("owner"), "join").ReadOnly()
+	source := NewOperation[[]int, []int]("source", "items").ReadOnly()
+	item := NewOperation[int, int]("worker", "item").ReadOnly()
+	join := NewOperation[[]int, int]("owner", "join").ReadOnly()
 	w := MustDefine("paged", "v1", func(b *Builder, in Ref[[]int]) Plan[int] {
 		return Plan[int]{Result: CallTask(b, join, Each(b, item, CallTask(b, source, in)))}
 	})
+	workerService := NewService("worker")
+	item.On(workerService).Bind(func(_ Call, i int) (int, error) { return i, nil })
+	sourceService := NewService("source")
+	source.On(sourceService).Bind(func(_ Call, values []int) ([]int, error) { return values, nil })
+	ownerService := NewService("owner")
+	join.On(ownerService).Bind(func(_ Call, got []int) (int, error) {
+		if !slices.Equal(got, items) {
+			t.Fatal("missing or reordered dependency", got)
+		}
+
+		return len(got), nil
+	})
 	c := newCluster(
 		t, []Definition{w},
-		NewService("worker", item.Bind(func(_ Call, i int) (int, error) { return i, nil })),
-		NewService("source", source.Bind(func(_ Call, values []int) ([]int, error) { return values, nil })),
-		NewService("owner", join.Bind(func(_ Call, got []int) (int, error) {
-			if !slices.Equal(got, items) {
-				t.Fatal("missing or reordered dependency", got)
-			}
-
-			return len(got), nil
-		})),
+		workerService,
+		sourceService,
+		ownerService,
 	)
 	run, err := w.On(c.nodes[0]).ForTenant("tenant").Submit(ctx, "dependency", items)
 	if err != nil {

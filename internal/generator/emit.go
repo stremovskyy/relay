@@ -22,7 +22,7 @@ func writeService(b *bytes.Buffer, svc service, withPlan bool) {
 			b.WriteString("}\n\n")
 		}
 
-		fmt.Fprintf(b, "var %s%sOperation = relay.NewOperation[%s, %s](relay.NewService(%q), %q)",
+		fmt.Fprintf(b, "var %s%sOperation = relay.NewOperation[%s, %s](%q, %q)",
 			svc.Name, m.Name, m.Input, m.Output, svc.ID, m.Operation)
 
 		if m.Version != "" {
@@ -49,13 +49,13 @@ func writeService(b *bytes.Buffer, svc service, withPlan bool) {
 	}
 
 	fmt.Fprintf(b, "func Bind%s(server %s) *relay.Service {\n", svc.Name, svc.Name)
-	fmt.Fprintf(b, "return relay.BindService(%q, server, func() []relay.Binding {\nreturn []relay.Binding{\n", svc.ID)
+	fmt.Fprintf(b, "return relay.BindService(%q, server, func(service *relay.Service) {\n", svc.ID)
 
 	for _, m := range svc.Methods {
 		writeBinding(b, svc.Name, m)
 	}
 
-	b.WriteString("}\n})\n}\n\n")
+	b.WriteString("})\n}\n\n")
 }
 
 func writeCall(b *bytes.Buffer, service string, m method) {
@@ -93,11 +93,7 @@ func writeBinding(b *bytes.Buffer, service string, m method) {
 		bind, scope = "BindAtomic", "relay.Transaction"
 	}
 
-	if m.Undo != "" {
-		fmt.Fprintf(b, "relay.WithCompensation[%s, %s](", m.Input, m.Output)
-	}
-
-	fmt.Fprintf(b, "%s%sOperation.%s(", service, m.Name, bind)
+	fmt.Fprintf(b, "%s%sOperation.On(service).%s(", service, m.Name, bind)
 	if len(m.Args) == 1 {
 		fmt.Fprintf(b, "server.%s)", m.Name)
 	} else {
@@ -111,10 +107,10 @@ func writeBinding(b *bytes.Buffer, service string, m method) {
 	}
 
 	if m.Undo != "" {
-		fmt.Fprintf(b, ", server.%s)", m.Undo)
+		fmt.Fprintf(b, ".WithCompensation(server.%s)", m.Undo)
 	}
 
-	b.WriteString(",\n")
+	b.WriteString("\n")
 }
 
 func writePlan(b *bytes.Buffer, p plan, services []service) {

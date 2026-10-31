@@ -17,7 +17,7 @@ func TestSQLTimerRecoveryAcrossReplicas(t *testing.T) {
 			defer cancel()
 
 			const service = "worker"
-			op := relay.NewOperation[int, int](relay.NewService(service), "watch").WithRetry(relay.RetryPolicy{
+			op := relay.NewOperation[int, int](service, "watch").WithRetry(relay.RetryPolicy{
 				MaxAttempts: 2, MinDelay: 20 * time.Millisecond, MaxDelay: 20 * time.Millisecond,
 			})
 			flow := relay.MustDefine("monitor", "v1", func(b *relay.Builder, in relay.Ref[int]) relay.Plan[int] {
@@ -40,7 +40,8 @@ func TestSQLTimerRecoveryAcrossReplicas(t *testing.T) {
 				},
 			}
 			deadline := time.Now().Add(time.Hour)
-			binding := relay.NewService(service, op.Bind(func(c relay.Call, input int) (int, error) {
+			binding := relay.NewService(service)
+			op.On(binding).Bind(func(c relay.Call, input int) (int, error) {
 				calls.Add(1)
 
 				if err := relay.Sleep(c, "start", 150*time.Millisecond); err != nil {
@@ -53,7 +54,7 @@ func TestSQLTimerRecoveryAcrossReplicas(t *testing.T) {
 				}
 
 				return relay.Effect(c, "lookup", provider, input+delta)
-			}))
+			})
 
 			ns := "timers-" + rand.Text()
 			config := func() relay.Config {

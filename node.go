@@ -120,14 +120,12 @@ func (n *Node) bindService(svc *Service) error {
 		return fmt.Errorf("relay: cannot bind service %s on %s", svc.Name, n.cfg.Service)
 	}
 
-	for _, b := range svc.Bindings {
-		if b.invalid != "" {
-			return fmt.Errorf("relay: %s", b.invalid)
-		}
-
-		if b.spec == nil || b.spec.Service != n.cfg.Service {
+	for _, registered := range svc.Bindings {
+		if registered == nil || registered.spec == nil || registered.spec.Service != n.cfg.Service {
 			return errors.New("relay: binding service mismatch")
 		}
+
+		b := *registered
 
 		if b.spec.Atomic != (b.atomic != nil) || (!b.spec.Atomic && b.execute == nil) {
 			return errors.New("relay: invalid binding mode")

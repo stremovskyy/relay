@@ -13,16 +13,17 @@ import (
 
 func TestResumeRechecksFanoutBeforeExecutingItems(t *testing.T) {
 	ctx := context.Background()
-	op := NewOperation[int, int](NewService("worker"), "double").ReadOnly()
+	op := NewOperation[int, int]("worker", "double").ReadOnly()
 	w := MustDefine("resume-collection", "v1", func(b *Builder, in Ref[[]int]) Plan[[]int] {
 		return Plan[[]int]{Result: Each(b, op, in)}
 	})
 	var calls []int
-	svc := NewService("worker", op.Bind(func(_ Call, in int) (int, error) {
+	svc := NewService("worker")
+	op.On(svc).Bind(func(_ Call, in int) (int, error) {
 		calls = append(calls, in)
 
 		return 2 * in, nil
-	}))
+	})
 	c := newCluster(t, []Definition{w}, svc)
 	n := c.nodes[0]
 	n.cfg.MaxFanout = 1
@@ -69,15 +70,17 @@ func TestResumeRechecksMissingBinding(t *testing.T) {
 	type request struct {
 		Name string `json:"name,omitempty"`
 	}
-	op := NewOperation[string, string](NewService("worker"), "name")
+	op := NewOperation[string, string]("worker", "name")
 	w := MustDefine("missing-binding", "v1", func(b *Builder, in Ref[request]) Plan[string] {
 		return Plan[string]{Result: CallTask(b, op, Field[request, string](in, "name"))}
 	})
-	c := newCluster(t, []Definition{w}, NewService("worker", op.Bind(func(Call, string) (string, error) {
+	workerService := NewService("worker")
+	op.On(workerService).Bind(func(Call, string) (string, error) {
 		t.Error("handler received unbound input")
 
 		return "", nil
-	})))
+	})
+	c := newCluster(t, []Definition{w}, workerService)
 	run, err := w.On(c.nodes[0]).ForTenant("t").Submit(ctx, "k", request{})
 	if err != nil {
 		t.Fatal(err)
@@ -97,17 +100,18 @@ func TestResumeRechecksMissingBinding(t *testing.T) {
 
 func TestObjectProjectionAndEmptyObjectSurvivePlanCloning(t *testing.T) {
 	ctx := context.Background()
-	seed := NewOperation[Unit, string](NewService("worker"), "seed").ReadOnly()
-	use := NewOperation[string, string](NewService("worker"), "use").ReadOnly()
+	seed := NewOperation[Unit, string]("worker", "seed").ReadOnly()
+	use := NewOperation[string, string]("worker", "use").ReadOnly()
 	w := MustDefine("project-object", "v1", func(b *Builder, in Ref[string]) Plan[string] {
 		first := CallTask(b, seed, Object[Unit](b, nil))
 		obj := Object[pair](b, map[string]Action{"left": first, "right": in})
 
 		return Plan[string]{Result: CallTask(b, use, Field[pair, string](obj, "left"))}
 	})
-	c := newCluster(t, []Definition{w}, NewService("worker",
-		seed.Bind(func(Call, Unit) (string, error) { return "selected", nil }),
-		use.Bind(func(_ Call, in string) (string, error) { return in, nil })))
+	workerService := NewService("worker")
+	seed.On(workerService).Bind(func(Call, Unit) (string, error) { return "selected", nil })
+	use.On(workerService).Bind(func(_ Call, in string) (string, error) { return in, nil })
+	c := newCluster(t, []Definition{w}, workerService)
 	run, err := w.On(c.nodes[0]).ForTenant("t").Submit(ctx, "k", "other")
 	if err != nil {
 		t.Fatal(err)
@@ -122,17 +126,18 @@ func TestObjectProjectionAndEmptyObjectSurvivePlanCloning(t *testing.T) {
 
 func TestDelayedUndoProgressCannotClearAttention(t *testing.T) {
 	ctx := context.Background()
-	create := NewOperation[int, int](NewService("worker"), "create").Reversible()
-	finish := NewOperation[int, int](NewService("authority"), "finish").ReadOnly()
+	create := NewOperation[int, int]("worker", "create").Reversible()
+	finish := NewOperation[int, int]("authority", "finish").ReadOnly()
 	w := MustDefine("undo-order", "v1", func(b *Builder, in Ref[int]) Plan[int] {
 		second := CallTask(b, create, CallTask(b, create, in))
 
 		return Plan[int]{Result: CallTask(b, finish, second), OnFailure: Compensate}
 	})
 	var undos []int
-	work := WithCompensation[int, int](create.Bind(func(_ Call, in int) (int, error) {
+	worker := NewService("worker")
+	create.On(worker).Bind(func(_ Call, in int) (int, error) {
 		return in + 1, nil
-	}), func(_ Call, in Compensation[int, int]) (Unit, error) {
+	}).WithCompensation(func(_ Call, in Compensation[int, int]) (Unit, error) {
 		undos = append(undos, in.Input)
 
 		if len(undos) == 1 {
@@ -141,9 +146,11 @@ func TestDelayedUndoProgressCannotClearAttention(t *testing.T) {
 
 		return Unit{}, nil
 	})
+	authorityService := NewService("authority")
+	finish.On(authorityService).Bind(func(Call, int) (int, error) { return 0, Reject("failed") })
 	c := newCluster(t, []Definition{w},
-		NewService("authority", finish.Bind(func(Call, int) (int, error) { return 0, Reject("failed") })),
-		NewService("worker", work))
+		authorityService,
+		worker)
 	authority := c.nodes[0]
 	var delayed []byte
 	c.bus.Filter(func(p memoryTransport.Packet) (int, error) {
@@ -202,14 +209,16 @@ func TestKeyRejectsLossyJSONEncoding(t *testing.T) {
 
 func TestDecodeStateRejectsInvalidRecoveryIndexAndChildCycles(t *testing.T) {
 	ctx := context.Background()
-	op := NewOperation[int, int](NewService("worker"), "item").ReadOnly()
+	op := NewOperation[int, int]("worker", "item").ReadOnly()
 	w := MustDefine("corruption", "v1", func(b *Builder, in Ref[[]int]) Plan[[]int] {
 		return Plan[[]int]{Result: Each(b, op, in)}
 	})
+	workerService := NewService("worker")
+	op.On(workerService).Bind(func(_ Call, in int) (int, error) { return in, nil })
 	c := newCluster(
 		t,
 		[]Definition{w},
-		NewService("worker", op.Bind(func(_ Call, in int) (int, error) { return in, nil })),
+		workerService,
 	)
 	n := c.nodes[0]
 	run, err := w.On(n).ForTenant("t").Submit(ctx, "k", []int{1})
@@ -253,8 +262,8 @@ func TestDecodeStateRejectsInvalidRecoveryIndexAndChildCycles(t *testing.T) {
 
 func TestEachRemoteDeliveryPreservesCompensationData(t *testing.T) {
 	ctx := context.Background()
-	item := NewOperation[int, string](NewService("worker"), "allocate").Reversible()
-	join := NewOperation[[]string, int](NewService("owner"), "activate")
+	item := NewOperation[int, string]("worker", "allocate").Reversible()
+	join := NewOperation[[]string, int]("owner", "activate")
 	w := MustDefine("batch", "v1", func(b *Builder, in Ref[[]int]) Plan[int] {
 		return Plan[int]{Result: CallTask(b, join, Each(b, item, in)), OnFailure: Compensate}
 	})
@@ -262,9 +271,10 @@ func TestEachRemoteDeliveryPreservesCompensationData(t *testing.T) {
 	value := func(i int) string { return strings.Repeat(string(rune('a'+i)), 2048) }
 	var undone []int
 	var joins int
-	work := WithCompensation(item.Bind(func(_ Call, i int) (string, error) {
+	worker := NewService("worker")
+	item.On(worker).Bind(func(_ Call, i int) (string, error) {
 		return value(i), nil
-	}), func(_ Call, undo Compensation[int, string]) (Unit, error) {
+	}).WithCompensation(func(_ Call, undo Compensation[int, string]) (Unit, error) {
 		if undo.Output != value(undo.Input) {
 			t.Fatal("lost original child result")
 		}
@@ -273,22 +283,24 @@ func TestEachRemoteDeliveryPreservesCompensationData(t *testing.T) {
 
 		return Unit{}, nil
 	})
-	c := newCluster(t, []Definition{w}, NewService("worker", work),
-		NewService("owner", join.Bind(func(_ Call, out []string) (int, error) {
-			joins++
+	ownerService := NewService("owner")
+	join.On(ownerService).Bind(func(_ Call, out []string) (int, error) {
+		joins++
 
-			if len(out) != 9 {
-				t.Fatalf("delivered %d items", len(out))
+		if len(out) != 9 {
+			t.Fatalf("delivered %d items", len(out))
+		}
+
+		for i := range out {
+			if out[i] != value(i) {
+				t.Fatalf("wrong output at index %d", i)
 			}
+		}
 
-			for i := range out {
-				if out[i] != value(i) {
-					t.Fatalf("wrong output at index %d", i)
-				}
-			}
-
-			return 0, Reject("unavailable")
-		})))
+		return 0, Reject("unavailable")
+	})
+	c := newCluster(t, []Definition{w}, worker,
+		ownerService)
 
 	for _, n := range c.nodes {
 		n.cfg.MaxMessageBytes = 32 << 10
@@ -309,16 +321,18 @@ func TestEachRemoteDeliveryPreservesCompensationData(t *testing.T) {
 
 func TestEachResultLimitCanResume(t *testing.T) {
 	ctx := context.Background()
-	op := NewOperation[int, string](NewService("worker"), "item").ReadOnly()
+	op := NewOperation[int, string]("worker", "item").ReadOnly()
 	w := MustDefine("large-group", "v1", func(b *Builder, in Ref[[]int]) Plan[[]string] {
 		return Plan[[]string]{Result: Each(b, op, in)}
 	})
 	var calls [7]int
-	c := newCluster(t, []Definition{w}, NewService("worker", op.Bind(func(_ Call, i int) (string, error) {
+	workerService := NewService("worker")
+	op.On(workerService).Bind(func(_ Call, i int) (string, error) {
 		calls[i]++
 
 		return strings.Repeat("x", 500), nil
-	})))
+	})
+	c := newCluster(t, []Definition{w}, workerService)
 	n := c.nodes[0]
 	n.cfg.MaxMessageBytes = 4096
 	run, err := w.On(n).ForTenant("tenant").Submit(ctx, "limit", []int{0, 1, 2, 3, 4, 5, 6})

@@ -124,16 +124,18 @@ func openJournal(b *testing.B, backend string) store.Store {
 
 func benchmarkJournal(b *testing.B, cfg relay.Config, size int) {
 	service := cfg.Service
-	op := relay.NewOperation[int, int](relay.NewService(service), "square").ReadOnly()
+	op := relay.NewOperation[int, int](service, "square").ReadOnly()
 	w := relay.MustDefine("batch", "v1", func(b *relay.Builder, in relay.Ref[[]int]) relay.Plan[[]int] {
 		return relay.Plan[[]int]{Result: relay.Each(b, op, in)}
 	})
 	cfg.Definitions = []relay.Definition{w}
 	cfg.MaxFanout = max(size, 256)
 
+	squareService := relay.NewService(service)
+	op.On(squareService).Bind(func(_ relay.Call, v int) (int, error) { return v * v, nil })
 	n, err := relay.NewNode(
 		cfg,
-		relay.NewService(service, op.Bind(func(_ relay.Call, v int) (int, error) { return v * v, nil })),
+		squareService,
 	)
 	if err != nil {
 		b.Fatal(err)

@@ -13,7 +13,7 @@ import (
 )
 
 func TestIgnoredEffectInputConflictCannotSucceed(t *testing.T) {
-	op := NewOperation[int, int](NewService("worker"), "charge")
+	op := NewOperation[int, int]("worker", "charge")
 	w := MustDefine(
 		"guard",
 		"v1",
@@ -23,7 +23,8 @@ func TestIgnoredEffectInputConflictCannotSucceed(t *testing.T) {
 	a := AdapterFuncs[int, int]{
 		ExecuteFunc: func(_ context.Context, _ Invocation, in int) (int, error) { executions.Add(1); return in, nil },
 	}
-	c := newCluster(t, []Definition{w}, NewService("worker", op.Bind(func(call Call, in int) (int, error) {
+	workerService := NewService("worker")
+	op.On(workerService).Bind(func(call Call, in int) (int, error) {
 		out, err := Effect(call, "charge", a, in)
 		if err != nil {
 			return 0, err
@@ -32,7 +33,8 @@ func TestIgnoredEffectInputConflictCannotSucceed(t *testing.T) {
 		_, _ = Effect(call, "charge", a, in+1) // accidental ignored contract failure
 
 		return out, nil
-	})))
+	})
+	c := newCluster(t, []Definition{w}, workerService)
 	run, err := w.On(c.nodes[0]).ForTenant("t").Submit(context.Background(), "k", 10)
 	if err != nil {
 		t.Fatal(err)
@@ -50,13 +52,14 @@ func TestIgnoredEffectInputConflictCannotSucceed(t *testing.T) {
 }
 
 func TestIgnoredLocalFailureCannotSucceed(t *testing.T) {
-	op := NewOperation[int, int](NewService("worker"), "local")
+	op := NewOperation[int, int]("worker", "local")
 	w := MustDefine(
 		"guard-local",
 		"v1",
 		func(b *Builder, in Ref[int]) Plan[int] { return Plan[int]{Result: CallTask(b, op, in)} },
 	)
-	c := newCluster(t, []Definition{w}, NewService("worker", op.Bind(func(call Call, in int) (int, error) {
+	workerService := NewService("worker")
+	op.On(workerService).Bind(func(call Call, in int) (int, error) {
 		_, _ = Local(
 			call,
 			"insert",
@@ -65,7 +68,8 @@ func TestIgnoredLocalFailureCannotSucceed(t *testing.T) {
 		)
 
 		return in, nil
-	})))
+	})
+	c := newCluster(t, []Definition{w}, workerService)
 	run, err := w.On(c.nodes[0]).ForTenant("t").Submit(context.Background(), "k", 10)
 	if err != nil {
 		t.Fatal(err)
@@ -83,17 +87,19 @@ func TestIgnoredLocalFailureCannotSucceed(t *testing.T) {
 }
 
 func TestIgnoredInvalidEarlySignalCannotSucceed(t *testing.T) {
-	op := NewOperation[int, int](NewService("worker"), "wait").ReadOnly()
+	op := NewOperation[int, int]("worker", "wait").ReadOnly()
 	w := MustDefine(
 		"guard-signal",
 		"v1",
 		func(b *Builder, in Ref[int]) Plan[int] { return Plan[int]{Result: CallTask(b, op, in)} },
 	)
-	c := newCluster(t, []Definition{w}, NewService("worker", op.Bind(func(call Call, in int) (int, error) {
+	workerService := NewService("worker")
+	op.On(workerService).Bind(func(call Call, in int) (int, error) {
 		_, _ = Await[string](call, "callback", time.Second)
 
 		return in, nil
-	})))
+	})
+	c := newCluster(t, []Definition{w}, workerService)
 	run, err := w.On(c.nodes[0]).ForTenant("t").Submit(context.Background(), "k", 10)
 	if err != nil {
 		t.Fatal(err)
@@ -115,20 +121,22 @@ func TestIgnoredInvalidEarlySignalCannotSucceed(t *testing.T) {
 }
 
 func TestEachPublishesAttentionAndResumeClearsIt(t *testing.T) {
-	op := NewOperation[int, int](NewService("worker"), "item").ReadOnly()
+	op := NewOperation[int, int]("worker", "item").ReadOnly()
 	w := MustDefine(
 		"group-attention",
 		"v1",
 		func(b *Builder, in Ref[[]int]) Plan[[]int] { return Plan[[]int]{Result: Each(b, op, in)} },
 	)
 	var repaired atomic.Bool
-	c := newCluster(t, []Definition{w}, NewService("worker", op.Bind(func(_ Call, in int) (int, error) {
+	workerService := NewService("worker")
+	op.On(workerService).Bind(func(_ Call, in int) (int, error) {
 		if !repaired.Load() {
 			return 0, Attention("needs_operator")
 		}
 
 		return in, nil
-	})))
+	})
+	c := newCluster(t, []Definition{w}, workerService)
 	run, err := w.On(c.nodes[0]).ForTenant("t").Submit(context.Background(), "k", []int{1})
 	if err != nil {
 		t.Fatal(err)
@@ -176,14 +184,14 @@ func TestCancelledFinalFanoutNeverNotifies(t *testing.T) {
 		}
 
 		t.Run(name, func(t *testing.T) {
-			op := NewOperation[int, int](NewService("worker"), "allocate").Reversible()
+			op := NewOperation[int, int]("worker", "allocate").Reversible()
 			target := "worker"
 
 			if remote {
 				target = "notifier"
 			}
 
-			notify := NewOperation[[]int, Unit](NewService(target), "notify")
+			notify := NewOperation[[]int, Unit](target, "notify")
 			w := MustDefine("cancel-fanout", "v1", func(b *Builder, in Ref[[]int]) Plan[[]int] {
 				result := Each(b, op, in)
 
@@ -204,19 +212,24 @@ func TestCancelledFinalFanoutNeverNotifies(t *testing.T) {
 
 				return in, nil
 			}}
-			work := WithCompensation[int, int](
-				op.Bind(func(call Call, in int) (int, error) { return Effect(call, "create", adapter, in) }),
+			worker := NewService("worker")
+			op.On(worker).Bind(func(call Call, in int) (int, error) {
+				return Effect(call, "create", adapter, in)
+			}).WithCompensation(func(Call, Compensation[int, int]) (Unit, error) {
+				undos.Add(1)
 
-				func(Call, Compensation[int, int]) (Unit, error) { undos.Add(1); return Unit{}, nil },
-			)
+				return Unit{}, nil
+			})
 
-			notification := notify.Bind(func(Call, []int) (Unit, error) { sent.Add(1); return Unit{}, nil })
-			svcs := []*Service{NewService("worker", work, notification)}
+			svcs := []*Service{worker}
+			notifier := worker
 
 			if remote {
-				svcs = []*Service{NewService("worker", work), NewService("notifier", notification)}
+				notifier = NewService("notifier")
+				svcs = append(svcs, notifier)
 			}
 
+			notify.On(notifier).Bind(func(Call, []int) (Unit, error) { sent.Add(1); return Unit{}, nil })
 			c := newCluster(t, []Definition{w}, svcs...)
 			run, err := w.On(c.nodes[0]).ForTenant("t").Submit(context.Background(), "k", []int{1})
 			if err != nil {
@@ -252,7 +265,7 @@ func TestInvalidFailureKindIsNotTreatedAsRetry(t *testing.T) {
 }
 
 func TestConcurrentManagedOperationsFailClosed(t *testing.T) {
-	op := NewOperation[int, int](NewService("worker"), "effect")
+	op := NewOperation[int, int]("worker", "effect")
 	w := MustDefine(
 		"concurrent-call",
 		"v1",
@@ -267,7 +280,8 @@ func TestConcurrentManagedOperationsFailClosed(t *testing.T) {
 
 		return in, nil
 	}}
-	c := newCluster(t, []Definition{w}, NewService("worker", op.Bind(func(call Call, in int) (int, error) {
+	workerService := NewService("worker")
+	op.On(workerService).Bind(func(call Call, in int) (int, error) {
 		done := make(chan error, 1)
 		go func() { _, err := Effect(call, "effect", a, in); done <- err }()
 		<-started
@@ -279,7 +293,8 @@ func TestConcurrentManagedOperationsFailClosed(t *testing.T) {
 		}
 
 		return in, nil
-	})))
+	})
+	c := newCluster(t, []Definition{w}, workerService)
 	run, err := w.On(c.nodes[0]).ForTenant("t").Submit(context.Background(), "k", 1)
 	if err != nil {
 		t.Fatal(err)
@@ -341,7 +356,7 @@ func TestTypedNilDependenciesAreRejected(t *testing.T) {
 		"worker",
 		server,
 
-		func() []Binding { t.Fatal("binding evaluated for nil server"); return nil },
+		func(*Service) { t.Fatal("binding evaluated for nil server") },
 	)
 	_, err = NewNode(
 		Config{

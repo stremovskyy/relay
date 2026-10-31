@@ -4,13 +4,12 @@
 
 ### Contracts
 
-- [Quickstart](examples/quickstart/main.go) uses `relay.NewOperation` with
-  `relay.Func` for plain functions. Pass a handler that takes `relay.Call`
-  directly or omit it to [share a contract](docs/API.md#shared-contracts).
+- [Quickstart](examples/quickstart/main.go) registers ordinary Go functions
+  on one service with `.Bind(relay.Func(fn))`. Both `.Bind` and `.BindAtomic`
+  return the operation. Local `.BindAtomic` selects SQL transaction mode.
+- Declare [shared contracts](docs/API.md#shared-contracts) with a service
+  name. Each worker uses `.On(service)` to bind its own copy.
 - Operations and workflows default to `v1`. Each has a `.Version` method.
-  Chain `.ReadOnly()`, `.Atomic()` or `.Reversible()` on the operation.
-- Workers attach handlers to shared contracts with `operation.Bind(handler)`
-  or `operation.BindAtomic(handler)`.
 - The optional [generator](docs/API.md#optional-code-generation) emits
   operations and bindings. Add `//relay:plan` for typed plan methods.
 - `relay.NewService` and generated binders return `*relay.Service`. Pass the

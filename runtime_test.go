@@ -29,9 +29,9 @@ type testCompleted struct {
 }
 
 var (
-	testCharge  = NewOperation[testRequest, testCharged](NewService("banker"), "charge")
-	testReceipt = NewOperation[testCharged, testCompleted](NewService("receipts"), "register")
-	testNotify  = NewOperation[testCompleted, Unit](NewService("notifier"), "send")
+	testCharge  = NewOperation[testRequest, testCharged]("banker", "charge")
+	testReceipt = NewOperation[testCharged, testCompleted]("receipts", "register")
+	testNotify  = NewOperation[testCompleted, Unit]("notifier", "send")
 )
 
 func paymentWorkflow() Workflow[testRequest, testCompleted] {
@@ -128,24 +128,20 @@ func snapshotTest(t *testing.T, run Run[testCompleted]) Snapshot {
 }
 
 func basicServices(notifications *atomic.Int32) []*Service {
-	return []*Service{
-		NewService(
-			"banker",
-			testCharge.Bind(
-				func(c Call, in testRequest) (testCharged, error) { return testCharged{"pay", in.Amount}, nil },
-			),
-		),
-		NewService(
-			"receipts",
-			testReceipt.Bind(
-				func(c Call, in testCharged) (testCompleted, error) { return testCompleted{in.Payment, "receipt"}, nil },
-			),
-		),
-		NewService(
-			"notifier",
+	bankerService := NewService("banker")
+	testCharge.On(bankerService).
+		Bind(func(c Call, in testRequest) (testCharged, error) { return testCharged{"pay", in.Amount}, nil })
+	receiptsService := NewService("receipts")
+	testReceipt.On(receiptsService).
+		Bind(func(c Call, in testCharged) (testCompleted, error) { return testCompleted{in.Payment, "receipt"}, nil })
+	notifierService := NewService("notifier")
+	testNotify.On(notifierService).
+		Bind(func(c Call, in testCompleted) (Unit, error) { notifications.Add(1); return Unit{}, nil })
 
-			testNotify.Bind(func(c Call, in testCompleted) (Unit, error) { notifications.Add(1); return Unit{}, nil }),
-		),
+	return []*Service{
+		bankerService,
+		receiptsService,
+		notifierService,
 	}
 }
 
@@ -292,12 +288,9 @@ func TestUnknownExternalResultUsesResolveNotExecute(t *testing.T) {
 		},
 	}
 	svcs := basicServices(&notify)
-	svcs[0] = NewService(
-		"banker",
-		testCharge.Bind(
-			func(c Call, in testRequest) (testCharged, error) { return Effect(c, "charge.v1", adapter, in) },
-		),
-	)
+	svcs[0] = NewService("banker")
+	testCharge.On(svcs[0]).
+		Bind(func(c Call, in testRequest) (testCharged, error) { return Effect(c, "charge.v1", adapter, in) })
 	c := newCluster(t, []Definition{w}, svcs...)
 	run := startTest(t, c, w)
 	c.pump(t, 40)
@@ -319,11 +312,12 @@ func TestIgnoredUncertainEffectCannotBecomeSuccess(t *testing.T) {
 		},
 	}
 	svcs := basicServices(&notify)
-	svcs[0] = NewService("banker", testCharge.Bind(func(c Call, in testRequest) (testCharged, error) {
+	svcs[0] = NewService("banker")
+	testCharge.On(svcs[0]).Bind(func(c Call, in testRequest) (testCharged, error) {
 		_, _ = Effect(c, "charge.v1", adapter, in)
 
 		return testCharged{"fake", 250}, nil
-	}))
+	})
 	c := newCluster(t, []Definition{w}, svcs...)
 	run := startTest(t, c, w)
 	c.pump(t, 30)
@@ -338,12 +332,9 @@ func TestFinalSuccessDoesNotDependOnNotifier(t *testing.T) {
 	w := paymentWorkflow()
 	var count atomic.Int32
 	svcs := basicServices(&count)
-	svcs[2] = NewService(
-		"notifier",
-		testNotify.Bind(
-			func(Call, testCompleted) (Unit, error) { return Unit{}, Retry("push_down", time.Millisecond) },
-		),
-	)
+	svcs[2] = NewService("notifier")
+	testNotify.On(svcs[2]).
+		Bind(func(Call, testCompleted) (Unit, error) { return Unit{}, Retry("push_down", time.Millisecond) })
 	c := newCluster(t, []Definition{w}, svcs...)
 	run := startTest(t, c, w)
 	c.pump(t, 40)
@@ -358,12 +349,13 @@ func TestConcurrentReplicasFenceHandlers(t *testing.T) {
 	var count atomic.Int32
 	var charges atomic.Int32
 	svcs := basicServices(&count)
-	svcs[0] = NewService("banker", testCharge.Bind(func(c Call, in testRequest) (testCharged, error) {
+	svcs[0] = NewService("banker")
+	testCharge.On(svcs[0]).Bind(func(c Call, in testRequest) (testCharged, error) {
 		charges.Add(1)
 		time.Sleep(time.Millisecond)
 
 		return testCharged{"pay", in.Amount}, nil
-	}))
+	})
 	c := newCluster(t, []Definition{w}, svcs...)
 	run := startTest(t, c, w)
 	var wg sync.WaitGroup
@@ -448,7 +440,7 @@ func TestCancelBeforeAnyWorkQuiescesEveryParticipant(t *testing.T) {
 
 func TestEffectReplayDoesNotRewriteJournal(t *testing.T) {
 	ctx := context.Background()
-	op := NewOperation[int, int](NewService("worker"), "submit")
+	op := NewOperation[int, int]("worker", "submit")
 	w := MustDefine("replay", "v1", func(b *Builder, in Ref[int]) Plan[int] {
 		return Plan[int]{Result: CallTask(b, op, in)}
 	})
@@ -476,7 +468,9 @@ func TestEffectReplayDoesNotRewriteJournal(t *testing.T) {
 
 				return Effect(call, "submit", provider, in)
 			}
-			c := newCluster(t, []Definition{w}, NewService("worker", op.Bind(handler)))
+			workerService := NewService("worker")
+			op.On(workerService).Bind(handler)
+			c := newCluster(t, []Definition{w}, workerService)
 			n := c.nodes[0]
 			run, err := w.On(n).ForTenant("tenant").Submit(ctx, "key", 42)
 			if err != nil {

@@ -14,9 +14,14 @@ const defaultContractVersion = "v1"
 type Unit struct{}
 
 type (
-	// Operation is a typed declaration shared with its handler during setup.
+	// Operation describes a typed step. A shared contract has no local service.
 	// Build and NewNode each capture the settings at the time of the call.
-	Operation[I, O any] struct{ spec *OperationSpec }
+	Operation[I, O any] struct {
+		spec         *OperationSpec
+		service      *Service
+		bound        *Binding
+		fromContract bool
+	}
 
 	// OperationSpec records the identity, schemas and execution mode of an operation.
 	OperationSpec struct {
@@ -102,38 +107,72 @@ func schemaName(t reflect.Type) string {
 	}
 }
 
-// NewOperation declares a v1 operation. Supply one handler to register it on
-// service, or omit it and call [Operation.Bind] or [Operation.BindAtomic]
-// in the worker.
-// [Func] adapts a plain Go function to the handler signature.
-func NewOperation[I, O any](service *Service, name string, handler ...func(Call, I) (O, error)) Operation[I, O] {
-	if service == nil {
-		return Operation[I, O]{}
-	}
-
-	if len(handler) > 1 {
-		service.invalid = "multiple handlers for operation " + name
-
-		return Operation[I, O]{}
-	}
-
-	op := Operation[I, O]{spec: &OperationSpec{
-		Service:    service.Name,
+// NewOperation declares a v1 operation. Pass a *Service for local registration,
+// or its name for a shared contract. Use [Operation.On] to bind a shared
+// contract to a worker. Supplying a handler is shorthand for [Operation.Bind].
+func NewOperation[I, O any, S string | *Service](
+	service S,
+	name string,
+	handler ...func(Call, I) (O, error),
+) Operation[I, O] {
+	spec := &OperationSpec{
 		Name:       name,
 		Version:    defaultContractVersion,
 		InputType:  typeName[I](),
 		OutputType: typeName[O](),
-	}}
+	}
+	op := Operation[I, O]{spec: spec}
 
-	if len(handler) == 1 {
-		service.Bindings = append(service.Bindings, op.Bind(handler[0]))
+	switch s := any(service).(type) {
+	case string:
+		spec.Service = s
+
+	case *Service:
+		if s == nil {
+			return Operation[I, O]{}
+		}
+
+		spec.Service = s.Name
+		op.service = s
 	}
 
-	return op
+	switch len(handler) {
+	case 0:
+		return op
+	case 1:
+		return op.Bind(handler[0])
+	default:
+		return op.invalid("multiple handlers")
+	}
 }
 
-// Func adapts a plain function for [NewOperation]. It does not register a
-// handler or mark the operation read-only.
+// On returns a private copy for a worker with the same service name.
+// It copies the contract without copying any handlers.
+func (op Operation[I, O]) On(service *Service) Operation[I, O] {
+	if service == nil {
+		return Operation[I, O]{}
+	}
+
+	spec := op.definition()
+
+	if spec.Service != service.Name {
+		service.invalid = "binding service mismatch"
+
+		return Operation[I, O]{}
+	}
+
+	return Operation[I, O]{spec: &spec, service: service, fromContract: true}
+}
+
+func (op Operation[I, O]) invalid(reason string) Operation[I, O] {
+	if op.service != nil {
+		op.service.invalid = reason + " for operation " + op.spec.Name
+	}
+
+	return Operation[I, O]{}
+}
+
+// Func adapts a plain function for [Operation.Bind] or [NewOperation].
 func Func[I, O any](fn func(I) O) func(Call, I) (O, error) {
 	if fn == nil {
 		return nil
@@ -151,9 +190,17 @@ func (op Operation[I, O]) definition() OperationSpec {
 }
 
 func (op Operation[I, O]) configure(set func(*OperationSpec)) Operation[I, O] {
-	if op.spec != nil {
-		set(op.spec)
+	if op.spec == nil {
+		return op
 	}
+
+	if op.service == nil {
+		// Shared declarations can be reused by concurrent workers.
+		spec := *op.spec
+		op.spec = &spec
+	}
+
+	set(op.spec)
 
 	return op
 }
@@ -174,12 +221,12 @@ func (op Operation[I, O]) WithAttemptTimeout(timeout time.Duration) Operation[I,
 	return op.configure(func(s *OperationSpec) { s.AttemptTimeout = timeout })
 }
 
-// Reversible requires a matching compensation handler.
+// Reversible declares that a shared contract requires a compensation handler.
 func (op Operation[I, O]) Reversible() Operation[I, O] {
 	return op.configure(func(s *OperationSpec) { s.Reversible = true })
 }
 
-// Atomic requires a handler bound with [Operation.BindAtomic].
+// Atomic declares a shared SQL contract. For local handlers, [Operation.BindAtomic] sets this automatically.
 func (op Operation[I, O]) Atomic() Operation[I, O] {
 	return op.configure(func(s *OperationSpec) { s.Atomic = true })
 }
@@ -194,8 +241,7 @@ type Compensation[I, O any] struct {
 
 // Binding connects a declared operation to its local implementation.
 type Binding struct {
-	invalid string
-	spec    *OperationSpec
+	spec *OperationSpec
 
 	execute func(Call, json.RawMessage) (json.RawMessage, error)
 	atomic  func(Transaction, json.RawMessage) (json.RawMessage, error)
@@ -235,25 +281,42 @@ func encode[T any](v T) (json.RawMessage, error) {
 	return json.Marshal(v)
 }
 
-// Bind returns a binding for [NewService]. Use [Effect] or [Local] for
-// side effects inside fn. Direct I/O can repeat on every attempt.
-func (op Operation[I, O]) Bind(fn func(Call, I) (O, error)) Binding {
+// Bind registers a managed handler on the local service and returns the operation.
+// Use [Effect] or [Local] for side effects. Direct I/O can repeat on every attempt.
+func (op Operation[I, O]) Bind(fn func(Call, I) (O, error)) Operation[I, O] {
 	if fn == nil {
-		return Binding{invalid: "nil handler"}
+		return op.invalid("nil handler")
 	}
 
-	return Binding{spec: op.spec, execute: bindHandler(fn)}
+	return op.register(&Binding{execute: bindHandler(fn)})
 }
 
-// BindAtomic returns a binding for an operation declared with [Operation.Atomic].
+// BindAtomic registers a SQL handler and marks a local operation atomic.
+// Shared contracts must declare [Operation.Atomic] before [Operation.On].
 // Use only the supplied transaction. Returning an error rolls back business
 // changes and the successful result together.
-func (op Operation[I, O]) BindAtomic(fn func(Transaction, I) (O, error)) Binding {
+func (op Operation[I, O]) BindAtomic(fn func(Transaction, I) (O, error)) Operation[I, O] {
 	if fn == nil {
-		return Binding{invalid: "nil atomic handler"}
+		return op.invalid("nil atomic handler")
 	}
 
-	return Binding{spec: op.spec, atomic: bindHandler(fn)}
+	return op.register(&Binding{atomic: bindHandler(fn)})
+}
+
+func (op Operation[I, O]) register(b *Binding) Operation[I, O] {
+	if op.service == nil {
+		return Operation[I, O]{}
+	}
+
+	if b.atomic != nil && !op.fromContract {
+		op.spec.Atomic = true
+	}
+
+	b.spec = op.spec
+	op.service.Bindings = append(op.service.Bindings, b)
+	op.bound = b
+
+	return op
 }
 
 func bindHandler[C, I, O any](fn func(C, I) (O, error)) func(C, json.RawMessage) (json.RawMessage, error) {
@@ -277,15 +340,17 @@ func bindHandler[C, I, O any](fn func(C, I) (O, error)) func(C, json.RawMessage)
 	}
 }
 
-// WithCompensation attaches a managed undo handler to a reversible binding.
-func WithCompensation[I, O any](b Binding, fn func(Call, Compensation[I, O]) (Unit, error)) Binding {
-	if fn == nil || b.spec == nil || b.spec.InputType != typeName[I]() || b.spec.OutputType != typeName[O]() {
-		b.invalid = "invalid compensation handler or types"
-
-		return b
+// WithCompensation registers an undo handler after [Operation.Bind].
+func (op Operation[I, O]) WithCompensation(fn func(Call, Compensation[I, O]) (Unit, error)) Operation[I, O] {
+	if fn == nil || op.bound == nil || op.bound.execute == nil || op.bound.undo != nil {
+		return op.invalid("invalid compensation handler")
 	}
 
-	b.undo = func(c Call, raw json.RawMessage) (json.RawMessage, error) {
+	if !op.fromContract {
+		op.spec.Reversible = true
+	}
+
+	op.bound.undo = func(c Call, raw json.RawMessage) (json.RawMessage, error) {
 		in, err := decode[Compensation[I, O]](raw)
 		if err != nil {
 			return nil, Attention("invalid_compensation")
@@ -299,29 +364,35 @@ func WithCompensation[I, O any](b Binding, fn func(Call, Compensation[I, O]) (Un
 		return encode(out)
 	}
 
-	return b
+	return op
 }
 
 // Service groups the local bindings for one service identity.
 type Service struct {
 	Name     string
-	Bindings []Binding
+	Bindings []*Binding
 	invalid  string
 }
 
 // NewService creates a service for registering handlers before [NewNode].
-func NewService(name string, bindings ...Binding) *Service {
-	return &Service{Name: name, Bindings: bindings}
+func NewService(name string) *Service {
+	return &Service{Name: name}
 }
 
-// BindService is used by generated bindings to validate an implementation
-// before taking method values (which panics on a nil interface).
-func BindService(name string, server any, build func() []Binding) *Service {
-	if nilLike(server) || build == nil {
-		return &Service{Name: name, invalid: "nil service implementation"}
+// BindService validates generated service implementations before taking
+// method values, which would panic on a nil interface.
+func BindService(name string, server any, register func(*Service)) *Service {
+	service := NewService(name)
+
+	if nilLike(server) || register == nil {
+		service.invalid = "nil service implementation"
+
+		return service
 	}
 
-	return NewService(name, build()...)
+	register(service)
+
+	return service
 }
 
 func nilLike(v any) bool {

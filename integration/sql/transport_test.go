@@ -57,33 +57,30 @@ func TestSQLTransportRecovery(t *testing.T) {
 			defer cancel()
 
 			const service = "worker"
-			contract := relay.NewService(service)
-			wait := relay.NewOperation[int, int](contract, "wait").ReadOnly()
-			save := relay.NewOperation[int, int](contract, "save").Atomic()
+			wait := relay.NewOperation[int, int](service, "wait").ReadOnly()
+			save := relay.NewOperation[int, int](service, "save").Atomic()
 			flow := relay.MustDefine("approval", "v1", func(b *relay.Builder, in relay.Ref[int]) relay.Plan[int] {
 				approved := relay.CallTask(b, wait, in)
 
 				return relay.Plan[int]{Result: relay.CallTask(b, save, approved)}
 			})
 			var saves atomic.Int32
-			binding := relay.NewService(
-				service,
-				wait.Bind(func(c relay.Call, _ int) (int, error) {
-					return relay.Await[int](c, "approved", time.Hour)
-				}),
-				save.BindAtomic(func(tx relay.Transaction, v int) (int, error) {
-					db, err := tx.SQL()
-					if err != nil {
-						return 0, err
-					}
+			binding := relay.NewService(service)
+			wait.On(binding).Bind(func(c relay.Call, _ int) (int, error) {
+				return relay.Await[int](c, "approved", time.Hour)
+			})
+			save.On(binding).BindAtomic(func(tx relay.Transaction, v int) (int, error) {
+				db, err := tx.SQL()
+				if err != nil {
+					return 0, err
+				}
 
-					saves.Add(1)
-					var one int
-					err = db.QueryRowContext(tx.Context(), "SELECT 1").Scan(&one)
+				saves.Add(1)
+				var one int
+				err = db.QueryRowContext(tx.Context(), "SELECT 1").Scan(&one)
 
-					return v + one, err
-				}),
-			)
+				return v + one, err
+			})
 			ns := "local-" + rand.Text()
 			cfg := tc.worker(t, ns, service)
 			cfg.Definitions = []relay.Definition{flow}
@@ -161,8 +158,8 @@ func TestSQLTransportRecoversDistributedOutbox(t *testing.T) {
 			defer cancel()
 
 			ns := "outbox-" + rand.Text()
-			a := relay.NewOperation[int, int](relay.NewService("first"), "double").ReadOnly()
-			b := relay.NewOperation[int, int](relay.NewService("last"), "increment").ReadOnly()
+			a := relay.NewOperation[int, int]("first", "double").ReadOnly()
+			b := relay.NewOperation[int, int]("last", "increment").ReadOnly()
 			flow := relay.MustDefine("distributed", "v1", func(p *relay.Builder, in relay.Ref[int]) relay.Plan[int] {
 				doubled := relay.CallTask(p, a, in)
 
@@ -170,10 +167,8 @@ func TestSQLTransportRecoversDistributedOutbox(t *testing.T) {
 			})
 			first := tc.worker(t, ns, "first", "last")
 			first.Definitions = []relay.Definition{flow}
-			firstBinding := relay.NewService(
-				"first",
-				a.Bind(func(_ relay.Call, v int) (int, error) { return v * 2, nil }),
-			)
+			firstBinding := relay.NewService("first")
+			a.On(firstBinding).Bind(func(_ relay.Call, v int) (int, error) { return v * 2, nil })
 			origin, err := relay.NewNode(first, firstBinding)
 			if err != nil {
 				t.Fatal(err)
@@ -207,13 +202,15 @@ func TestSQLTransportRecoversDistributedOutbox(t *testing.T) {
 			last := tc.worker(t, ns, "last", "first")
 			last.Definitions = first.Definitions
 			var calls atomic.Int32
+			lastService := relay.NewService("last")
+			b.On(lastService).Bind(func(_ relay.Call, v int) (int, error) {
+				calls.Add(1)
+
+				return v + 1, nil
+			})
 			receiver, err := relay.NewNode(
 				last,
-				relay.NewService("last", b.Bind(func(_ relay.Call, v int) (int, error) {
-					calls.Add(1)
-
-					return v + 1, nil
-				})),
+				lastService,
 			)
 			if err != nil {
 				t.Fatal(err)
@@ -257,9 +254,8 @@ func TestSQLTransportResumesLocalEach(t *testing.T) {
 			defer cancel()
 
 			const service = "batch"
-			contract := relay.NewService(service)
-			item := relay.NewOperation[int, int](contract, "item").ReadOnly()
-			notify := relay.NewOperation[[]int, relay.Unit](contract, "notify")
+			item := relay.NewOperation[int, int](service, "item").ReadOnly()
+			notify := relay.NewOperation[[]int, relay.Unit](service, "notify")
 			flow := relay.MustDefine("local", "v1", func(b *relay.Builder, in relay.Ref[[]int]) relay.Plan[[]int] {
 				values := relay.Each(b, item, in)
 
@@ -287,23 +283,22 @@ func TestSQLTransportResumesLocalEach(t *testing.T) {
 			}
 
 			calls, notified := 0, false
-			worker, err := relay.NewNode(cfg, relay.NewService(
-				service,
-				item.Bind(func(c relay.Call, v int) (int, error) {
-					calls++
+			batch := relay.NewService(service)
+			item.On(batch).Bind(func(c relay.Call, v int) (int, error) {
+				calls++
 
-					if v == 32 && c.Attempt() == 1 {
-						return 0, relay.Retry("retry_last", time.Millisecond)
-					}
+				if v == 32 && c.Attempt() == 1 {
+					return 0, relay.Retry("retry_last", time.Millisecond)
+				}
 
-					return v, nil
-				}),
-				notify.Bind(func(_ relay.Call, _ []int) (relay.Unit, error) {
-					notified = true
+				return v, nil
+			})
+			notify.On(batch).Bind(func(_ relay.Call, _ []int) (relay.Unit, error) {
+				notified = true
 
-					return relay.Unit{}, relay.Reject("unavailable")
-				}),
-			))
+				return relay.Unit{}, relay.Reject("unavailable")
+			})
+			worker, err := relay.NewNode(cfg, batch)
 			if err != nil {
 				t.Fatal(err)
 			}

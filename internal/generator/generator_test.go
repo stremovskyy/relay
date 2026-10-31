@@ -31,8 +31,8 @@ func TestGeneratesTypedBindingsAndPlan(t *testing.T) {
 	for _, part := range []string{
 		"BindStorage(server Storage) *relay.Service",
 		"type CreatePlan struct",
-		`relay.NewOperation[Request, Ready](relay.NewService("storage"), "allocate").Reversible()`,
-		"relay.WithCompensation[Request, Ready](StorageAllocateOperation.Bind(server.Allocate), server.Release)",
+		`relay.NewOperation[Request, Ready]("storage", "allocate").Reversible()`,
+		"StorageAllocateOperation.On(service).Bind(server.Allocate).WithCompensation(server.Release)",
 		"func (p StoragePlan) Allocate(arg0 relay.Ref[Request]) relay.Ref[Ready]",
 		"return relay.CallTask(p.builder, StorageAllocateOperation, arg0)",
 	} {
@@ -104,9 +104,9 @@ var root = p.Clean(".")
 
 	for _, part := range []string{
 		`clock "time"`,
-		`StorageLookupOperation = relay.NewOperation[string, clock.Time](relay.NewService("storage"), "lookup").Version("v2").ReadOnly()`,
-		"StorageLookupOperation.Bind(server.Lookup)",
-		"StorageSaveOperation.BindAtomic(server.Save)",
+		`StorageLookupOperation = relay.NewOperation[string, clock.Time]("storage", "lookup").Version("v2").ReadOnly()`,
+		"StorageLookupOperation.On(service).Bind(server.Lookup)",
+		"StorageSaveOperation.On(service).BindAtomic(server.Save)",
 	} {
 		if !strings.Contains(s, part) {
 			t.Errorf("missing %s", part)

@@ -27,14 +27,15 @@ func TestTenantAdmissionAcrossWriters(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			op := relay.NewOperation[int, int](relay.NewService("worker"), "run").ReadOnly()
+			op := relay.NewOperation[int, int]("worker", "run").ReadOnly()
 			flow := relay.MustDefine("job", "v1", func(b *relay.Builder, i relay.Ref[int]) relay.Plan[int] {
 				return relay.Plan[int]{Result: relay.CallTask(b, op, i)}
 			})
 			ns := "cap-" + rand.Text()
 			started, release := make(chan struct{}, 10), make(chan struct{})
 			var active atomic.Int32
-			binding := relay.NewService("worker", op.Bind(func(c relay.Call, i int) (int, error) {
+			binding := relay.NewService("worker")
+			op.On(binding).Bind(func(c relay.Call, i int) (int, error) {
 				if c.Tenant() == "a" {
 					if active.Add(1) > 1 {
 						t.Error("two replicas ran the same tenant")
@@ -52,7 +53,7 @@ func TestTenantAdmissionAcrossWriters(t *testing.T) {
 				}
 
 				return i, nil
-			}))
+			})
 			worker := func() *relay.Node {
 				cfg := tc.worker(t, ns, "worker")
 				cfg.Concurrency = 1
@@ -124,14 +125,16 @@ func TestPruneAndListSQL(t *testing.T) {
 			defer cancel()
 
 			cfg := tc.worker(t, "prune-"+rand.Text(), "worker")
-			op := relay.NewOperation[int, int](relay.NewService("worker"), "work").ReadOnly()
+			op := relay.NewOperation[int, int]("worker", "work").ReadOnly()
 			flow := relay.MustDefine("batch", "v1", func(b *relay.Builder, in relay.Ref[[]int]) relay.Plan[[]int] {
 				return relay.Plan[[]int]{Result: relay.Each(b, op, in)}
 			})
 			cfg.Definitions = []relay.Definition{flow}
+			workerService := relay.NewService("worker")
+			op.On(workerService).Bind(func(c relay.Call, i int) (int, error) { return i, nil })
 			worker, err := relay.NewNode(
 				cfg,
-				relay.NewService("worker", op.Bind(func(c relay.Call, i int) (int, error) { return i, nil })),
+				workerService,
 			)
 			if err != nil {
 				t.Fatal(err)
@@ -205,13 +208,13 @@ func TestWorkerReplacementRollsBackAtomicWrite(t *testing.T) {
 			}
 
 			ns := "replace-" + rand.Text()
-			op := relay.NewOperation[int, int](relay.NewService("worker"), "save").Atomic()
-			flow := relay.MustDefine("handoff", "v1", func(b *relay.Builder, in relay.Ref[int]) relay.Plan[int] {
-				return relay.Plan[int]{Result: relay.CallTask(b, op, in)}
-			})
 			started := make(chan struct{})
 			var calls atomic.Int32
-			binding := relay.NewService("worker", op.BindAtomic(func(tx relay.Transaction, i int) (int, error) {
+			service := relay.NewService("worker")
+			op := relay.NewOperation[int, int](
+				service,
+				"save",
+			).BindAtomic(func(tx relay.Transaction, i int) (int, error) {
 				h, err := tx.SQL()
 				if err != nil {
 					return 0, err
@@ -235,7 +238,8 @@ func TestWorkerReplacementRollsBackAtomicWrite(t *testing.T) {
 				}
 
 				return i, nil
-			}))
+			})
+			flow := relay.Pipe[int, int]("handoff").Then(op).MustBuild()
 			worker := func() *relay.Node {
 				cfg := tc.worker(t, ns, "worker")
 				cfg.Definitions = []relay.Definition{flow}
@@ -243,7 +247,7 @@ func TestWorkerReplacementRollsBackAtomicWrite(t *testing.T) {
 				cfg.MaxAttempts = 1
 				cfg.TenantConcurrency = 1
 				cfg.PollInterval = 10 * time.Millisecond
-				n, err := relay.NewNode(cfg, binding)
+				n, err := relay.NewNode(cfg, service)
 				if err != nil {
 					t.Fatal(err)
 				}

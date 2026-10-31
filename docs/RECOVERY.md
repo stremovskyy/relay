@@ -72,9 +72,18 @@ An identical replay of an already accepted signal remains idempotent.
 
 ## Explicit compensations
 
-In a hand-written plan, chain `.Reversible()` on a shared operation. Attach
-the undo handler with `relay.WithCompensation(op.Bind(allocate), release)`
-and set `OnFailure: relay.Compensate` in the plan.
+Register an undo handler after the managed handler and set
+`OnFailure: relay.Compensate` in the plan.
+
+```go
+allocate := relay.NewOperation[Request, Resource](storage, "allocate").
+    Bind(allocateHandler).
+    WithCompensation(releaseHandler)
+```
+
+For a [shared contract](API.md#shared-contracts), declare `.Reversible()` in
+the contract package. In each worker, use
+`contracts.Allocate.On(storage).Bind(allocateHandler).WithCompensation(releaseHandler)`.
 
 With [code generation](API.md#optional-code-generation), declare both
 methods on the same interface and name the compensator with `//relay:undo`.

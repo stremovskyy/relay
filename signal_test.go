@@ -12,11 +12,13 @@ func startSignalTest(
 	handler func(Call, string) (string, error),
 ) (*cluster, Run[string], string) {
 	t.Helper()
-	op := NewOperation[string, string](NewService("worker"), "wait").ReadOnly()
+	op := NewOperation[string, string]("worker", "wait").ReadOnly()
 	w := MustDefine("signal-wait", "v1", func(b *Builder, in Ref[string]) Plan[string] {
 		return Plan[string]{Result: CallTask(b, op, in)}
 	})
-	c := newCluster(t, []Definition{w}, NewService("worker", op.Bind(handler)))
+	workerService := NewService("worker")
+	op.On(workerService).Bind(handler)
+	c := newCluster(t, []Definition{w}, workerService)
 	c.nodes[0].cfg.MaxAttempts = attempts
 	run, err := w.On(c.nodes[0]).ForTenant("tenant").Submit(context.Background(), "request", "in")
 	if err != nil {

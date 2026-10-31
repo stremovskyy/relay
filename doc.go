@@ -1,8 +1,9 @@
 // Package relay runs typed workflows across services.
 //
-// Use [NewOperation] to register a handler on a [Service]. [Func] adapts
-// a plain Go function. A handler that takes a [Call] can return an error.
-// For shared contracts, omit the handler and call [Operation.Bind] in the worker.
+// Declare operations with [NewOperation]. [Operation.Bind] and
+// [Operation.BindAtomic] register local handlers and return the operation.
+// [Func] adapts a plain Go function. For shared contracts, pass the service
+// name and use [Operation.On] to attach a worker before binding.
 // Chain [Operation.ReadOnly] for operations without side effects.
 // Chain [Pipeline.Each] and [Pipeline.Then] with [Pipe], or use [Define] for
 // dependency graphs. [Pipeline.Build] checks the types between steps.

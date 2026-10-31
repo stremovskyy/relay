@@ -9,8 +9,8 @@ import (
 
 func TestRetryPolicyFollowsAcceptedPlan(t *testing.T) {
 	ctx := context.Background()
-	plain := NewOperation[int, int](NewService("worker"), "deliver")
-	custom := NewOperation[int, int](NewService("worker"), "deliver").WithRetry(RetryPolicy{
+	plain := NewOperation[int, int]("worker", "deliver")
+	custom := NewOperation[int, int]("worker", "deliver").WithRetry(RetryPolicy{
 		MaxAttempts: 3, MinDelay: time.Second, MaxDelay: time.Hour,
 	})
 	define := func(version string, op Operation[int, int]) Workflow[int, int] {
@@ -25,7 +25,7 @@ func TestRetryPolicyFollowsAcceptedPlan(t *testing.T) {
 		t.Fatal("retry policy missing from manifest hash")
 	}
 
-	empty := NewOperation[int, int](NewService("worker"), "deliver").WithRetry(RetryPolicy{})
+	empty := NewOperation[int, int]("worker", "deliver").WithRetry(RetryPolicy{})
 
 	if old.Definition().Hash != define("v1", empty).Definition().Hash {
 		t.Fatal("empty override changed the manifest")
@@ -41,7 +41,9 @@ func TestRetryPolicyFollowsAcceptedPlan(t *testing.T) {
 			return 0, Retry("delivery", 24*time.Hour)
 		}
 	}
-	c := newCluster(t, []Definition{old, current}, NewService("worker", custom.Bind(deliver)))
+	workerService := NewService("worker")
+	custom.On(workerService).Bind(deliver)
+	c := newCluster(t, []Definition{old, current}, workerService)
 	n := c.nodes[0]
 	n.cfg.MaxAttempts = 1
 	start := c.clock.Now()
@@ -74,7 +76,9 @@ func TestRetryPolicyFollowsAcceptedPlan(t *testing.T) {
 	check(run, 1, wake)
 
 	// Another replica can serve both versions with the original binding.
-	replacement, err := NewNode(n.cfg, NewService("worker", plain.Bind(deliver)))
+	replica := NewService("worker")
+	plain.On(replica).Bind(deliver)
+	replacement, err := NewNode(n.cfg, replica)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +109,7 @@ func TestRetryPolicyValidation(t *testing.T) {
 	for _, p := range []RetryPolicy{
 		{MaxAttempts: -1}, {MinDelay: -1}, {MaxDelay: -1}, {MinDelay: time.Hour, MaxDelay: time.Second},
 	} {
-		op := NewOperation[int, int](NewService("worker"), "send").WithRetry(p)
+		op := NewOperation[int, int]("worker", "send").WithRetry(p)
 		_, err := Define("delivery", "v1", func(b *Builder, in Ref[int]) Plan[int] {
 			return Plan[int]{Result: CallTask(b, op, in)}
 		})
@@ -116,14 +120,17 @@ func TestRetryPolicyValidation(t *testing.T) {
 	}
 
 	c := newCluster(t, nil, NewService("worker"))
-	op := NewOperation[int, int](NewService("worker"), "send").WithRetry(RetryPolicy{MinDelay: time.Minute})
+	op := NewOperation[int, int]("worker", "send").WithRetry(RetryPolicy{MinDelay: time.Minute})
 	flow := MustDefine("delivery", "v1", func(b *Builder, in Ref[int]) Plan[int] {
 		return Plan[int]{Result: CallTask(b, op, in)}
 	})
 	cfg := c.nodes[0].cfg
 	cfg.Definitions = []Definition{flow}
 
-	if _, err := NewNode(cfg, NewService("worker", op.Bind(func(Call, int) (int, error) { return 0, nil }))); err == nil {
+	workerService := NewService("worker")
+	op.On(workerService).Bind(func(Call, int) (int, error) { return 0, nil })
+
+	if _, err := NewNode(cfg, workerService); err == nil {
 		t.Fatal("accepted minimum above inherited maximum")
 	}
 }

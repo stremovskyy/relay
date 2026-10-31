@@ -100,13 +100,11 @@ func TestAtomicPublicationSharesWorkflowCommit(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	op := NewOperation[string, string](NewService("publisher"), "publish").Atomic()
-	w := MustDefine(
-		"publication",
-		"v1",
-		func(b *Builder, in Ref[string]) Plan[string] { return Plan[string]{Result: CallTask(b, op, in)} },
-	)
-	binding := op.BindAtomic(func(tx Transaction, in string) (string, error) {
+	publisher := NewService("publisher")
+	op := NewOperation[string, string](
+		publisher,
+		"publish",
+	).BindAtomic(func(tx Transaction, in string) (string, error) {
 		sqltx, err := tx.SQL()
 		if err != nil {
 			return "", err
@@ -116,6 +114,11 @@ func TestAtomicPublicationSharesWorkflowCommit(t *testing.T) {
 
 		return in, err
 	})
+	w := MustDefine(
+		"publication",
+		"v1",
+		func(b *Builder, in Ref[string]) Plan[string] { return Plan[string]{Result: CallTask(b, op, in)} },
+	)
 	bus := memoryTransport.New()
 	n, err := NewNode(
 		Config{
@@ -126,7 +129,7 @@ func TestAtomicPublicationSharesWorkflowCommit(t *testing.T) {
 			Definitions:       []Definition{w},
 			UnsafeDevelopment: true,
 		},
-		NewService("publisher", binding),
+		publisher,
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -173,12 +176,14 @@ func TestSubmitAtomicRollsBackAndDoesNotPrepareIdempotentRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	op := NewOperation[string, string](NewService("one"), "work").ReadOnly()
+	op := NewOperation[string, string]("one", "work").ReadOnly()
 	w := MustDefine(
 		"atomic-start",
 		"v1",
 		func(b *Builder, in Ref[string]) Plan[string] { return Plan[string]{Result: CallTask(b, op, in)} },
 	)
+	oneService := NewService("one")
+	op.On(oneService).Bind(func(_ Call, in string) (string, error) { return in, nil })
 	n, err := NewNode(
 		Config{
 			Namespace:         "test",
@@ -188,7 +193,7 @@ func TestSubmitAtomicRollsBackAndDoesNotPrepareIdempotentRetry(t *testing.T) {
 			Definitions:       []Definition{w},
 			UnsafeDevelopment: true,
 		},
-		NewService("one", op.Bind(func(_ Call, in string) (string, error) { return in, nil })),
+		oneService,
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -249,13 +254,38 @@ func TestAtomicHandlerIgnoredManagedFailureRollsBack(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	op := NewOperation[string, string](NewService("publisher"), "publish").Atomic()
+	op := NewOperation[string, string]("publisher", "publish").Atomic()
 	w := MustDefine(
 		"atomic-guard",
 		"v1",
 		func(b *Builder, in Ref[string]) Plan[string] { return Plan[string]{Result: CallTask(b, op, in)} },
 	)
 	var held Transaction
+	publisherService := NewService("publisher")
+	op.On(publisherService).BindAtomic(func(tx Transaction, in string) (string, error) {
+		held = tx
+		native, err := tx.SQL()
+		if err != nil {
+			return "", err
+		}
+
+		if _, err = native.ExecContext(tx.Context(), "INSERT INTO published VALUES (?)", in); err != nil {
+			return "", err
+		}
+
+		_, _ = Effect(
+			tx.Call,
+			"forbidden",
+			AdapterFuncs[string, string]{ExecuteFunc: func(context.Context, Invocation, string) (string, error) {
+				t.Error("remote effect inside SQL")
+
+				return "", nil
+			}},
+			in,
+		)
+
+		return in, nil
+	})
 	n, err := NewNode(
 		Config{
 			Namespace:         "test",
@@ -265,30 +295,7 @@ func TestAtomicHandlerIgnoredManagedFailureRollsBack(t *testing.T) {
 			Definitions:       []Definition{w},
 			UnsafeDevelopment: true,
 		},
-		NewService("publisher", op.BindAtomic(func(tx Transaction, in string) (string, error) {
-			held = tx
-			native, err := tx.SQL()
-			if err != nil {
-				return "", err
-			}
-
-			if _, err = native.ExecContext(tx.Context(), "INSERT INTO published VALUES (?)", in); err != nil {
-				return "", err
-			}
-
-			_, _ = Effect(
-				tx.Call,
-				"forbidden",
-				AdapterFuncs[string, string]{ExecuteFunc: func(context.Context, Invocation, string) (string, error) {
-					t.Error("remote effect inside SQL")
-
-					return "", nil
-				}},
-				in,
-			)
-
-			return in, nil
-		})),
+		publisherService,
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -329,10 +336,12 @@ func TestSubmitAtomicIgnoredManagedErrorRollsBack(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	op := NewOperation[string, string](NewService("starter"), "work").ReadOnly()
+	op := NewOperation[string, string]("starter", "work").ReadOnly()
 	flow := MustDefine("atomic-accept", "v1", func(b *Builder, in Ref[string]) Plan[string] {
 		return Plan[string]{Result: CallTask(b, op, in)}
 	})
+	starterService := NewService("starter")
+	op.On(starterService).Bind(func(_ Call, in string) (string, error) { return in, nil })
 	node, err := NewNode(
 		Config{
 			Namespace:         "test",
@@ -342,7 +351,7 @@ func TestSubmitAtomicIgnoredManagedErrorRollsBack(t *testing.T) {
 			Definitions:       []Definition{flow},
 			UnsafeDevelopment: true,
 		},
-		NewService("starter", op.Bind(func(_ Call, in string) (string, error) { return in, nil })),
+		starterService,
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -468,25 +477,24 @@ func TestStopAfterClaimPreventsNewSQLWork(t *testing.T) {
 
 				return in, err
 			}
-			op := NewOperation[int, int](NewService("svc"), "write")
-			binding := op.Bind(func(c Call, in int) (int, error) {
-				return Local(c, "write", func(tx Transaction) (int, error) { return write(tx, in) })
-			})
-
+			svc := NewService("svc")
+			op := NewOperation[int, int](svc, "write")
 			if mode == "atomic" {
-				op = NewOperation[int, int](NewService("svc"), "write").Atomic()
-				binding = op.BindAtomic(write)
+				op.BindAtomic(write)
+			} else {
+				op.Bind(func(c Call, in int) (int, error) {
+					return Local(c, "write", func(tx Transaction) (int, error) { return write(tx, in) })
+				})
 			}
 
-			done := NewOperation[int, int](NewService("svc"), "done")
+			done := NewOperation(svc, "done", Func(func(in int) int { return in }))
 			w := MustDefine("cancel", "v1", func(b *Builder, in Ref[int]) Plan[int] {
 				return Plan[int]{Result: CallTask(b, done, CallTask(b, op, in))}
 			})
 			n, err := NewNode(Config{
 				Namespace: "test", Service: "svc", Store: journal, Transport: memoryTransport.New(),
 				UnsafeDevelopment: true, Definitions: []Definition{w},
-			},
-				NewService("svc", binding, done.Bind(func(_ Call, in int) (int, error) { return in, nil })))
+			}, svc)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -518,7 +526,7 @@ func TestStopAfterClaimPreventsNewSQLWork(t *testing.T) {
 func TestLocalReplayAndTypeConflict(t *testing.T) {
 	ctx := context.Background()
 	_, journal := sqlDatabase(t)
-	op := NewOperation[int, int](NewService("worker"), "save")
+	op := NewOperation[int, int]("worker", "save")
 	w := MustDefine("checkpoint", "v1", func(b *Builder, in Ref[int]) Plan[int] {
 		return Plan[int]{Result: CallTask(b, op, in)}
 	})
@@ -546,7 +554,9 @@ func TestLocalReplayAndTypeConflict(t *testing.T) {
 
 		return 42, nil
 	}
-	c := newCluster(t, []Definition{w}, NewService("worker", op.Bind(handler)))
+	workerService := NewService("worker")
+	op.On(workerService).Bind(handler)
+	c := newCluster(t, []Definition{w}, workerService)
 	n := c.nodes[0]
 	n.cfg.Store = journal
 	run, err := w.On(n).ForTenant("tenant").Submit(ctx, "key", 1)

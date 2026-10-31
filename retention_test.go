@@ -68,21 +68,20 @@ func TestPruneKeepsIdentityAndDropsPages(t *testing.T) {
 
 func TestPruneWaitsForAfterSuccess(t *testing.T) {
 	ctx := context.Background()
-	main := NewOperation[int, int](NewService("svc"), "primary")
-	after := NewOperation[int, int](NewService("svc"), "notify")
+	main := NewOperation[int, int]("svc", "primary")
+	after := NewOperation[int, int]("svc", "notify")
 	flow := MustDefine("notify", "v1", func(b *Builder, i Ref[int]) Plan[int] {
 		result := CallTask(b, main, i)
 
 		return Plan[int]{Result: result, AfterSuccess: []Action{CallTask(b, after, result)}}
 	})
+	svc := NewService("svc")
+	main.On(svc).Bind(func(_ Call, i int) (int, error) { return i, nil })
+	after.On(svc).Bind(func(_ Call, i int) (int, error) { return 0, Attention("needs_review") })
 	c := newCluster(
 		t,
 		[]Definition{flow},
-		NewService(
-			"svc",
-			main.Bind(func(_ Call, i int) (int, error) { return i, nil }),
-			after.Bind(func(_ Call, i int) (int, error) { return 0, Attention("needs_review") }),
-		),
+		svc,
 	)
 	n := c.nodes[0]
 	r, err := flow.On(n).ForTenant("t").Submit(ctx, "k", 1)

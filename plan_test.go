@@ -24,7 +24,7 @@ func TestPipeMatchesExplicitPlan(t *testing.T) {
 		t.Fatalf("pipeline changed the manifest: got %+v, want %+v", got, want)
 	}
 
-	format := NewOperation[int, string](NewService("display"), "format").ReadOnly()
+	format := NewOperation[int, string]("display", "format").ReadOnly()
 	display, err := Pipe[[]int, string]("display-total").Each(square).Then(sum).Then(format).Build()
 	if err != nil {
 		t.Fatal(err)
@@ -60,7 +60,7 @@ func TestPipeVersionsAreIndependent(t *testing.T) {
 }
 
 func TestPipeSingleAndRepeatedSteps(t *testing.T) {
-	step := NewOperation[int, int](NewService("math"), "add").ReadOnly()
+	step := NewOperation[int, int]("math", "add").ReadOnly()
 	chain := Pipe[int, int]("repeat").Then(step)
 	single := chain.MustBuild()
 
@@ -107,7 +107,7 @@ func TestPipeRejectsInvalidSteps(t *testing.T) {
 		{Pipe[int, int]("test").Then(missing), "nil operation"},
 		{Pipe[int, int]("test").Each(op), "expected []int"},
 		{Pipe[int, int]("test").Then(op).Then(text), "step 2 (worker/parse@v1): expected string, got int"},
-		{Pipe[int, int]("test").Then(NewOperation[int, string](NewService("x"), "y")), "pipeline result"},
+		{Pipe[int, int]("test").Then(NewOperation[int, string]("x", "y")), "pipeline result"},
 		{Pipe[int, int]("test").Then(NewOperation[int, int](worker, "")), "invalid operation"},
 	} {
 		_, err := tc.pipe.Build()
@@ -119,7 +119,7 @@ func TestPipeRejectsInvalidSteps(t *testing.T) {
 }
 
 func TestInvalidPlansAreRejectedBeforeExecution(t *testing.T) {
-	op := NewOperation[int, int](NewService("worker"), "work")
+	op := NewOperation[int, int]("worker", "work")
 	cases := map[string]func(*Builder, Ref[int]) Plan[int]{
 		"empty": func(*Builder, Ref[int]) Plan[int] { return Plan[int]{} },
 		"unused": func(b *Builder, in Ref[int]) Plan[int] {
@@ -161,8 +161,8 @@ func TestDefinitionIsImmutableAndHashStable(t *testing.T) {
 }
 
 func TestAfterSuccessAlwaysDependsOnMainResult(t *testing.T) {
-	op := NewOperation[int, int](NewService("a"), "main")
-	after := NewOperation[int, int](NewService("b"), "after")
+	op := NewOperation[int, int]("a", "main")
+	after := NewOperation[int, int]("b", "after")
 	w := MustDefine("after-gate", "v1", func(b *Builder, in Ref[int]) Plan[int] {
 		main := CallTask(b, op, in)
 
@@ -189,7 +189,7 @@ func TestObjectRejectsWrongAndUnknownFieldTypes(t *testing.T) {
 	type input struct {
 		Name string `json:"name"`
 	}
-	op := NewOperation[input, int](NewService("worker"), "object").ReadOnly()
+	op := NewOperation[input, int]("worker", "object").ReadOnly()
 
 	for _, scenario := range []string{"wrong-type", "unknown-field", "typed-nil"} {
 		t.Run(scenario, func(t *testing.T) {
@@ -218,7 +218,7 @@ func TestObjectRejectsWrongAndUnknownFieldTypes(t *testing.T) {
 }
 
 func TestNilBuilderHelpersReturnInvalidReference(t *testing.T) {
-	op := NewOperation[int, int](NewService("worker"), "nil-builder")
+	op := NewOperation[int, int]("worker", "nil-builder")
 	refs := []Action{Const[int](nil, 1), Object[struct{}](nil, nil), Each(nil, op, Ref[[]int]{})}
 
 	for _, ref := range refs {
@@ -233,11 +233,12 @@ func TestPendingRunRejectsChangedUnderlyingType(t *testing.T) {
 	ctx := context.Background()
 	const original = 9007199254740993
 	type Amount int64
-	op := NewOperation[Amount, int64](NewService("bank"), "record")
+	op := NewOperation[Amount, int64]("bank", "record")
 	w := MustDefine("record", "v1", func(b *Builder, in Ref[Amount]) Plan[int64] {
 		return Plan[int64]{Result: CallTask(b, op, in)}
 	})
-	svc := NewService("bank", op.Bind(func(_ Call, in Amount) (int64, error) { return int64(in), nil }))
+	svc := NewService("bank")
+	op.On(svc).Bind(func(_ Call, in Amount) (int64, error) { return int64(in), nil })
 	c := newCluster(t, []Definition{w}, svc)
 	n := c.nodes[0]
 	r, err := w.On(n).ForTenant("tenant").Submit(ctx, "pending", original)
@@ -248,7 +249,7 @@ func TestPendingRunRejectsChangedUnderlyingType(t *testing.T) {
 	// Both declarations have the same package path and reflected name.
 	{
 		type Amount float64
-		changed := NewOperation[Amount, int64](NewService("bank"), "record")
+		changed := NewOperation[Amount, int64]("bank", "record")
 		next := MustDefine("record", "v1", func(b *Builder, in Ref[Amount]) Plan[int64] {
 			return Plan[int64]{Result: CallTask(b, changed, in)}
 		})
@@ -259,11 +260,13 @@ func TestPendingRunRejectsChangedUnderlyingType(t *testing.T) {
 
 		cfg := n.cfg
 		cfg.Definitions = []Definition{next}
-		replacement, err := NewNode(cfg, NewService("bank", changed.Bind(func(_ Call, in Amount) (int64, error) {
+		bankService := NewService("bank")
+		changed.On(bankService).Bind(func(_ Call, in Amount) (int64, error) {
 			t.Fatal("incompatible binding received a pending request")
 
 			return int64(in), nil
-		})))
+		})
+		replacement, err := NewNode(cfg, bankService)
 		if err != nil {
 			t.Fatal(err)
 		}

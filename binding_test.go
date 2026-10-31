@@ -3,6 +3,7 @@ package relay
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"testing"
 )
 
@@ -53,18 +54,67 @@ func TestNewOperationRejectsInvalidHandlers(t *testing.T) {
 }
 
 func TestNewOperationSharedContract(t *testing.T) {
-	service := NewService("math")
-	square := NewOperation[int, int](service, "square").Version("v2").ReadOnly()
-	flow := Pipe[int, int]("squares").Then(square).MustBuild()
-	worker := NewService("math", square.Bind(Func(func(n int) int { return n * n })))
-	node := newCluster(t, []Definition{flow}, worker).nodes[0]
+	contract := NewOperation[int, int]("math", "calculate").Version("v2").ReadOnly()
+	flow := Pipe[int, int]("calculate").Then(contract).MustBuild()
 
-	if len(service.Bindings) != 0 || node.bindings["math/square@v2"] == nil {
-		t.Fatal("only the worker should register the implementation")
+	for _, value := range []int{5, 12} {
+		t.Run(fmt.Sprint(value), func(t *testing.T) {
+			t.Parallel()
+			worker := NewService("math")
+			local := contract.On(worker).Bind(Func(func(int) int { return value }))
+			node := newCluster(t, []Definition{flow}, worker).nodes[0]
+			local.Version("v3")
+
+			if contract.definition().Version != "v2" || len(worker.Bindings) != 1 {
+				t.Fatal("worker setup changed the shared contract")
+			}
+
+			got, err := node.bindings["math/calculate@v2"].execute(Call{}, json.RawMessage("0"))
+
+			if err != nil || string(got) != fmt.Sprint(value) {
+				t.Fatalf("worker returned %s, %v", got, err)
+			}
+
+			if _, err := NewNode(node.cfg, NewService("math")); err == nil {
+				t.Fatal("accepted a missing local handler")
+			}
+		})
+	}
+}
+
+func TestLocalBindingReturnsOperation(t *testing.T) {
+	service := NewService("storage")
+	lookup := NewOperation[int, int](service, "lookup").Bind(Func(func(n int) int { return n })).ReadOnly()
+	save := NewOperation[int, int](service, "save").
+		BindAtomic(func(_ Transaction, n int) (int, error) { return n, nil }).
+		Version("v2")
+
+	flow := Pipe[int, int]("store").Then(lookup).Then(save).MustBuild()
+	nodes := flow.Definition().Nodes
+
+	if !nodes[0].Operation.ReadOnly || !nodes[1].Operation.Atomic || nodes[1].ID != "storage/save@v2#1" {
+		t.Fatalf("unexpected operations: %v", nodes)
 	}
 
-	if _, err := NewNode(node.cfg, service); err == nil {
-		t.Fatal("accepted a missing local handler")
+	if len(service.Bindings) != 2 {
+		t.Fatal("each handler must be registered exactly once")
+	}
+
+	newCluster(t, []Definition{flow}, service)
+}
+
+func TestSharedContractHasNoImplicitWorker(t *testing.T) {
+	contract := NewOperation[int, int]("math", "calculate")
+	readOnly := contract.ReadOnly()
+
+	if contract.definition().ReadOnly || !readOnly.definition().ReadOnly {
+		t.Fatal("configuring a shared operation changed its source")
+	}
+
+	missing := contract.Bind(Func(func(n int) int { return n }))
+
+	if _, err := Pipe[int, int]("test").Then(missing).Build(); !errors.Is(err, ErrInvalidPlan) {
+		t.Fatalf("bound a handler without a worker: %v", err)
 	}
 }
 
@@ -89,8 +139,8 @@ func TestReadOnlyChangesOnlyFutureWorkflowsAndNodes(t *testing.T) {
 }
 
 func TestReadOnlyRejectsInvalidDeclarations(t *testing.T) {
-	missing := NewOperation(nil, "missing", Func(func(n int) int { return n })).ReadOnly()
-	reversible := NewOperation[int, int](NewService("math"), "square").Reversible().ReadOnly()
+	missing := NewOperation((*Service)(nil), "missing", Func(func(n int) int { return n })).ReadOnly()
+	reversible := NewOperation[int, int]("math", "square").Reversible().ReadOnly()
 
 	for _, op := range []Operation[int, int]{missing, reversible} {
 		if _, err := Pipe[int, int]("test").Then(op).Build(); !errors.Is(err, ErrInvalidPlan) {
@@ -99,20 +149,27 @@ func TestReadOnlyRejectsInvalidDeclarations(t *testing.T) {
 	}
 }
 
-func TestBindingMustMatchDeclaredMode(t *testing.T) {
-	service := NewService("storage")
-	cfg := newCluster(t, nil, service).nodes[0].cfg
-	lookup := NewOperation[int, int](service, "lookup")
-	save := NewOperation[int, int](service, "save").Atomic()
+func TestInvalidOperationBindings(t *testing.T) {
+	cfg := newCluster(t, nil, NewService("storage")).nodes[0].cfg
+	fn := Func(func(n int) int { return n })
 
-	for name, binding := range map[string]Binding{
-		"nil handler":         lookup.Bind(nil),
-		"nil atomic handler":  save.BindAtomic(nil),
-		"unexpected atomic":   lookup.BindAtomic(func(_ Transaction, v int) (int, error) { return v, nil }),
-		"missing transaction": save.Bind(Func(func(v int) int { return v })),
+	for name, setup := range map[string]func(*Service){
+		"nil handler":         func(s *Service) { NewOperation[int, int](s, "lookup").Bind(nil) },
+		"nil atomic handler":  func(s *Service) { NewOperation[int, int](s, "save").BindAtomic(nil) },
+		"wrong service":       func(s *Service) { NewOperation[int, int]("other", "save").On(s).Bind(fn) },
+		"missing transaction": func(s *Service) { NewOperation[int, int]("storage", "save").Atomic().On(s).Bind(fn) },
+		"unexpected transaction": func(s *Service) {
+			NewOperation[int, int]("storage", "lookup").On(s).BindAtomic(func(_ Transaction, v int) (int, error) {
+				return v, nil
+			})
+		},
+		"duplicate": func(s *Service) { NewOperation[int, int](s, "lookup").Bind(fn).Bind(fn) },
 	} {
 		t.Run(name, func(t *testing.T) {
-			if _, err := NewNode(cfg, NewService("storage", binding)); err == nil {
+			service := NewService("storage")
+			setup(service)
+
+			if _, err := NewNode(cfg, service); err == nil {
 				t.Fatal("accepted invalid binding")
 			}
 		})
@@ -132,12 +189,12 @@ func TestBindingValidation(t *testing.T) {
 	service := NewService("svc")
 	plain := NewOperation[bindingValue, bindingValue](service, "plain").
 		Bind(func(_ Call, v bindingValue) (bindingValue, error) { return handle(v) })
-	atomic := NewOperation[bindingValue, bindingValue](service, "atomic").Atomic().
+	atomic := NewOperation[bindingValue, bindingValue](service, "atomic").
 		BindAtomic(func(_ Transaction, v bindingValue) (bindingValue, error) { return handle(v) })
 
 	for name, invoke := range map[string]func(json.RawMessage) (json.RawMessage, error){
-		"plain":  func(raw json.RawMessage) (json.RawMessage, error) { return plain.execute(Call{}, raw) },
-		"atomic": func(raw json.RawMessage) (json.RawMessage, error) { return atomic.atomic(Transaction{}, raw) },
+		"plain":  func(raw json.RawMessage) (json.RawMessage, error) { return plain.bound.execute(Call{}, raw) },
+		"atomic": func(raw json.RawMessage) (json.RawMessage, error) { return atomic.bound.atomic(Transaction{}, raw) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			for _, tc := range []struct {

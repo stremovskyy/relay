@@ -172,7 +172,7 @@ func TestInspectionPageAcrossWindowsAndRevisions(t *testing.T) {
 
 func TestStatusIndexAndRestart(t *testing.T) {
 	ctx := context.Background()
-	op := NewOperation[int, string](NewService("worker"), "output").ReadOnly()
+	op := NewOperation[int, string]("worker", "output").ReadOnly()
 	w := MustDefine("result", "v1", func(b *Builder, in Ref[[]int]) Plan[[]string] {
 		return Plan[[]string]{Result: Each(b, op, in)}
 	})
@@ -187,9 +187,11 @@ func TestStatusIndexAndRestart(t *testing.T) {
 
 		return v.String()
 	}
-	c := newCluster(t, []Definition{w}, NewService("worker", op.Bind(func(_ Call, i int) (string, error) {
+	workerService := NewService("worker")
+	op.On(workerService).Bind(func(_ Call, i int) (string, error) {
 		return value(i), nil
-	})))
+	})
+	c := newCluster(t, []Definition{w}, workerService)
 	n := c.nodes[0]
 	r, err := w.On(n).ForTenant("tenant").Submit(ctx, "index", numberedItems(size))
 	if err != nil {
@@ -282,13 +284,14 @@ func TestStatusIndexAndRestart(t *testing.T) {
 
 func TestDiagnosticsUsesOnlyAllowlistedFields(t *testing.T) {
 	ctx := context.Background()
-	op := NewOperation[int, int](NewService("privateService"), "privateOperation").ReadOnly()
+	op := NewOperation[int, int]("privateService", "privateOperation").ReadOnly()
 	w := MustDefine(
 		"privatePlan",
 		"v1",
 		func(b *Builder, in Ref[[]int]) Plan[[]int] { return Plan[[]int]{Result: Each(b, op, in)} },
 	)
-	c := newCluster(t, []Definition{w}, NewService("privateService", op.Bind(func(call Call, i int) (int, error) {
+	privateService := NewService("privateService")
+	op.On(privateService).Bind(func(call Call, i int) (int, error) {
 		if i == 1 && call.Attempt() == 1 {
 			return 0, Retry("customer-secret", 0)
 		}
@@ -298,7 +301,8 @@ func TestDiagnosticsUsesOnlyAllowlistedFields(t *testing.T) {
 		}
 
 		return i, nil
-	})))
+	})
+	c := newCluster(t, []Definition{w}, privateService)
 	n := c.nodes[0]
 	r, err := w.On(n).ForTenant("private-tenant").Submit(ctx, "private-key", numberedItems(2*eachWindow+1))
 	if err != nil {
@@ -365,18 +369,17 @@ func TestDiagnosticsUsesOnlyAllowlistedFields(t *testing.T) {
 
 func TestDiagnosticsAfterSuccessIndependent(t *testing.T) {
 	ctx := context.Background()
-	main := NewOperation[int, int](NewService("worker"), "main").ReadOnly()
-	notify := NewOperation[int, int](NewService("worker"), "notify").ReadOnly()
+	main := NewOperation[int, int]("worker", "main").ReadOnly()
+	notify := NewOperation[int, int]("worker", "notify").ReadOnly()
 	w := MustDefine("notify", "v1", func(b *Builder, in Ref[[]int]) Plan[[]int] {
 		result := Each(b, main, in)
 
 		return Plan[[]int]{Result: result, AfterSuccess: []Action{Each(b, notify, result)}}
 	})
-	c := newCluster(t, []Definition{w}, NewService(
-		"worker",
-		main.Bind(func(_ Call, i int) (int, error) { return i, nil }),
-		notify.Bind(func(_ Call, i int) (int, error) { return 0, Attention("private-notifier") }),
-	))
+	workerService := NewService("worker")
+	main.On(workerService).Bind(func(_ Call, i int) (int, error) { return i, nil })
+	notify.On(workerService).Bind(func(_ Call, i int) (int, error) { return 0, Attention("private-notifier") })
+	c := newCluster(t, []Definition{w}, workerService)
 	r, err := w.On(c.nodes[0]).ForTenant("t").Submit(ctx, "notify", numberedItems(3))
 	if err != nil {
 		t.Fatal(err)

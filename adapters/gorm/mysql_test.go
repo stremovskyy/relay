@@ -42,7 +42,7 @@ func TestMySQLTransactionIsSharedAndBaseUnchanged(t *testing.T) {
 	}
 
 	storetest.CreateSchema(t, ctx, pool, "../../store/sqlstore/schema/mysql.sql")
-	op := relay.NewOperation[string, string](relay.NewService("writer"), "save")
+	op := relay.NewOperation[string, string]("writer", "save")
 	flow := relay.MustDefine("save", "v1", func(b *relay.Builder, in relay.Ref[string]) relay.Plan[string] {
 		return relay.Plan[string]{Result: relay.CallTask(b, op, in)}
 	})

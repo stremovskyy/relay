@@ -16,52 +16,60 @@ The [sum of squares example](../examples/quickstart/main.go) uses `import "githu
 
 ## Contracts
 
-Use `relay.NewOperation` to declare a typed operation. Pass one handler to
-register it on the service. Go infers the input and output types.
+### Local operations
+
+Create the service once. `.Bind` and `.BindAtomic` register a handler on that
+service and return the typed operation for your plan.
 
 ```go
-mathService := relay.NewService("math")
-square := relay.NewOperation(mathService, "square", relay.Func(squareNumberHandler)).ReadOnly()
-sum := relay.NewOperation(mathService, "sum", sumHandler).ReadOnly()
+payments := relay.NewService("payments")
+charge := relay.NewOperation[Request, Receipt](payments, "charge").
+    Bind(chargeHandler)
+save := relay.NewOperation[Receipt, Result](payments, "save").
+    BindAtomic(saveHandler)
+
+checkout := relay.Pipe[Request, Result]("checkout").Then(charge).Then(save).MustBuild()
 ```
 
-- `relay.Func` adapts a plain `func(I) O`, as in the [Quickstart](../examples/quickstart/main.go).
-- Pass a `func(relay.Call, I) (O, error)` directly. The [retry example](../quickstart_test.go)
-  uses this signature to retry only the addition. Use `relay.Call` for
-  [managed effects](EFFECTS.md).
+| Handler | Registration |
+|---|---|
+| `func(I) O` | `.Bind(relay.Func(fn))` as in [Quickstart](../examples/quickstart/main.go) |
+| `func(relay.Call, I) (O, error)` | `.Bind(fn)` for [managed effects](EFFECTS.md) or [retries](../quickstart_test.go) |
+| `func(relay.Transaction, I) (O, error)` | `.BindAtomic(fn)` for [atomic SQL writes](LOCAL_SQL.md#atomic-publication) |
 
-Chain `.ReadOnly()` only for operations without side effects. Relay can batch
+Go needs the input and output types at the start of a chain. To infer them,
+pass a managed handler directly to `relay.NewOperation(payments, "charge", chargeHandler)`.
+This registers it once, just like `.Bind`.
+
+Use `.ReadOnly()` only for operations without side effects. Relay can batch
 read-only `Each` items and skip them during compensation. The default operation
 version is `v1`. Chain `.Version("v2")` to change it independently of the workflow.
 
 ### Shared contracts
 
-If the caller and worker live in different packages, declare the operation
-without a handler. Specify the types explicitly so both sides use the same
-contract.
+Pass the service name to `NewOperation` to declare a contract in a common
+package. This declaration holds no handlers or worker references. Declare
+transaction and compensation requirements here so callers can build the
+same plan without importing the implementation.
 
 ```go
 // Package contracts
-var payments = relay.NewService("payments")
-var Charge = relay.NewOperation[Request, Receipt](payments, "charge")
+var Charge = relay.NewOperation[Request, Receipt]("payments", "charge")
+var Save = relay.NewOperation[Receipt, Result]("payments", "save").Atomic()
 ```
 
-The worker supplies the implementation when it starts.
+Each worker creates its own service and binds a private copy with `.On`.
 
 ```go
-payments := relay.NewService("payments", contracts.Charge.Bind(chargeHandler))
+payments := relay.NewService("payments")
+contracts.Charge.On(payments).Bind(chargeHandler)
+contracts.Save.On(payments).BindAtomic(saveHandler)
 ```
 
-`.Bind(handler)` returns a `relay.Binding` for `NewService`. Each worker can
-bind its own handler to the same contract. For a local SQL transaction, declare
-the operation with `.Atomic()` and call [`.BindAtomic(handler)`](LOCAL_SQL.md#atomic-publication).
-
-`NewNode` rejects missing, nil or duplicate handlers and bindings that
-disagree with the declared transaction mode.
-
-Finish configuring operations before building plans or creating nodes.
-Copies of an operation share the same declaration. Built workflows and
-nodes keep their own settings.
+`.On` requires the name in the contract to match the local service.
+`NewNode` rejects missing, nil or duplicate handlers and mismatched
+transaction or compensation modes. Finish local registration before
+building workflows or creating nodes. Both keep their own settings.
 
 ### Optional code generation
 
@@ -270,7 +278,7 @@ A worker needs a namespace, a service ID, a store, a transport, protocol
 authentication, allowed workflow definitions and its local bindings. Use
 the [SQL](ADAPTERS.md#sql-transport) or [Asynq](ADAPTERS.md#asynq) setup.
 
-`relay.NewService(name, bindings...)` groups the handlers for a service.
+`relay.NewService(name)` groups the handlers for a service.
 `relay.NewNode(config, service)` infers `config.Service` when omitted.
 For multiple binding groups, specify the service ID explicitly. Every group
 must belong to that service. Construction validates the bindings, handler
