@@ -26,7 +26,7 @@ func TestInterruptedWorkerHandsOffLastAttempt(t *testing.T) {
 	})
 	n := c.nodes[0]
 	n.cfg.MaxAttempts = 1
-	r, err := w.On(n).ForTenant("t").Submit(ctx, "handoff", []int{7})
+	r, err := Submit(ctx, n.ForTenant("t"), w, "handoff", []int{7})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +75,7 @@ func TestShutdownDrainsClaimedHandlersOnly(t *testing.T) {
 	n := c.nodes[0]
 	n.cfg.Concurrency = 2
 	n.cfg.DrainTimeout = time.Second
-	r, err := w.On(n).ForTenant("t").Submit(ctx, "drain", []int{1, 2, 3, 4, 5, 6, 7, 8})
+	r, err := Submit(ctx, n.ForTenant("t"), w, "drain", []int{1, 2, 3, 4, 5, 6, 7, 8})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +130,7 @@ func TestWorkerSkipsOtherPlansAcrossFullPage(t *testing.T) {
 	old.cfg.Concurrency = 1
 	cfg := old.cfg
 	cfg.Definitions = []Definition{second}
-	newer, err := NewNode(cfg, service)
+	newer, err := NewNode(cfg).Service(service).Build()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +138,7 @@ func TestWorkerSkipsOtherPlansAcrossFullPage(t *testing.T) {
 	var runs []Run[int]
 
 	for i := range 9 {
-		r, err := second.On(newer).ForTenant("t").Submit(ctx, fmt.Sprint(i), i)
+		r, err := Submit(ctx, newer.ForTenant("t"), second, fmt.Sprint(i), i)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -153,7 +153,7 @@ func TestWorkerSkipsOtherPlansAcrossFullPage(t *testing.T) {
 	}
 
 	c.clock.Advance(time.Second)
-	local, err := first.On(old).ForTenant("t").Submit(ctx, "local", 42)
+	local, err := Submit(ctx, old.ForTenant("t"), first, "local", 42)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -211,7 +211,7 @@ func TestPlanAttemptTimeoutOverridesWorker(t *testing.T) {
 	})
 	c := newCluster(t, []Definition{w}, svcService)
 	ctx := context.Background()
-	r, err := w.On(c.nodes[0]).ForTenant("t").Submit(ctx, "k", 1)
+	r, err := Submit(ctx, c.nodes[0].ForTenant("t"), w, "k", 1)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -64,8 +64,7 @@ node, err := relay.NewNode(relay.Config{
     Store:       journal,
     Transport:   transport,
     Auth:        auth,
-    Definitions: []relay.Definition{definition},
-}, binding)
+}).Service(binding).Workflow(definition).Build()
 if err != nil { return err }
 return node.Serve(ctx)
 ```
@@ -134,7 +133,10 @@ benchmarking a revised index.
 [`adapters/memory`](../adapters/memory/config.go) package.
 
 ```go
-node, err := relay.NewNode(memory.Config("quickstart", sumOfSquares), mathService)
+node, err := relay.NewNode(memory.Config("quickstart")).
+    Service(mathService).
+    Workflow(sumOfSquares).
+    Build()
 ```
 
 Each call to `memory.Config` creates a fresh journal and queue in the current
@@ -184,8 +186,7 @@ node, err := relay.NewNode(relay.Config{
     Store:       journal,
     Transport:   queue,
     Auth:        auth,
-    Definitions: []relay.Definition{workflow},
-}, binding)
+}).Service(binding).Workflow(workflow).Build()
 if err != nil { return err }
 return node.Serve(ctx)
 ```

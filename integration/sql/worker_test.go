@@ -61,7 +61,7 @@ func TestTenantAdmissionAcrossWriters(t *testing.T) {
 				cfg.PollInterval = 15 * time.Millisecond
 				cfg.Lease = 300 * time.Millisecond
 				cfg.Definitions = []relay.Definition{flow}
-				n, err := relay.NewNode(cfg, binding)
+				n, err := relay.NewNode(cfg).Service(binding).Build()
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -70,7 +70,7 @@ func TestTenantAdmissionAcrossWriters(t *testing.T) {
 			}
 			first, second := worker(), worker()
 			start := func(tenant string, i int) relay.Run[int] {
-				r, err := flow.On(first).ForTenant(tenant).Submit(ctx, fmt.Sprint(i), i)
+				r, err := relay.Submit(ctx, first.ForTenant(tenant), flow, fmt.Sprint(i), i)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -132,10 +132,7 @@ func TestPruneAndListSQL(t *testing.T) {
 			cfg.Definitions = []relay.Definition{flow}
 			workerService := relay.NewService("worker")
 			op.On(workerService).Bind(func(c relay.Call, i int) (int, error) { return i, nil })
-			worker, err := relay.NewNode(
-				cfg,
-				workerService,
-			)
+			worker, err := relay.NewNode(cfg).Service(workerService).Build()
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -143,7 +140,7 @@ func TestPruneAndListSQL(t *testing.T) {
 			defer serve(t, ctx, worker)()
 
 			key := "key"
-			r, err := flow.On(worker).ForTenant("tenant").Submit(ctx, key, make([]int, 67))
+			r, err := relay.Submit(ctx, worker.ForTenant("tenant"), flow, key, make([]int, 67))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -176,7 +173,7 @@ func TestPruneAndListSQL(t *testing.T) {
 				t.Fatal(s, err)
 			}
 
-			if _, err := flow.On(worker).ForTenant("tenant").Submit(ctx, key, make([]int, 67)); !errors.Is(
+			if _, err := relay.Submit(ctx, worker.ForTenant("tenant"), flow, key, make([]int, 67)); !errors.Is(
 				err,
 				relay.ErrPruned,
 			) {
@@ -247,7 +244,7 @@ func TestWorkerReplacementRollsBackAtomicWrite(t *testing.T) {
 				cfg.MaxAttempts = 1
 				cfg.TenantConcurrency = 1
 				cfg.PollInterval = 10 * time.Millisecond
-				n, err := relay.NewNode(cfg, service)
+				n, err := relay.NewNode(cfg).Service(service).Build()
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -255,7 +252,7 @@ func TestWorkerReplacementRollsBackAtomicWrite(t *testing.T) {
 				return n
 			}
 			old, next := worker(), worker()
-			run, err := flow.On(old).ForTenant("a").Submit(ctx, "k", 42)
+			run, err := relay.Submit(ctx, old.ForTenant("a"), flow, "k", 42)
 			if err != nil {
 				t.Fatal(err)
 			}

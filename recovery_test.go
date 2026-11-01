@@ -57,7 +57,7 @@ func TestLostJournalAfterExternalCommitRecoversOnNewReplica(t *testing.T) {
 
 	failing.failed.Store(false)
 	c.clock.Advance(2 * time.Second)
-	replacement, err := NewNode(c.nodes[0].cfg, svcs[0])
+	replacement, err := NewNode(c.nodes[0].cfg).Service(svcs[0]).Build()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +88,7 @@ func TestEachProducesOrderedResultsAndCompletesJoin(t *testing.T) {
 
 		workerService,
 	)
-	run, err := w.On(c.nodes[0]).ForTenant("tenant").Submit(context.Background(), "items", []int{3, 1, 9, 2})
+	run, err := Submit(context.Background(), c.nodes[0].ForTenant("tenant"), w, "items", []int{3, 1, 9, 2})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +129,7 @@ func TestEachFailureCompensatesOnlySuccessfulChildren(t *testing.T) {
 		return Unit{}, nil
 	})
 	c := newCluster(t, []Definition{w}, worker)
-	run, err := w.On(c.nodes[0]).ForTenant("t").Submit(context.Background(), "k", []int{1, 2, 3})
+	run, err := Submit(context.Background(), c.nodes[0].ForTenant("t"), w, "k", []int{1, 2, 3})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,7 +196,7 @@ func TestNoCompensationBeforeAllStartedBranchesAreResolved(t *testing.T) {
 		storageService,
 		searchService,
 	)
-	run, err := w.On(c.nodes[0]).ForTenant("t").Submit(context.Background(), "k", "workspace")
+	run, err := Submit(context.Background(), c.nodes[0].ForTenant("t"), w, "k", "workspace")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -288,7 +288,7 @@ func TestEarlySignalIsDurableAndConflictingDuplicateRejected(t *testing.T) {
 		[]Definition{w},
 		workerService,
 	)
-	run, err := w.On(c.nodes[0]).ForTenant("t").Submit(context.Background(), "k", "input")
+	run, err := Submit(context.Background(), c.nodes[0].ForTenant("t"), w, "k", "input")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -464,7 +464,7 @@ func TestIgnoredAwaitCannotReportSuccess(t *testing.T) {
 		return "fake", nil
 	})
 	c := newCluster(t, []Definition{w}, workerService)
-	run, err := w.On(c.nodes[0]).ForTenant("t").Submit(context.Background(), "k", "in")
+	run, err := Submit(context.Background(), c.nodes[0].ForTenant("t"), w, "k", "in")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -532,7 +532,7 @@ func TestCancellationFencesNewEffectsAndReconcilesPriorIntent(t *testing.T) {
 			})
 			c := newCluster(t, []Definition{w}, svc)
 			var err error
-			run, err = w.On(c.nodes[0]).ForTenant("tenant").Submit(ctx, "pay", 100)
+			run, err = Submit(ctx, c.nodes[0].ForTenant("tenant"), w, "pay", 100)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -545,7 +545,7 @@ func TestCancellationFencesNewEffectsAndReconcilesPriorIntent(t *testing.T) {
 				}
 			}
 
-			c.nodes[0], err = NewNode(c.nodes[0].cfg, svc)
+			c.nodes[0], err = NewNode(c.nodes[0].cfg).Service(svc).Build()
 			if err != nil {
 				t.Fatal(err)
 			}

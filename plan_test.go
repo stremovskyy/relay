@@ -241,7 +241,7 @@ func TestPendingRunRejectsChangedUnderlyingType(t *testing.T) {
 	op.On(svc).Bind(func(_ Call, in Amount) (int64, error) { return int64(in), nil })
 	c := newCluster(t, []Definition{w}, svc)
 	n := c.nodes[0]
-	r, err := w.On(n).ForTenant("tenant").Submit(ctx, "pending", original)
+	r, err := Submit(ctx, n.ForTenant("tenant"), w, "pending", original)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -266,7 +266,7 @@ func TestPendingRunRejectsChangedUnderlyingType(t *testing.T) {
 
 			return int64(in), nil
 		})
-		replacement, err := NewNode(cfg, bankService)
+		replacement, err := NewNode(cfg).Service(bankService).Build()
 		if err != nil {
 			t.Fatal(err)
 		}

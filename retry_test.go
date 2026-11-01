@@ -47,12 +47,12 @@ func TestRetryPolicyFollowsAcceptedPlan(t *testing.T) {
 	n := c.nodes[0]
 	n.cfg.MaxAttempts = 1
 	start := c.clock.Now()
-	first, err := old.On(n).ForTenant("tenant").Submit(ctx, "old", 1)
+	first, err := Submit(ctx, n.ForTenant("tenant"), old, "old", 1)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	run, err := current.On(n).ForTenant("tenant").Submit(ctx, "new", 1)
+	run, err := Submit(ctx, n.ForTenant("tenant"), current, "new", 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +78,7 @@ func TestRetryPolicyFollowsAcceptedPlan(t *testing.T) {
 	// Another replica can serve both versions with the original binding.
 	replica := NewService("worker")
 	plain.On(replica).Bind(deliver)
-	replacement, err := NewNode(n.cfg, replica)
+	replacement, err := NewNode(n.cfg).Service(replica).Build()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +130,7 @@ func TestRetryPolicyValidation(t *testing.T) {
 	workerService := NewService("worker")
 	op.On(workerService).Bind(func(Call, int) (int, error) { return 0, nil })
 
-	if _, err := NewNode(cfg, workerService); err == nil {
+	if _, err := NewNode(cfg).Service(workerService).Build(); err == nil {
 		t.Fatal("accepted minimum above inherited maximum")
 	}
 }

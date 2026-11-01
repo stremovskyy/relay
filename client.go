@@ -14,24 +14,16 @@ import (
 	"github.com/stremovskyy/relay/store"
 )
 
-// WorkflowClient submits one typed workflow on a node. Its methods use value
-// receivers so a shared client can be scoped to each request independently.
-type WorkflowClient[I, O any] struct {
+// TenantClient scopes submissions to a single authorized tenant on a node.
+type TenantClient struct {
 	node   *Node
-	hash   string
 	tenant string
 }
 
-// On selects the worker or journal-only client that accepts this workflow.
-func (w Workflow[I, O]) On(node *Node) WorkflowClient[I, O] {
-	return WorkflowClient[I, O]{node: node, hash: w.manifest.Hash}
-}
-
-// ForTenant returns a copy scoped to the authorized tenant. Submissions require a tenant.
-func (c WorkflowClient[I, O]) ForTenant(tenant string) WorkflowClient[I, O] {
-	c.tenant = tenant
-
-	return c
+// ForTenant returns an independent client. Pass the tenant from authenticated
+// application context. A client can submit any workflow allowed on the node.
+func (n *Node) ForTenant(tenant string) TenantClient {
+	return TenantClient{node: n, tenant: tenant}
 }
 
 func validateRequest(tenant, key string) error {
@@ -62,27 +54,29 @@ type Run[O any] struct {
 
 // Submit records a request and returns its run handle without waiting for a worker.
 // Retry with the same key and input to reopen the accepted run.
-func (c WorkflowClient[I, O]) Submit(ctx context.Context, key string, input I) (Run[O], error) {
-	return c.submit(ctx, key, input, nil)
+func Submit[I, O any](ctx context.Context, c TenantClient, flow Workflow[I, O], key string, input I) (Run[O], error) {
+	return submit(ctx, c, flow, key, input, nil)
 }
 
 // SubmitNew creates a distinct run on every call, including retries.
-// Use [WorkflowClient.Submit] when resubmission must not repeat the work.
-func (c WorkflowClient[I, O]) SubmitNew(ctx context.Context, input I) (Run[O], error) {
+// Use [Submit] when resubmission must not repeat the work.
+func SubmitNew[I, O any](ctx context.Context, c TenantClient, flow Workflow[I, O], input I) (Run[O], error) {
 	var id [16]byte
 
 	if _, err := rand.Read(id[:]); err != nil {
 		return Run[O]{}, fmt.Errorf("relay: generate request key: %w", err)
 	}
 
-	return c.Submit(ctx, hex.EncodeToString(id[:]), input)
+	return Submit(ctx, c, flow, hex.EncodeToString(id[:]), input)
 }
 
 // SubmitAtomic commits the request and the SQL writes in prepare together.
 // Duplicate requests skip prepare. Use only tx.SQL() in the callback
 // and leave commit and rollback to Relay.
-func (c WorkflowClient[I, O]) SubmitAtomic(
+func SubmitAtomic[I, O any](
 	ctx context.Context,
+	c TenantClient,
+	flow Workflow[I, O],
 	key string,
 	input I,
 	prepare func(Transaction) error,
@@ -91,11 +85,13 @@ func (c WorkflowClient[I, O]) SubmitAtomic(
 		return Run[O]{}, errors.New("relay: nil submission preparation")
 	}
 
-	return c.submit(ctx, key, input, prepare)
+	return submit(ctx, c, flow, key, input, prepare)
 }
 
-func (c WorkflowClient[I, O]) submit(
+func submit[I, O any](
 	ctx context.Context,
+	c TenantClient,
+	flow Workflow[I, O],
 	key string,
 	input I,
 	prepare func(Transaction) error,
@@ -111,7 +107,7 @@ func (c WorkflowClient[I, O]) submit(
 		return run, err
 	}
 
-	m, ok := n.definitions[c.hash]
+	m, ok := n.definitions[flow.manifest.Hash]
 
 	if !ok {
 		return run, fmt.Errorf("%w: workflow not allowed on this node", ErrUnsupported)

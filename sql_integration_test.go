@@ -120,22 +120,19 @@ func TestAtomicPublicationSharesWorkflowCommit(t *testing.T) {
 		func(b *Builder, in Ref[string]) Plan[string] { return Plan[string]{Result: CallTask(b, op, in)} },
 	)
 	bus := memoryTransport.New()
-	n, err := NewNode(
-		Config{
-			Namespace:         "test",
-			Service:           "publisher",
-			Store:             s,
-			Transport:         bus,
-			Definitions:       []Definition{w},
-			UnsafeDevelopment: true,
-		},
-		publisher,
-	)
+	n, err := NewNode(Config{
+		Namespace:         "test",
+		Service:           "publisher",
+		Store:             s,
+		Transport:         bus,
+		Definitions:       []Definition{w},
+		UnsafeDevelopment: true,
+	}).Service(publisher).Build()
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	run, err := w.On(n).ForTenant("tenant").Submit(context.Background(), "key", "workspace-1")
+	run, err := Submit(context.Background(), n.ForTenant("tenant"), w, "key", "workspace-1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -184,17 +181,14 @@ func TestSubmitAtomicRollsBackAndDoesNotPrepareIdempotentRetry(t *testing.T) {
 	)
 	oneService := NewService("one")
 	op.On(oneService).Bind(func(_ Call, in string) (string, error) { return in, nil })
-	n, err := NewNode(
-		Config{
-			Namespace:         "test",
-			Service:           "one",
-			Store:             s,
-			Transport:         memoryTransport.New(),
-			Definitions:       []Definition{w},
-			UnsafeDevelopment: true,
-		},
-		oneService,
-	)
+	n, err := NewNode(Config{
+		Namespace:         "test",
+		Service:           "one",
+		Store:             s,
+		Transport:         memoryTransport.New(),
+		Definitions:       []Definition{w},
+		UnsafeDevelopment: true,
+	}).Service(oneService).Build()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -213,7 +207,7 @@ func TestSubmitAtomicRollsBackAndDoesNotPrepareIdempotentRetry(t *testing.T) {
 
 		return e
 	}
-	_, err = w.On(n).ForTenant("tenant").SubmitAtomic(ctx, key, "input", func(tx Transaction) error {
+	_, err = SubmitAtomic(ctx, n.ForTenant("tenant"), w, key, "input", func(tx Transaction) error {
 		if e := prepare(tx); e != nil {
 			return e
 		}
@@ -231,12 +225,12 @@ func TestSubmitAtomicRollsBackAndDoesNotPrepareIdempotentRetry(t *testing.T) {
 		t.Fatal(count, err)
 	}
 
-	a, err := w.On(n).ForTenant("tenant").SubmitAtomic(ctx, key, "input", prepare)
+	a, err := SubmitAtomic(ctx, n.ForTenant("tenant"), w, key, "input", prepare)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	b, err := w.On(n).ForTenant("tenant").SubmitAtomic(ctx, key, "input", prepare)
+	b, err := SubmitAtomic(ctx, n.ForTenant("tenant"), w, key, "input", prepare)
 
 	if err != nil || a.ID != b.ID || calls != 2 {
 		t.Fatalf("idempotency err=%v calls=%d", err, calls)
@@ -286,22 +280,19 @@ func TestAtomicHandlerIgnoredManagedFailureRollsBack(t *testing.T) {
 
 		return in, nil
 	})
-	n, err := NewNode(
-		Config{
-			Namespace:         "test",
-			Service:           "publisher",
-			Store:             journal,
-			Transport:         memoryTransport.New(),
-			Definitions:       []Definition{w},
-			UnsafeDevelopment: true,
-		},
-		publisherService,
-	)
+	n, err := NewNode(Config{
+		Namespace:         "test",
+		Service:           "publisher",
+		Store:             journal,
+		Transport:         memoryTransport.New(),
+		Definitions:       []Definition{w},
+		UnsafeDevelopment: true,
+	}).Service(publisherService).Build()
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	run, err := w.On(n).ForTenant("t").Submit(context.Background(), "k", "draft")
+	run, err := Submit(context.Background(), n.ForTenant("t"), w, "k", "draft")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -342,22 +333,19 @@ func TestSubmitAtomicIgnoredManagedErrorRollsBack(t *testing.T) {
 	})
 	starterService := NewService("starter")
 	op.On(starterService).Bind(func(_ Call, in string) (string, error) { return in, nil })
-	node, err := NewNode(
-		Config{
-			Namespace:         "test",
-			Service:           "starter",
-			Store:             journal,
-			Transport:         memoryTransport.New(),
-			Definitions:       []Definition{flow},
-			UnsafeDevelopment: true,
-		},
-		starterService,
-	)
+	node, err := NewNode(Config{
+		Namespace:         "test",
+		Service:           "starter",
+		Store:             journal,
+		Transport:         memoryTransport.New(),
+		Definitions:       []Definition{flow},
+		UnsafeDevelopment: true,
+	}).Service(starterService).Build()
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	_, err = flow.On(node).ForTenant("tenant").SubmitAtomic(ctx, "request", "request", func(tx Transaction) error {
+	_, err = SubmitAtomic(ctx, node.ForTenant("tenant"), flow, "request", "request", func(tx Transaction) error {
 		sqltx, err := tx.SQL()
 		if err != nil {
 			return err
@@ -494,12 +482,12 @@ func TestStopAfterClaimPreventsNewSQLWork(t *testing.T) {
 			n, err := NewNode(Config{
 				Namespace: "test", Service: "svc", Store: journal, Transport: memoryTransport.New(),
 				UnsafeDevelopment: true, Definitions: []Definition{w},
-			}, svc)
+			}).Service(svc).Build()
 			if err != nil {
 				t.Fatal(err)
 			}
 
-			run, err := w.On(n).ForTenant("t").Submit(ctx, "k", 1)
+			run, err := Submit(ctx, n.ForTenant("t"), w, "k", 1)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -559,7 +547,7 @@ func TestLocalReplayAndTypeConflict(t *testing.T) {
 	c := newCluster(t, []Definition{w}, workerService)
 	n := c.nodes[0]
 	n.cfg.Store = journal
-	run, err := w.On(n).ForTenant("tenant").Submit(ctx, "key", 1)
+	run, err := Submit(ctx, n.ForTenant("tenant"), w, "key", 1)
 	if err != nil {
 		t.Fatal(err)
 	}

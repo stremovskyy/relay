@@ -90,12 +90,12 @@ func TestSQLTransportRecovery(t *testing.T) {
 			}
 
 			key := "request"
-			run, err := flow.On(client).ForTenant("tenant").Submit(ctx, key, 1)
+			run, err := relay.Submit(ctx, client.ForTenant("tenant"), flow, key, 1)
 			if err != nil {
 				t.Fatal(err)
 			}
 
-			first, err := relay.NewNode(cfg, binding)
+			first, err := relay.NewNode(cfg).Service(binding).Build()
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -116,7 +116,7 @@ func TestSQLTransportRecovery(t *testing.T) {
 				cfg = tc.worker(t, ns, service)
 				cfg.Definitions = []relay.Definition{flow}
 				cfg.PollInterval = 10 * time.Millisecond
-				worker, err := relay.NewNode(cfg, binding)
+				worker, err := relay.NewNode(cfg).Service(binding).Build()
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -138,13 +138,16 @@ func TestSQLTransportRecovery(t *testing.T) {
 				t.Fatalf("result=%d calls=%d err=%v", got, saves.Load(), err)
 			}
 
-			again, err := flow.On(client).ForTenant("tenant").Submit(ctx, key, 1)
+			again, err := relay.Submit(ctx, client.ForTenant("tenant"), flow, key, 1)
 
 			if err != nil || again.ID != run.ID {
 				t.Fatalf("replay=%s, err=%v", again.ID, err)
 			}
 
-			if _, err := flow.On(client).ForTenant("tenant").Submit(ctx, key, 2); !errors.Is(err, relay.ErrConflict) {
+			if _, err := relay.Submit(ctx, client.ForTenant("tenant"), flow, key, 2); !errors.Is(
+				err,
+				relay.ErrConflict,
+			) {
 				t.Fatalf("conflicting replay: %v", err)
 			}
 		})
@@ -169,12 +172,12 @@ func TestSQLTransportRecoversDistributedOutbox(t *testing.T) {
 			first.Definitions = []relay.Definition{flow}
 			firstBinding := relay.NewService("first")
 			a.On(firstBinding).Bind(func(_ relay.Call, v int) (int, error) { return v * 2, nil })
-			origin, err := relay.NewNode(first, firstBinding)
+			origin, err := relay.NewNode(first).Service(firstBinding).Build()
 			if err != nil {
 				t.Fatal(err)
 			}
 
-			run, err := flow.On(origin).ForTenant("t").Submit(ctx, "k", 20)
+			run, err := relay.Submit(ctx, origin.ForTenant("t"), flow, "k", 20)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -192,7 +195,7 @@ func TestSQLTransportRecoversDistributedOutbox(t *testing.T) {
 
 			first = tc.worker(t, ns, "first", "last")
 			first.Definitions = []relay.Definition{flow}
-			restarted, err := relay.NewNode(first, firstBinding)
+			restarted, err := relay.NewNode(first).Service(firstBinding).Build()
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -208,10 +211,7 @@ func TestSQLTransportRecoversDistributedOutbox(t *testing.T) {
 
 				return v + 1, nil
 			})
-			receiver, err := relay.NewNode(
-				last,
-				lastService,
-			)
+			receiver, err := relay.NewNode(last).Service(lastService).Build()
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -277,7 +277,7 @@ func TestSQLTransportResumesLocalEach(t *testing.T) {
 				items[i] = i
 			}
 
-			run, err := flow.On(client).ForTenant("t").Submit(ctx, "batch", items)
+			run, err := relay.Submit(ctx, client.ForTenant("t"), flow, "batch", items)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -298,7 +298,7 @@ func TestSQLTransportResumesLocalEach(t *testing.T) {
 
 				return relay.Unit{}, relay.Reject("unavailable")
 			})
-			worker, err := relay.NewNode(cfg, batch)
+			worker, err := relay.NewNode(cfg).Service(batch).Build()
 			if err != nil {
 				t.Fatal(err)
 			}

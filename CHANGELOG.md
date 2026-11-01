@@ -4,22 +4,24 @@
 
 ### Contracts
 
-- [Quickstart](examples/quickstart/main.go) registers ordinary Go functions
-  on one service with `.Bind(relay.Func(fn))`. Both `.Bind` and `.BindAtomic`
-  return the operation. Local `.BindAtomic` selects SQL transaction mode.
+- [Quickstart](examples/quickstart/main.go) passes `relay.Func(fn)` directly
+  to `NewOperation` so Go can infer both types. For typed operations, use
+  `.BindFunc(fn)`, `.Bind(handler)` or `.BindAtomic(handler)`. All three register
+  the handler and return the operation. Local `.BindAtomic` selects SQL transaction mode.
 - Declare [shared contracts](docs/API.md#shared-contracts) with a service
   name. Each worker uses `.On(service)` to bind its own copy.
 - Operations and workflows default to `v1`. Each has a `.Version` method.
 - The optional [generator](docs/API.md#optional-code-generation) emits
   operations and bindings. Add `//relay:plan` for typed plan methods.
-- `relay.NewService` and generated binders return `*relay.Service`. Pass the
-  service directly to `NewOperation` and `NewNode`. Regenerate existing bindings.
-  `relay.NewNode` infers the service name when given a single service.
-  `node.ServeAsync` runs a worker in the background and returns a context and
+- `relay.NewService` and generated binders return `*relay.Service`. Regenerate
+  existing bindings. Build a worker with
+  `relay.NewNode(config).Service(service).Workflow(flow).Build()`. One service
+  supplies the node name by default. `memory.Config` now takes only a namespace.
+- `node.ServeAsync` runs a worker in the background and returns a context and
   a stop function.
-- Workflows expose a typed client via
-  `flow.On(node).ForTenant(tenant)`. Choose `Submit` for retries, `SubmitNew`
-  for independent runs or `SubmitAtomic` for transactional acceptance.
+- Scope submissions with `node.ForTenant(tenant)`. Pass that client and a
+  workflow to `relay.Submit` for retries, `relay.SubmitNew` for independent
+  runs or `relay.SubmitAtomic` for transactional acceptance.
 - Generated methods now use `relay.Ref[T]`. Call `relay.Each` and `relay.Field`
   directly for collections and field access.
 

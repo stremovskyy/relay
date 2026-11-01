@@ -60,23 +60,20 @@ func newCluster(t *testing.T, defs []Definition, services ...*Service) *cluster 
 	c := &cluster{clock: newClock(), bus: memoryTransport.New()}
 
 	for _, svc := range services {
-		n, err := NewNode(
-			Config{
-				Namespace:         "test",
-				Service:           svc.Name,
-				Store:             memoryStore.WithClock(c.clock.Now),
-				Transport:         c.bus,
-				Definitions:       defs,
-				UnsafeDevelopment: true,
-				Logger:            slog.New(slog.NewTextHandler(io.Discard, nil)),
-				Lease:             time.Second,
-				AttemptTimeout:    time.Second,
-				RetryMin:          time.Millisecond,
-				RetryMax:          10 * time.Millisecond,
-				MaxAttempts:       10,
-			},
-			svc,
-		)
+		n, err := NewNode(Config{
+			Namespace:         "test",
+			Service:           svc.Name,
+			Store:             memoryStore.WithClock(c.clock.Now),
+			Transport:         c.bus,
+			Definitions:       defs,
+			UnsafeDevelopment: true,
+			Logger:            slog.New(slog.NewTextHandler(io.Discard, nil)),
+			Lease:             time.Second,
+			AttemptTimeout:    time.Second,
+			RetryMin:          time.Millisecond,
+			RetryMax:          10 * time.Millisecond,
+			MaxAttempts:       10,
+		}).Service(svc).Build()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -109,7 +106,7 @@ func (c *cluster) pump(t *testing.T, rounds int) {
 
 func startTest(t *testing.T, c *cluster, w Workflow[testRequest, testCompleted]) Run[testCompleted] {
 	t.Helper()
-	run, err := w.On(c.nodes[0]).ForTenant("tenant-a").Submit(context.Background(), "request-a", testRequest{250})
+	run, err := Submit(context.Background(), c.nodes[0].ForTenant("tenant-a"), w, "request-a", testRequest{250})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,24 +170,24 @@ func TestSubmitConflictAndTenantIsolation(t *testing.T) {
 	var count atomic.Int32
 	c := newCluster(t, []Definition{w}, basicServices(&count)...)
 	ctx := context.Background()
-	client := w.On(c.nodes[0])
+	client := c.nodes[0]
 	first := client.ForTenant("tenant-a")
 	second := client.ForTenant("tenant-b")
 
 	a := startTest(t, c, w)
-	b, err := first.Submit(ctx, "request-a", testRequest{250})
+	b, err := Submit(ctx, first, w, "request-a", testRequest{250})
 
 	if err != nil || a.ID != b.ID {
 		t.Fatal("idempotent submission failed", err)
 	}
 
-	_, err = first.Submit(ctx, "request-a", testRequest{251})
+	_, err = Submit(ctx, first, w, "request-a", testRequest{251})
 
 	if !errors.Is(err, ErrConflict) {
 		t.Fatalf("expected conflict: %v", err)
 	}
 
-	b, err = second.Submit(ctx, "request-a", testRequest{250})
+	b, err = Submit(ctx, second, w, "request-a", testRequest{250})
 
 	if err != nil || a.ID == b.ID {
 		t.Fatal("tenant collision", err)
@@ -206,24 +203,24 @@ func TestSubmitNewCreatesIndependentRuns(t *testing.T) {
 	defer cancel()
 
 	cluster, flow := batchWorker(t, func(_ Call, n int) (int, error) { return n * n, nil })
-	client := flow.On(cluster.nodes[0])
+	client := cluster.nodes[0]
 	tenant := client.ForTenant("demo")
 	input := []int{5}
 
-	if _, err := client.SubmitNew(ctx, input); err == nil {
+	if _, err := SubmitNew(ctx, client.ForTenant(""), flow, input); err == nil {
 		t.Fatal("submission without tenant succeeded")
 	}
 
-	if _, err := tenant.Submit(ctx, "", input); err == nil {
+	if _, err := Submit(ctx, tenant, flow, "", input); err == nil {
 		t.Fatal("an empty request key must not create a new run")
 	}
 
-	first, err := tenant.SubmitNew(ctx, input)
+	first, err := SubmitNew(ctx, tenant, flow, input)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	second, err := tenant.SubmitNew(ctx, input)
+	second, err := SubmitNew(ctx, tenant, flow, input)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -472,7 +469,7 @@ func TestEffectReplayDoesNotRewriteJournal(t *testing.T) {
 			op.On(workerService).Bind(handler)
 			c := newCluster(t, []Definition{w}, workerService)
 			n := c.nodes[0]
-			run, err := w.On(n).ForTenant("tenant").Submit(ctx, "key", 42)
+			run, err := Submit(ctx, n.ForTenant("tenant"), w, "key", 42)
 			if err != nil {
 				t.Fatal(err)
 			}

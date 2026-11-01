@@ -35,7 +35,7 @@ func TestIgnoredEffectInputConflictCannotSucceed(t *testing.T) {
 		return out, nil
 	})
 	c := newCluster(t, []Definition{w}, workerService)
-	run, err := w.On(c.nodes[0]).ForTenant("t").Submit(context.Background(), "k", 10)
+	run, err := Submit(context.Background(), c.nodes[0].ForTenant("t"), w, "k", 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +70,7 @@ func TestIgnoredLocalFailureCannotSucceed(t *testing.T) {
 		return in, nil
 	})
 	c := newCluster(t, []Definition{w}, workerService)
-	run, err := w.On(c.nodes[0]).ForTenant("t").Submit(context.Background(), "k", 10)
+	run, err := Submit(context.Background(), c.nodes[0].ForTenant("t"), w, "k", 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +100,7 @@ func TestIgnoredInvalidEarlySignalCannotSucceed(t *testing.T) {
 		return in, nil
 	})
 	c := newCluster(t, []Definition{w}, workerService)
-	run, err := w.On(c.nodes[0]).ForTenant("t").Submit(context.Background(), "k", 10)
+	run, err := Submit(context.Background(), c.nodes[0].ForTenant("t"), w, "k", 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +137,7 @@ func TestEachPublishesAttentionAndResumeClearsIt(t *testing.T) {
 		return in, nil
 	})
 	c := newCluster(t, []Definition{w}, workerService)
-	run, err := w.On(c.nodes[0]).ForTenant("t").Submit(context.Background(), "k", []int{1})
+	run, err := Submit(context.Background(), c.nodes[0].ForTenant("t"), w, "k", []int{1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -231,7 +231,7 @@ func TestCancelledFinalFanoutNeverNotifies(t *testing.T) {
 
 			notify.On(notifier).Bind(func(Call, []int) (Unit, error) { sent.Add(1); return Unit{}, nil })
 			c := newCluster(t, []Definition{w}, svcs...)
-			run, err := w.On(c.nodes[0]).ForTenant("t").Submit(context.Background(), "k", []int{1})
+			run, err := Submit(context.Background(), c.nodes[0].ForTenant("t"), w, "k", []int{1})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -295,7 +295,7 @@ func TestConcurrentManagedOperationsFailClosed(t *testing.T) {
 		return in, nil
 	})
 	c := newCluster(t, []Definition{w}, workerService)
-	run, err := w.On(c.nodes[0]).ForTenant("t").Submit(context.Background(), "k", 1)
+	run, err := Submit(context.Background(), c.nodes[0].ForTenant("t"), w, "k", 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -338,15 +338,13 @@ func TestPersistedNullIsReportedAsCorruption(t *testing.T) {
 
 func TestTypedNilDependenciesAreRejected(t *testing.T) {
 	var journal *memoryStore.Store
-	_, err := NewNode(
-		Config{
-			Namespace:         "test",
-			Service:           "worker",
-			Store:             journal,
-			Transport:         memoryTransport.New(),
-			UnsafeDevelopment: true,
-		},
-	)
+	_, err := NewNode(Config{
+		Namespace:         "test",
+		Service:           "worker",
+		Store:             journal,
+		Transport:         memoryTransport.New(),
+		UnsafeDevelopment: true,
+	}).Build()
 	if err == nil {
 		t.Fatal("typed nil store accepted")
 	}
@@ -358,16 +356,13 @@ func TestTypedNilDependenciesAreRejected(t *testing.T) {
 
 		func(*Service) { t.Fatal("binding evaluated for nil server") },
 	)
-	_, err = NewNode(
-		Config{
-			Namespace:         "test",
-			Service:           "worker",
-			Store:             memoryStore.New(),
-			Transport:         memoryTransport.New(),
-			UnsafeDevelopment: true,
-		},
-		invalid,
-	)
+	_, err = NewNode(Config{
+		Namespace:         "test",
+		Service:           "worker",
+		Store:             memoryStore.New(),
+		Transport:         memoryTransport.New(),
+		UnsafeDevelopment: true,
+	}).Service(invalid).Build()
 	if err == nil {
 		t.Fatal("typed nil service accepted")
 	}

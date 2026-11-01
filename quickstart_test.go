@@ -43,12 +43,15 @@ func TestQuickstart(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	node, err := relay.NewNode(memory.Config("test", flow), service)
+	node, err := relay.NewNode(memory.Config("test")).
+		Service(service).
+		Workflow(flow).
+		Build()
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	run, err := flow.On(node).ForTenant("demo").Submit(ctx, "calculation-1", numbers)
+	run, err := relay.Submit(ctx, node.ForTenant("demo"), flow, "calculation-1", numbers)
 	if err != nil {
 		t.Fatal(err)
 	}

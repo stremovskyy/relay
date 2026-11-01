@@ -18,28 +18,27 @@ The [sum of squares example](../examples/quickstart/main.go) uses `import "githu
 
 ### Local operations
 
-Create the service once. `.Bind` and `.BindAtomic` register a handler on that
-service and return the typed operation for your plan.
+Pass the handler to `NewOperation` to register it on the service and let Go
+infer the operation types. Wrap a plain `func(I) O` in `relay.Func` as in
+[Quickstart](../examples/quickstart/main.go).
 
 ```go
 payments := relay.NewService("payments")
-charge := relay.NewOperation[Request, Receipt](payments, "charge").
-    Bind(chargeHandler)
+charge := relay.NewOperation(payments, "charge", chargeHandler)
 save := relay.NewOperation[Receipt, Result](payments, "save").
     BindAtomic(saveHandler)
 
 checkout := relay.Pipe[Request, Result]("checkout").Then(charge).Then(save).MustBuild()
 ```
 
+If the operation already declares its types, bind the handler directly.
+Each method registers the handler on the service and returns the operation.
+
 | Handler | Registration |
 |---|---|
-| `func(I) O` | `.Bind(relay.Func(fn))` as in [Quickstart](../examples/quickstart/main.go) |
+| `func(I) O` | `.BindFunc(fn)` |
 | `func(relay.Call, I) (O, error)` | `.Bind(fn)` for [managed effects](EFFECTS.md) or [retries](../quickstart_test.go) |
 | `func(relay.Transaction, I) (O, error)` | `.BindAtomic(fn)` for [atomic SQL writes](LOCAL_SQL.md#atomic-publication) |
-
-Go needs the input and output types at the start of a chain. To infer them,
-pass a managed handler directly to `relay.NewOperation(payments, "charge", chargeHandler)`.
-This registers it once, just like `.Bind`.
 
 Use `.ReadOnly()` only for operations without side effects. Relay can batch
 read-only `Each` items and skip them during compensation. The default operation
@@ -67,7 +66,7 @@ contracts.Save.On(payments).BindAtomic(saveHandler)
 ```
 
 `.On` requires the name in the contract to match the local service.
-`NewNode` rejects missing, nil or duplicate handlers and mismatched
+`NodeBuilder.Build` rejects missing, nil or duplicate handlers and mismatched
 transaction or compensation modes. Finish local registration before
 building workflows or creating nodes. Both keep their own settings.
 
@@ -93,7 +92,7 @@ inputs into one typed object. Methods return `relay.Ref[T]`.
 Use `relay.Field` to select a JSON field. For a collection of workspace
 IDs, `relay.Each(p.Builder, StorageAllocateOperation, ids)` uses the same
 builder as `p.Storage.Allocate`. [Submit the workflow](#submit-observe-and-recover)
-through its typed client.
+through a node scoped to the caller’s tenant.
 
 | Directive | Where to put it | Meaning |
 |---|---|---|
@@ -121,10 +120,12 @@ Commit the generated file with its contract. Consumers can build it with
 
 ## Plans
 
-Use `relay.Pipe[Input, Output]` to describe a sequence. `Then` passes the
-entire preceding result to one invocation. `Each` takes a slice, processes
-its items independently and returns a slice in the same order. The first
-step receives the workflow input.
+Use `relay.Pipe[Input, Output]` to describe a sequence. Go infers types from
+the arguments to a function. `Pipe` takes only a name, so declare both
+types here. The first step receives the workflow input.
+
+`Then` passes the entire preceding result to one invocation. `Each` takes a
+slice, processes its items independently and returns a slice in the same order.
 
 `Pipe` defaults to `v1`. Use `.Version("v2")` before `Build` or `MustBuild` to
 change the workflow version. This leaves each operation's version unchanged.
@@ -279,10 +280,24 @@ authentication, allowed workflow definitions and its local bindings. Use
 the [SQL](ADAPTERS.md#sql-transport) or [Asynq](ADAPTERS.md#asynq) setup.
 
 `relay.NewService(name)` groups the handlers for a service.
-`relay.NewNode(config, service)` infers `config.Service` when omitted.
-For multiple binding groups, specify the service ID explicitly. Every group
-must belong to that service. Construction validates the bindings, handler
-modes, compensators and registered manifests. It runs no DDL.
+Register the handlers and the workflows this worker accepts before starting it.
+
+```go
+node, err := relay.NewNode(config).
+    Service(payments).
+    Workflow(checkout).
+    Build()
+if err != nil {
+    return err
+}
+```
+
+Call `Workflow` once per allowed version. These entries extend `config.Definitions`.
+With a single service, `Build` infers `config.Service` when omitted. For multiple
+binding groups, specify the service ID explicitly. Every group must belong to
+that service. `Build` validates bindings, handler modes, compensators and
+workflow definitions. It runs no DDL.
+
 `node.Serve(ctx)` runs the transport, outbox and journal workers. Canceling its
 context stops claims and starts [shutdown](OPERATIONS.md#worker-shutdown).
 Accepted runs stay in the journal. Close clients and databases after `Serve` returns.
@@ -300,14 +315,15 @@ schedulers, `Tick` performs one bounded scheduling pass.
 
 ## Submit, observe and recover
 
-`flow.On(node)` binds a workflow to a worker or [journal-only client](#journal-only-clients).
-`ForTenant` returns a copy scoped to the authorized tenant. Both calls are
-safe to reuse and perform no I/O. Always derive the tenant from authenticated
-application context.
+`node.ForTenant(tenant)` scopes submissions on a worker or a
+[journal-only client](#journal-only-clients). Derive the tenant from
+authenticated application context. You can reuse the resulting client for
+any workflow registered on the node. The workflow determines the input and
+result types for each call.
 
 ```go
-orders := checkout.On(node).ForTenant(tenant)
-run, err := orders.Submit(ctx, orderID, input)
+client := node.ForTenant(tenant)
+run, err := relay.Submit(ctx, client, checkout, orderID, input)
 if err != nil {
     return err
 }
@@ -317,11 +333,11 @@ if err != nil {
 request. The worker can pick it up later. Save `run.ID` to return immediately,
 or call `run.Wait(ctx)` for the result.
 
-| Method | When to use it |
+| Function | When to use it |
 |---|---|
-| `Submit(ctx, key, input)` | A retry should reopen the same run. Reuse the key and input if the response is lost. |
-| `SubmitNew(ctx, input)` | Every call should create a new run. Relay generates a random key. Retrying can repeat the work. |
-| [`SubmitAtomic(ctx, key, input, prepare)`](LOCAL_SQL.md#atomic-acceptance) | A business row and a request must commit together. Retries skip `prepare` after acceptance. |
+| `relay.Submit(ctx, client, flow, key, input)` | A retry should reopen the same run. Reuse the key and input if the response is lost. |
+| `relay.SubmitNew(ctx, client, flow, input)` | Every call should create a new run. Relay generates a random key. Retrying can repeat the work. |
+| [`relay.SubmitAtomic(ctx, client, flow, key, input, prepare)`](LOCAL_SQL.md#atomic-acceptance) | A business row and a request must commit together. Retries skip `prepare` after acceptance. |
 
 Tenant and key must be nonblank UTF-8 strings, up to 128 and 512 bytes
 respectively. An empty key is an error. Use a stable business key for

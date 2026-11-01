@@ -133,10 +133,7 @@ func benchmarkJournal(b *testing.B, cfg relay.Config, size int) {
 
 	squareService := relay.NewService(service)
 	op.On(squareService).Bind(func(_ relay.Call, v int) (int, error) { return v * v, nil })
-	n, err := relay.NewNode(
-		cfg,
-		squareService,
-	)
+	n, err := relay.NewNode(cfg).Service(squareService).Build()
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -161,7 +158,7 @@ func benchmarkJournal(b *testing.B, cfg relay.Config, size int) {
 	for b.Loop() {
 		i++
 		call, stop := context.WithTimeout(ctx, 5*time.Minute)
-		run, err := w.On(n).ForTenant("bench").Submit(call, strconv.Itoa(i), input)
+		run, err := relay.Submit(call, n.ForTenant("bench"), w, strconv.Itoa(i), input)
 		if err != nil {
 			stop()
 

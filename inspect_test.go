@@ -47,7 +47,7 @@ func TestInspectionPageAcrossWindowsAndRevisions(t *testing.T) {
 	items := numberedItems(3*eachWindow + 3)
 	c, w := batchWorker(t, func(_ Call, i int) (int, error) { return i, nil })
 	n := c.nodes[0]
-	r, err := w.On(n).ForTenant("tenant").Submit(ctx, "paged-inspection", items)
+	r, err := Submit(ctx, n.ForTenant("tenant"), w, "paged-inspection", items)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,7 +193,7 @@ func TestStatusIndexAndRestart(t *testing.T) {
 	})
 	c := newCluster(t, []Definition{w}, workerService)
 	n := c.nodes[0]
-	r, err := w.On(n).ForTenant("tenant").Submit(ctx, "index", numberedItems(size))
+	r, err := Submit(ctx, n.ForTenant("tenant"), w, "index", numberedItems(size))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -304,7 +304,7 @@ func TestDiagnosticsUsesOnlyAllowlistedFields(t *testing.T) {
 	})
 	c := newCluster(t, []Definition{w}, privateService)
 	n := c.nodes[0]
-	r, err := w.On(n).ForTenant("private-tenant").Submit(ctx, "private-key", numberedItems(2*eachWindow+1))
+	r, err := Submit(ctx, n.ForTenant("private-tenant"), w, "private-key", numberedItems(2*eachWindow+1))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -380,7 +380,7 @@ func TestDiagnosticsAfterSuccessIndependent(t *testing.T) {
 	main.On(workerService).Bind(func(_ Call, i int) (int, error) { return i, nil })
 	notify.On(workerService).Bind(func(_ Call, i int) (int, error) { return 0, Attention("private-notifier") })
 	c := newCluster(t, []Definition{w}, workerService)
-	r, err := w.On(c.nodes[0]).ForTenant("t").Submit(ctx, "notify", numberedItems(3))
+	r, err := Submit(ctx, c.nodes[0].ForTenant("t"), w, "notify", numberedItems(3))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -60,21 +61,49 @@ type Node struct {
 	waiters map[store.Key]map[chan Snapshot]struct{}
 }
 
-// NewNode validates the configuration, local bindings and allowed workflows.
-// With a single service, Config.Service defaults to its name.
-// Call Serve to start processing. The application owns the connections.
-func NewNode(c Config, services ...*Service) (*Node, error) {
-	for _, service := range services {
+// NodeBuilder collects local services and the workflows this node accepts.
+type NodeBuilder struct {
+	config   Config
+	services []*Service
+}
+
+// NewNode starts configuring a worker. Call [NodeBuilder.Build] to validate it.
+func NewNode(config Config) *NodeBuilder {
+	config.Definitions = slices.Clone(config.Definitions)
+
+	return &NodeBuilder{config: config}
+}
+
+// Service adds local handlers. A single service also supplies the node's name.
+func (b *NodeBuilder) Service(service *Service) *NodeBuilder {
+	b.services = append(b.services, service)
+
+	return b
+}
+
+// Workflow adds one allowed workflow, including its version and plan hash.
+func (b *NodeBuilder) Workflow(flow Definition) *NodeBuilder {
+	b.config.Definitions = append(b.config.Definitions, flow)
+
+	return b
+}
+
+// Build validates configuration, local bindings and allowed workflows.
+// Call [Node.Serve] to start processing. The application owns the connections.
+func (b *NodeBuilder) Build() (*Node, error) {
+	for _, service := range b.services {
 		if service == nil {
 			return nil, errors.New("relay: nil service")
 		}
 	}
 
-	if c.Service == "" && len(services) == 1 {
-		c.Service = services[0].Name
+	config := b.config
+
+	if config.Service == "" && len(b.services) == 1 {
+		config.Service = b.services[0].Name
 	}
 
-	return newNode(c, false, services...)
+	return newNode(config, false, b.services...)
 }
 
 // NewClient creates a journal-only client for submitting, observing and

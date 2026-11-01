@@ -46,7 +46,7 @@ func TestNewOperationRejectsInvalidHandlers(t *testing.T) {
 			service := NewService("math")
 			NewOperation(service, "square", handlers...).ReadOnly()
 
-			if _, err := NewNode(cfg, service); err == nil {
+			if _, err := NewNode(cfg).Service(service).Build(); err == nil {
 				t.Fatal("accepted invalid handlers")
 			}
 		})
@@ -61,7 +61,7 @@ func TestNewOperationSharedContract(t *testing.T) {
 		t.Run(fmt.Sprint(value), func(t *testing.T) {
 			t.Parallel()
 			worker := NewService("math")
-			local := contract.On(worker).Bind(Func(func(int) int { return value }))
+			local := contract.On(worker).BindFunc(func(int) int { return value })
 			node := newCluster(t, []Definition{flow}, worker).nodes[0]
 			local.Version("v3")
 
@@ -75,7 +75,7 @@ func TestNewOperationSharedContract(t *testing.T) {
 				t.Fatalf("worker returned %s, %v", got, err)
 			}
 
-			if _, err := NewNode(node.cfg, NewService("math")); err == nil {
+			if _, err := NewNode(node.cfg).Service(NewService("math")).Build(); err == nil {
 				t.Fatal("accepted a missing local handler")
 			}
 		})
@@ -84,7 +84,7 @@ func TestNewOperationSharedContract(t *testing.T) {
 
 func TestLocalBindingReturnsOperation(t *testing.T) {
 	service := NewService("storage")
-	lookup := NewOperation[int, int](service, "lookup").Bind(Func(func(n int) int { return n })).ReadOnly()
+	lookup := NewOperation[int, int](service, "lookup").BindFunc(func(n int) int { return n }).ReadOnly()
 	save := NewOperation[int, int](service, "save").
 		BindAtomic(func(_ Transaction, n int) (int, error) { return n, nil }).
 		Version("v2")
@@ -111,10 +111,29 @@ func TestSharedContractHasNoImplicitWorker(t *testing.T) {
 		t.Fatal("configuring a shared operation changed its source")
 	}
 
-	missing := contract.Bind(Func(func(n int) int { return n }))
+	missing := contract.BindFunc(func(n int) int { return n })
 
 	if _, err := Pipe[int, int]("test").Then(missing).Build(); !errors.Is(err, ErrInvalidPlan) {
 		t.Fatalf("bound a handler without a worker: %v", err)
+	}
+}
+
+func TestBindFuncMatchesInferredFunction(t *testing.T) {
+	square := func(n int) int { return n * n }
+	inferred := NewOperation(NewService("math"), "square", Func(square)).ReadOnly()
+	service := NewService("math")
+	bound := NewOperation[int, int](service, "square").BindFunc(square).ReadOnly()
+
+	if bound.definition() != inferred.definition() || len(service.Bindings) != 1 {
+		t.Fatal("BindFunc changed the operation or registered the handler twice")
+	}
+
+	service = NewService("math")
+	NewOperation[int, int](service, "square").BindFunc(nil)
+	cfg := newCluster(t, nil, NewService("math")).nodes[0].cfg
+
+	if _, err := NewNode(cfg).Service(service).Build(); err == nil {
+		t.Fatal("BindFunc accepted a nil handler")
 	}
 }
 
@@ -169,7 +188,7 @@ func TestInvalidOperationBindings(t *testing.T) {
 			service := NewService("storage")
 			setup(service)
 
-			if _, err := NewNode(cfg, service); err == nil {
+			if _, err := NewNode(cfg).Service(service).Build(); err == nil {
 				t.Fatal("accepted invalid binding")
 			}
 		})

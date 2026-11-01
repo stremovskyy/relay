@@ -66,12 +66,12 @@ func TestSQLTimerRecoveryAcrossReplicas(t *testing.T) {
 				return cfg
 			}
 
-			first, err := relay.NewNode(config(), binding)
+			first, err := relay.NewNode(config()).Service(binding).Build()
 			if err != nil {
 				t.Fatal(err)
 			}
 
-			run, err := flow.On(first).ForTenant("tenant").Submit(ctx, "request", 1)
+			run, err := relay.Submit(ctx, first.ForTenant("tenant"), flow, "request", 1)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -104,7 +104,7 @@ func TestSQLTimerRecoveryAcrossReplicas(t *testing.T) {
 
 			// Independent pools share the writer and compete for the same wakeup.
 			for range 2 {
-				worker, err := relay.NewNode(config(), binding)
+				worker, err := relay.NewNode(config()).Service(binding).Build()
 				if err != nil {
 					t.Fatal(err)
 				}

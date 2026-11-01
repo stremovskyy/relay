@@ -15,7 +15,7 @@ type Unit struct{}
 
 type (
 	// Operation describes a typed step. A shared contract has no local service.
-	// Build and NewNode each capture the settings at the time of the call.
+	// Workflow and node builders capture the settings when Build is called.
 	Operation[I, O any] struct {
 		spec         *OperationSpec
 		service      *Service
@@ -281,6 +281,12 @@ func encode[T any](v T) (json.RawMessage, error) {
 	return json.Marshal(v)
 }
 
+// BindFunc registers a plain Go function. Use [Operation.ReadOnly] when
+// the function has no business side effects.
+func (op Operation[I, O]) BindFunc(fn func(I) O) Operation[I, O] {
+	return op.Bind(Func(fn))
+}
+
 // Bind registers a managed handler on the local service and returns the operation.
 // Use [Effect] or [Local] for side effects. Direct I/O can repeat on every attempt.
 func (op Operation[I, O]) Bind(fn func(Call, I) (O, error)) Operation[I, O] {
@@ -374,7 +380,7 @@ type Service struct {
 	invalid  string
 }
 
-// NewService creates a service for registering handlers before [NewNode].
+// NewService creates a service for registering handlers before [NodeBuilder.Build].
 func NewService(name string) *Service {
 	return &Service{Name: name}
 }

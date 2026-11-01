@@ -31,20 +31,18 @@ func addNumbersHandler(numbers []int) int {
 func main() {
 	mathService := relay.NewService("math")
 
-	square := relay.NewOperation[int, int](mathService, "square").
-		Bind(relay.Func(squareNumberHandler)).
-		ReadOnly()
-
-	sum := relay.NewOperation[[]int, int](mathService, "sum").
-		Bind(relay.Func(addNumbersHandler)).
-		ReadOnly()
+	square := relay.NewOperation(mathService, "square", relay.Func(squareNumberHandler)).ReadOnly()
+	sum := relay.NewOperation(mathService, "sum", relay.Func(addNumbersHandler)).ReadOnly()
 
 	sumOfSquares := relay.Pipe[[]int, int]("sum-of-squares").
 		Each(square).
 		Then(sum).
 		MustBuild()
 
-	node, err := relay.NewNode(memory.Config("quickstart", sumOfSquares), mathService)
+	node, err := relay.NewNode(memory.Config("quickstart")).
+		Service(mathService).
+		Workflow(sumOfSquares).
+		Build()
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -53,7 +51,7 @@ func main() {
 	defer cancel()
 
 	numbers := []int{5, 12}
-	run, err := sumOfSquares.On(node).ForTenant("demo").SubmitNew(ctx, numbers)
+	run, err := relay.SubmitNew(ctx, node.ForTenant("demo"), sumOfSquares, numbers)
 	if err != nil {
 		log.Fatal(err)
 	}

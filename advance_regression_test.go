@@ -27,7 +27,7 @@ func TestResumeRechecksFanoutBeforeExecutingItems(t *testing.T) {
 	c := newCluster(t, []Definition{w}, svc)
 	n := c.nodes[0]
 	n.cfg.MaxFanout = 1
-	run, err := w.On(n).ForTenant("tenant").Submit(ctx, "items", []int{3, 7})
+	run, err := Submit(ctx, n.ForTenant("tenant"), w, "items", []int{3, 7})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +48,7 @@ func TestResumeRechecksFanoutBeforeExecutingItems(t *testing.T) {
 	// A compatible worker with a larger limit can expand the original array.
 	cfg := n.cfg
 	cfg.MaxFanout = 2
-	c.nodes[0], err = NewNode(cfg, svc)
+	c.nodes[0], err = NewNode(cfg).Service(svc).Build()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +81,7 @@ func TestResumeRechecksMissingBinding(t *testing.T) {
 		return "", nil
 	})
 	c := newCluster(t, []Definition{w}, workerService)
-	run, err := w.On(c.nodes[0]).ForTenant("t").Submit(ctx, "k", request{})
+	run, err := Submit(ctx, c.nodes[0].ForTenant("t"), w, "k", request{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +112,7 @@ func TestObjectProjectionAndEmptyObjectSurvivePlanCloning(t *testing.T) {
 	seed.On(workerService).Bind(func(Call, Unit) (string, error) { return "selected", nil })
 	use.On(workerService).Bind(func(_ Call, in string) (string, error) { return in, nil })
 	c := newCluster(t, []Definition{w}, workerService)
-	run, err := w.On(c.nodes[0]).ForTenant("t").Submit(ctx, "k", "other")
+	run, err := Submit(ctx, c.nodes[0].ForTenant("t"), w, "k", "other")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,7 +164,7 @@ func TestDelayedUndoProgressCannotClearAttention(t *testing.T) {
 
 		return 1, nil
 	})
-	run, err := w.On(authority).ForTenant("t").Submit(ctx, "k", 1)
+	run, err := Submit(ctx, authority.ForTenant("t"), w, "k", 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -221,7 +221,7 @@ func TestDecodeStateRejectsInvalidRecoveryIndexAndChildCycles(t *testing.T) {
 		workerService,
 	)
 	n := c.nodes[0]
-	run, err := w.On(n).ForTenant("t").Submit(ctx, "k", []int{1})
+	run, err := Submit(ctx, n.ForTenant("t"), w, "k", []int{1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -306,7 +306,7 @@ func TestEachRemoteDeliveryPreservesCompensationData(t *testing.T) {
 		n.cfg.MaxMessageBytes = 32 << 10
 	}
 
-	r, err := w.On(c.nodes[0]).ForTenant("tenant").Submit(ctx, "batch", []int{0, 1, 2, 3, 4, 5, 6, 7, 8})
+	r, err := Submit(ctx, c.nodes[0].ForTenant("tenant"), w, "batch", []int{0, 1, 2, 3, 4, 5, 6, 7, 8})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -335,7 +335,7 @@ func TestEachResultLimitCanResume(t *testing.T) {
 	c := newCluster(t, []Definition{w}, workerService)
 	n := c.nodes[0]
 	n.cfg.MaxMessageBytes = 4096
-	run, err := w.On(n).ForTenant("tenant").Submit(ctx, "limit", []int{0, 1, 2, 3, 4, 5, 6})
+	run, err := Submit(ctx, n.ForTenant("tenant"), w, "limit", []int{0, 1, 2, 3, 4, 5, 6})
 	if err != nil {
 		t.Fatal(err)
 	}

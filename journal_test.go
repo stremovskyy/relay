@@ -73,7 +73,7 @@ func TestCompressedEachRestartsAndReplaysInOrder(t *testing.T) {
 	}
 
 	key := "restart"
-	run, err := w.On(n).ForTenant("t").Submit(ctx, key, input)
+	run, err := Submit(ctx, n.ForTenant("t"), w, key, input)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +95,7 @@ func TestCompressedEachRestartsAndReplaysInOrder(t *testing.T) {
 		t.Fatalf("missing child progress: %+v %v", view.Snapshot.Steps, err)
 	}
 
-	replay, err := w.On(worker).ForTenant("t").Submit(ctx, key, input)
+	replay, err := Submit(ctx, worker.ForTenant("t"), w, key, input)
 
 	if err != nil || replay.ID != run.ID {
 		t.Fatalf("replay changed identity: %v", err)
@@ -121,7 +121,7 @@ func TestCompressionDoesNotBypassWriteLimit(t *testing.T) {
 	n.cfg.MaxStateBytes = compressAt
 	ctx := context.Background()
 
-	if _, err := w.On(n).ForTenant("t").Submit(ctx, "limit", make([]int, 64)); err == nil {
+	if _, err := Submit(ctx, n.ForTenant("t"), w, "limit", make([]int, 64)); err == nil {
 		t.Fatal("accepted an oversized logical record")
 	}
 

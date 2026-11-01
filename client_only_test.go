@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -33,7 +34,7 @@ func TestClientOnlyAcceptanceIsIndependentOfWorkersAndBroker(t *testing.T) {
 		cfg := worker.cfg
 		cfg.UnsafeDevelopment = false
 		cfg.Auth = auth
-		workers.nodes[i], err = NewNode(cfg, bindings[i])
+		workers.nodes[i], err = NewNode(cfg).Service(bindings[i]).Build()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -54,7 +55,7 @@ func TestClientOnlyAcceptanceIsIndependentOfWorkersAndBroker(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 
-	operation, err := flow.On(c).ForTenant("tenant-a").Submit(ctx, "key", testRequest{250})
+	operation, err := Submit(ctx, c.ForTenant("tenant-a"), flow, "key", testRequest{250})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +91,7 @@ func TestClientOnlyAcceptanceIsIndependentOfWorkersAndBroker(t *testing.T) {
 		}
 	}
 
-	again, err := flow.On(c).ForTenant("tenant-a").Submit(ctx, "key", testRequest{250})
+	again, err := Submit(ctx, c.ForTenant("tenant-a"), flow, "key", testRequest{250})
 
 	if err != nil || again.ID != operation.ID {
 		t.Fatal("idempotent acceptance", err)
@@ -110,11 +111,11 @@ func TestNewNodeInfersServiceAndRejectsMismatches(t *testing.T) {
 	cfg := cluster.nodes[0].cfg
 	cfg.Service = ""
 
-	if _, err := NewNode(cfg, nil); err == nil {
+	if _, err := NewNode(cfg).Service(nil).Build(); err == nil {
 		t.Fatal("worker accepted a nil service")
 	}
 
-	node, err := NewNode(cfg, service)
+	node, err := NewNode(cfg).Service(service).Build()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,8 +130,60 @@ func TestNewNodeInfersServiceAndRejectsMismatches(t *testing.T) {
 
 	cfg.Service = "other"
 
-	if _, err := NewNode(cfg, service); err == nil {
+	if _, err := NewNode(cfg).Service(service).Build(); err == nil {
 		t.Fatal("worker ignored an explicit service mismatch")
+	}
+}
+
+func TestNodeBuilderScopesMultipleWorkflows(t *testing.T) {
+	service := NewService("math")
+	square := NewOperation[int, int](service, "square").BindFunc(func(n int) int { return n * n }).ReadOnly()
+	single := Pipe[int, int]("square").Then(square).MustBuild()
+	many := Pipe[[]int, []int]("squares").Each(square).MustBuild()
+
+	cluster := newCluster(t, nil, service)
+	cfg := cluster.nodes[0].cfg
+	cfg.Definitions = []Definition{single}
+	builder := NewNode(cfg).Service(service)
+	cfg.Definitions[0] = nil
+	first, err := builder.Build()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	node, err := builder.Workflow(many).Build()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	if _, err := SubmitNew(ctx, first.ForTenant("demo"), many, []int{3}); !errors.Is(err, ErrUnsupported) {
+		t.Fatalf("earlier node accepted a later workflow: %v", err)
+	}
+
+	tenant := node.ForTenant("demo")
+	one, err := SubmitNew(ctx, tenant, single, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	batch, err := SubmitNew(ctx, tenant, many, []int{3, 4})
+
+	if err != nil || batch.Tenant != one.Tenant || one.ID == batch.ID {
+		t.Fatalf("different workflows on one node: %v, %v, %v", one, batch, err)
+	}
+
+	cluster.nodes[0] = node
+	cluster.pump(t, 5)
+
+	if got, err := one.Wait(ctx); err != nil || got != 9 {
+		t.Fatalf("single square: %v, %v", got, err)
+	}
+
+	if got, err := batch.Wait(ctx); err != nil || !slices.Equal(got, []int{9, 16}) {
+		t.Fatalf("batch of squares: %v, %v", got, err)
 	}
 }
 
@@ -156,7 +209,7 @@ func TestClientOnlyStillValidatesPlanAndStore(t *testing.T) {
 	// A normal worker still requires its transport and complete local bindings.
 	cfg.Definitions = []Definition{flow}
 
-	if _, err := NewNode(cfg); err == nil {
+	if _, err := NewNode(cfg).Build(); err == nil {
 		t.Fatal("worker constructed like client")
 	}
 }

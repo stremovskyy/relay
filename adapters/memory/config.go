@@ -9,12 +9,11 @@ import (
 
 // Config creates a fresh in-memory journal and queue. It disables message
 // authentication and loses all data on exit. Never use it for shared workers.
-func Config(namespace string, workflows ...relay.Definition) relay.Config {
+func Config(namespace string) relay.Config {
 	return relay.Config{
 		Namespace:         namespace,
 		Store:             journal.New(),
 		Transport:         queue.New(),
 		UnsafeDevelopment: true,
-		Definitions:       workflows,
 	}
 }

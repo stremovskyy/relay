@@ -92,7 +92,7 @@ func TestMySQLTransactionIsSharedAndBaseUnchanged(t *testing.T) {
 	}
 
 	for i := 0; i < 3; i++ {
-		_, err = flow.On(client).ForTenant("test").SubmitAtomic(ctx, key, "value", prepare)
+		_, err = relay.SubmitAtomic(ctx, client.ForTenant("test"), flow, key, "value", prepare)
 
 		if i == 0 && !errors.Is(err, rollback) || i != 0 && err != nil {
 			t.Fatalf("attempt %d: %v", i, err)

@@ -1,18 +1,19 @@
 // Package relay runs typed workflows across services.
 //
-// Declare operations with [NewOperation]. [Operation.Bind] and
-// [Operation.BindAtomic] register local handlers and return the operation.
-// [Func] adapts a plain Go function. For shared contracts, pass the service
-// name and use [Operation.On] to attach a worker before binding.
+// Pass a handler to [NewOperation] to infer the operation types. [Func]
+// adapts a plain Go function. For shared contracts, pass the service name
+// and use [Operation.On] to attach a worker. [Operation.Bind], [Operation.BindFunc]
+// and [Operation.BindAtomic] register local handlers and return the operation.
 // Chain [Operation.ReadOnly] for operations without side effects.
 // Chain [Pipeline.Each] and [Pipeline.Then] with [Pipe], or use [Define] for
 // dependency graphs. [Pipeline.Build] checks the types between steps.
-// Construct a worker with [NewNode] and run it with [Node.Serve] or
-// [Node.ServeAsync]. An API process can use [NewClient] on the same journal.
+// Configure a worker with [NewNode], call [NodeBuilder.Build] and run it with
+// [Node.Serve] or [Node.ServeAsync]. An API process can use [NewClient] on
+// the same journal.
 //
-// Use [Workflow.On] and [WorkflowClient.ForTenant] to scope requests.
-// [WorkflowClient.Submit] reopens a run by key. [WorkflowClient.SubmitNew]
-// creates a fresh run. [Run.Wait] returns the result and [Run.Status] reports progress.
+// Use [Node.ForTenant] to scope requests. [Submit] creates or reopens a run
+// by key. [SubmitNew] creates a fresh run. [Run.Wait] returns the result and
+// [Run.Status] reports progress.
 //
 // Each service records its progress and retries outgoing messages until
 // the receiver acknowledges them. The service running the final step

@@ -29,22 +29,28 @@ and connects them in one workflow.
 ```go
 mathService := relay.NewService("math")
 
-square := relay.NewOperation[int, int](mathService, "square").
-    Bind(relay.Func(squareNumberHandler)).
-    ReadOnly()
-
-sum := relay.NewOperation[[]int, int](mathService, "sum").
-    Bind(relay.Func(addNumbersHandler)).
-    ReadOnly()
+square := relay.NewOperation(mathService, "square", relay.Func(squareNumberHandler)).ReadOnly()
+sum := relay.NewOperation(mathService, "sum", relay.Func(addNumbersHandler)).ReadOnly()
 
 sumOfSquares := relay.Pipe[[]int, int]("sum-of-squares").
     Each(square).
     Then(sum).
     MustBuild()
+
+node, err := relay.NewNode(memory.Config("quickstart")).
+    Service(mathService).
+    Workflow(sumOfSquares).
+    Build()
+if err != nil {
+    log.Fatal(err)
+}
 ```
 
-`relay.Func` adapts an ordinary Go function to the Relay handler signature.
-`.Bind()` registers it on `mathService` and returns the operation for the plan.
+`relay.Func` adapts a plain Go function. `NewOperation` registers the handler
+on `mathService` and Go infers its input and output types. `Pipe[[]int, int]`
+declares the input and result of the whole calculation. `MustBuild` checks
+that each step accepts the preceding result.
+
 `.ReadOnly()` tells Relay that both functions are safe to repeat without
 changing business data. Relay can then process several squares in one batch.
 
@@ -53,7 +59,8 @@ results and adds 25 and 144. Change `numbers` to try other inputs.
 The operations and workflow each default to `v1` and can be
 [versioned independently](docs/API.md#contracts).
 
-`SubmitNew` creates a fresh run. `node.ServeAsync` runs the worker in the
+`relay.SubmitNew(ctx, node.ForTenant("demo"), sumOfSquares, numbers)`
+creates a fresh run. `node.ServeAsync` runs the worker in the
 background. `run.Wait` returns 169, then `stopWorker()` shuts down the worker.
 
 The [memory adapter](adapters/memory/config.go) creates a private queue and
@@ -72,10 +79,11 @@ go get github.com/stremovskyy/relay
 ```
 
 Import `github.com/stremovskyy/relay`. Pass a handler that takes a `relay.Call`
-and returns a result and an error directly to `.Bind()`. For a
+and returns a result and an error directly to `NewOperation`. For a
 [shared contract](docs/API.md#shared-contracts), declare the operation using
-the service name and call `operation.On(service).Bind(handler)` in the worker.
-Create the worker with `relay.NewNode` and process requests with
+the service name. In the worker, call `operation.On(service).Bind(handler)`
+or `operation.On(service).BindFunc(fn)` for a plain Go function.
+Build the node with the service and its workflows, then process requests with
 `node.Serve(ctx)`. Configure [signing keys](docs/SECURITY.md) and a journal.
 [MySQL or PostgreSQL](docs/ADAPTERS.md#sql-transport) can also deliver work
 between services. [Asynq](docs/ADAPTERS.md#asynq) and [Kafka](docs/ADAPTERS.md#kafka)
@@ -87,8 +95,7 @@ caller. For requests that might be retried, use `Submit` and pass the same
 request ID each time.
 
 ```go
-calculations := sumOfSquares.On(node).ForTenant(tenant)
-run, err := calculations.Submit(ctx, requestID, []int{5, 12})
+run, err := relay.Submit(ctx, node.ForTenant(tenant), sumOfSquares, requestID, []int{5, 12})
 if err != nil {
     return 0, err
 }
