@@ -41,10 +41,14 @@ func (tc database) worker(t testing.TB, namespace, service string, peers ...stri
 }
 
 func serve(t *testing.T, ctx context.Context, n *relay.Node) func() {
-	_, stop := n.ServeAsync(ctx)
+	t.Helper()
+
+	if err := n.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
 
 	return func() {
-		if err := stop(); err != nil {
+		if err := n.Stop(); err != nil {
 			t.Error(err)
 		}
 	}

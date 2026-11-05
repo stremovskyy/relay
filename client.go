@@ -305,6 +305,8 @@ func (n *Node) publishResult(key store.Key, snap Snapshot) {
 
 // Wait listens for a local commit and polls the journal for other writers.
 // Canceling ctx stops this observation without canceling the workflow.
+// A local worker failure interrupts a pending wait. A normal stop allows
+// other replicas to finish the run.
 func (r Run[O]) Wait(ctx context.Context) (O, error) {
 	var zero O
 	n := r.node
@@ -342,6 +344,7 @@ func (n *Node) wait(ctx context.Context, key store.Key) (Snapshot, error) {
 	reader, _ := n.cfg.Store.(store.ChangeReader)
 	row, err := n.cfg.Store.Get(ctx, key)
 	var revision uint64
+	var stopped *worker
 
 	for {
 		if err != nil {
@@ -361,9 +364,25 @@ func (n *Node) wait(ctx context.Context, key store.Key) (Snapshot, error) {
 			revision = row.Revision
 		}
 
+		// A local result committed while the worker was shutting down takes
+		// precedence over a transport failure. Check it before reporting err.
+		if stopped != nil && stopped.err != nil {
+			return Snapshot{}, stopped.err
+		}
+
+		w := n.worker.Load()
+		var workerDone <-chan struct{}
+
+		if w != nil && w != stopped {
+			workerDone = w.done
+		}
+
 		timer := time.NewTimer(delay)
 
 		select {
+		case <-workerDone:
+			timer.Stop()
+			stopped = w
 		case <-ctx.Done():
 			timer.Stop()
 

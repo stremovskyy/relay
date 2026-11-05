@@ -108,8 +108,12 @@ enforce any request-per-second quota separately.
 
 ## Worker shutdown
 
-Stop accepting traffic, cancel the `Serve` context and wait for its return
-before closing pools. Set `DrainTimeout` to give claimed work time to finish
+Stop accepting traffic. For a background worker, call `node.Stop()` and check
+its error. For a blocking worker, cancel the `Serve` context and wait for
+`Serve` to return. Close pools only after shutdown finishes. Call `Stop` from
+outside worker handlers because it waits for them to return.
+
+Set `DrainTimeout` to give claimed work time to finish
 while heartbeats continue. The handler's own deadline still applies.
 Workers stop scanning and refilling `Each` batches when cancellation arrives.
 Allow additional time for commits, transport shutdown and handlers to return.

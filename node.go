@@ -52,7 +52,7 @@ type Node struct {
 	registryMu  sync.RWMutex
 	definitions map[string]*Manifest
 	versions    map[string]string
-	serving     atomic.Bool
+	worker      atomic.Pointer[worker]
 	wake        chan struct{}
 	scanMu      sync.Mutex
 	after       store.DueCursor
@@ -320,7 +320,7 @@ func (n *Node) update(
 		n.publishResult(key, result)
 	}
 
-	if due && n.serving.Load() {
+	if due && n.worker.Load() != nil {
 		n.notify()
 	}
 
@@ -365,134 +365,6 @@ func (n *Node) scan(ctx context.Context) ([]store.Key, error) {
 	}
 
 	return keys, err
-}
-
-// ServeAsync runs [Node.Serve] in the background. Use the returned context
-// for work that should stop if the worker exits. Call stop to cancel the
-// worker, wait for shutdown and collect its error. Repeated calls to stop are safe.
-func (n *Node) ServeAsync(parent context.Context) (ctx context.Context, stop func() error) {
-	ctx, cancel := context.WithCancelCause(parent)
-	done := make(chan struct{})
-	var err error
-
-	go func() {
-		defer close(done)
-
-		err = n.Serve(ctx)
-		cancel(err)
-	}()
-
-	return ctx, func() error {
-		cancel(nil)
-		<-done
-
-		return err
-	}
-}
-
-// Serve processes work until cancellation or a worker error. Pending runs
-// survive shutdown. Close the database and transport client after Serve returns.
-func (n *Node) Serve(ctx context.Context) error {
-	if n.clientOnly {
-		return ErrClientOnly
-	}
-
-	if !n.serving.CompareAndSwap(false, true) {
-		return errors.New("relay: node already serving")
-	}
-
-	defer n.serving.Store(false)
-
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-
-	transportDone := make(chan error, 1)
-	go func() { transportDone <- n.cfg.Transport.Consume(ctx, n.cfg.Service, n.Receive) }()
-	// Each reservation covers both the claim and its handlers. A worker
-	// returns unused slots immediately and completed slots after commit.
-	free := n.cfg.Concurrency
-	released := make(chan int, free)
-	var keys []store.Key
-	var wg sync.WaitGroup
-	ticker := time.NewTicker(n.cfg.PollInterval)
-	defer ticker.Stop()
-
-	n.notify()
-	var result error
-	consumed := false
-loop:
-	for ctx.Err() == nil {
-		// More slots may have been returned while Due was reading the
-		// journal. Use all available capacity before splitting a new batch.
-		for len(released) > 0 {
-			free += <-released
-		}
-
-		for len(keys) > 0 && free > 0 && ctx.Err() == nil {
-			// Split the currently available slots across runs in scan order.
-			slots := max(1, free/len(keys))
-			key := keys[0]
-			keys = keys[1:]
-			free -= slots
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-
-				if err := n.process(ctx, key, slots, released); err != nil && ctx.Err() == nil {
-					n.cfg.Logger.ErrorContext(ctx, "relay processing failed", "service", n.cfg.Service, "run", key.Run, "error", err)
-				}
-			}()
-		}
-
-		var wake <-chan struct{}
-
-		if free > 0 {
-			wake = n.wake
-		}
-
-		select {
-		case slots := <-released:
-			free += slots
-		case <-wake:
-			var err error
-			keys, err = n.scan(ctx)
-			if err != nil {
-				keys = nil
-
-				if ctx.Err() == nil {
-					n.cfg.Logger.ErrorContext(ctx, "relay scan failed", "service", n.cfg.Service, "error", err)
-				}
-			} else if len(keys) == n.cfg.Concurrency*4 {
-				n.notify()
-			}
-		case <-ctx.Done():
-			break loop
-		case err := <-transportDone:
-			consumed = true
-
-			if ctx.Err() == nil {
-				if err == nil {
-					err = errors.New("relay: transport stopped unexpectedly")
-				}
-
-				result = err
-			}
-
-			cancel()
-			break loop
-		case <-ticker.C:
-			n.notify()
-		}
-	}
-	cancel()
-	wg.Wait()
-
-	// Consume implementations must honor context cancellation.
-	if !consumed {
-		<-transportDone
-	}
-
-	return result
 }
 
 // Tick executes a bounded deterministic scheduling pass, useful for tests and

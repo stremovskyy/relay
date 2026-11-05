@@ -8,7 +8,7 @@ The [sum of squares example](../examples/quickstart/main.go) uses `import "githu
 | Wait for a time or callback | [Timers and business deadlines](#timers-and-business-deadlines) |
 | Bound attempts and retries | [`WithAttemptTimeout` and `WithRetry`](#operation-retries) |
 | Find runs or retire old payloads | [`ListRuns` and `Prune`](OPERATIONS.md#retention) |
-| Run a worker | `relay.NewNode` with [`node.Serve` or `node.ServeAsync`](#runtime) |
+| Run a worker | `relay.NewNode` with [`node.Start` or `node.Serve`](#runtime) |
 | Accept work without running a worker in the same process | [`relay.NewClient`](#journal-only-clients) |
 | Submit, wait or reopen | [`relay.Register`, `Submit`, `run.Wait` and `relay.Get`](#submit-observe-and-recover) |
 | Read progress or diagnose a failure | [`Status`, `InspectPage` and `ExportDiagnostics`](#observing-large-runs) |
@@ -310,18 +310,35 @@ Each `Workflow` adds an allowed version to `config.Definitions`. Both paths
 apply the same plan checks. A submitting worker needs only `Register`
 for that workflow.
 
-`node.Serve(ctx)` runs the transport, outbox and journal workers. Canceling its
-context stops claims and starts [shutdown](OPERATIONS.md#worker-shutdown).
-Accepted runs stay in the journal. Close clients and databases after `Serve` returns.
+For a background worker in the same process, start the node before submitting
+work as in [Quickstart](../examples/quickstart/main.go).
 
-For a background worker in the same process, use `node.ServeAsync(ctx)`
-as in [Quickstart](../examples/quickstart/main.go). The returned context
-is canceled when the worker exits. Pass it to `Submit` and `run.Wait` so a worker
-failure interrupts the request. Call the returned stop function to wait for
-shutdown and check the worker error, even if the context was canceled.
+```go
+if err := node.Start(ctx); err != nil {
+    return err
+}
+defer node.Stop()
+```
+
+`Start` checks the transport if it implements `Check(context.Context) error`,
+performs the first journal scan and launches the consumer and scheduler.
+Broker connections and partition assignments can finish asynchronously.
+Only one worker may run on a node at a time.
+
+Use `node.Serve(ctx)` to block until the worker stops and return its error
+to a supervisor. Cancel the context or call `node.Stop()` to start
+[shutdown](OPERATIONS.md#worker-shutdown). `Stop` waits for the transport
+and active handlers. Repeated calls return the same worker error until
+the next successful start. Close clients and databases after shutdown.
+
+A local worker failure interrupts `run.Wait(ctx)` with the worker error if
+the run is still pending. An orderly shutdown leaves the run available to
+other replicas. Cancel the wait context to stop observing it. If you need
+to report a worker error outside a wait, check the return value of `Stop`
+or use `Serve`.
 
 With `relayasynq.NewWithServer`, the application constructs the native client
-and server. `Serve` starts and shuts down the server. Queue names
+and server. The adapter starts and shuts down the server. Queue names
 must match `relayasynq.Queue(namespace, service)`. For tests and external
 schedulers, `Tick` performs one bounded scheduling pass.
 
@@ -459,7 +476,7 @@ if err != nil {
 
 The client can submit work, read results and submit authorized control
 requests using the local journal. It needs no handlers, broker connection
-or signing key. `Serve`, `Tick` and `Receive` return `relay.ErrClientOnly`.
+or signing key. `Start`, `Serve`, `Tick` and `Receive` return `relay.ErrClientOnly`.
 A separate `relay.NewNode` worker must run to process accepted work and deliver
 outgoing messages. The host application must authorize callers, enforce
 tenant scope and protect SQL writer credentials.

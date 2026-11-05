@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log"
 	"time"
@@ -29,6 +28,12 @@ func addNumbersHandler(numbers []int) int {
 // End of handlers
 
 func main() {
+	if err := run(); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func run() error {
 	mathService := relay.NewService("math")
 
 	square := relay.NewOperation(mathService, "square", relay.Func(squareNumberHandler)).ReadOnly()
@@ -41,30 +46,35 @@ func main() {
 
 	node, err := relay.NewNode(memory.Config("quickstart")).Service(mathService).Build()
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
 
 	calculator, err := relay.Register(node, sumOfSquares)
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	workerCtx, stopWorker := node.ServeAsync(ctx)
-
-	numbers := []int{5, 12}
-	run, err := calculator.ForTenant("demo").WithInput(numbers).Submit(workerCtx)
-	if err != nil {
-		log.Fatal(errors.Join(err, stopWorker()))
+	if err := node.Start(ctx); err != nil {
+		return err
 	}
 
-	result, err := run.Wait(workerCtx)
+	defer node.Stop()
 
-	if err := errors.Join(err, stopWorker()); err != nil {
-		log.Fatal(err)
+	numbers := []int{5, 12}
+	run, err := calculator.ForTenant("demo").WithInput(numbers).Submit(ctx)
+	if err != nil {
+		return err
+	}
+
+	result, err := run.Wait(ctx)
+	if err != nil {
+		return err
 	}
 
 	fmt.Printf("Sum of squares of %v = %d\n", numbers, result)
+
+	return nil
 }

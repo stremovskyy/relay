@@ -17,8 +17,9 @@
   existing bindings. Build a worker with
   `relay.NewNode(config).Service(service).Build()`. One service
   supplies the node name by default. `memory.Config` now takes only a namespace.
-- `node.ServeAsync` runs a worker in the background and returns a context and
-  a stop function.
+- `node.Start(ctx)` launches a background worker. Use `defer node.Stop()`
+  to wait for shutdown. `run.Wait` reports a local worker failure while the
+  run is pending. `node.Serve(ctx)` remains the blocking entry point.
 - `relay.Register(node, flow)` registers a workflow and returns a typed client.
   Start the worker before sending requests in [Quickstart](examples/quickstart/main.go).
   `client.ForTenant(tenant).WithInput(input).Submit(ctx)` creates a new run.

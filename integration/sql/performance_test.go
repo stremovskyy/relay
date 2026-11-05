@@ -138,9 +138,14 @@ func benchmarkJournal(b *testing.B, cfg relay.Config, size int) {
 	}
 
 	client := registered(b, n, w).ForTenant("bench")
-	ctx, stopWorker := n.ServeAsync(b.Context())
+	ctx := b.Context()
+
+	if err := n.Start(ctx); err != nil {
+		b.Fatal(err)
+	}
+
 	defer func() {
-		if err := stopWorker(); err != nil {
+		if err := n.Stop(); err != nil {
 			b.Error(err)
 		}
 	}()

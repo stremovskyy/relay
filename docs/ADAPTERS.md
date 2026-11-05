@@ -73,8 +73,8 @@ Use the queue name returned by `relayasynq.Queue`. The adapter cannot
 inspect a running server's queue map, so test the route end to end.
 Set concurrency, TLS, Sentinel, health checks, retries and logging in Asynq.
 
-`Node.Serve` calls [`Start` and `Shutdown`](https://github.com/hibiken/asynq/blob/v0.26.0/server.go).
-Give each worker a fresh server. Close the client after `Serve` returns.
+The adapter calls [`Start` and `Shutdown`](https://github.com/hibiken/asynq/blob/v0.26.0/server.go).
+Give each worker a fresh server. Close the client after `Stop` or `Serve` returns.
 
 The task type is `relay.envelope.v1`. The adapter sets a 15-second task
 timeout by default (`DeliveryTimeout`) and allows ten Asynq retries.
@@ -206,8 +206,9 @@ An interrupted or failed acceptance becomes eligible again after the lease
 (default 30 seconds). Set `Lease` to cover acceptance and ACK publication.
 Handlers execute later from the journal. The consumer retries recognized
 connection and transaction failures with jittered backoff capped at five
-seconds. Schema, permission and unclassified errors reach the `Serve`
-supervisor. Fix the cause before restarting the worker.
+seconds. The node calls `queue.Check` during startup. Schema, permission
+and unclassified errors during consumption reach `Serve` or `Stop`.
+Fix the cause before restarting the worker.
 
 `queue.Check(ctx)` checks connectivity and columns without DDL. Verify
 write permissions with a delivery test. `queue.Health()` reports the last
@@ -228,8 +229,8 @@ Import `github.com/stremovskyy/relay/adapters/kafka` as `relaykafka`.
 Pass `relaykafka.Config{Namespace: namespace, Brokers: brokers}` to
 `relaykafka.New`. The adapter derives the topic with `relaykafka.Topic`
 and appends `.workers` to that topic for the consumer group. Supply TLS,
-SASL and client metrics through `Config.Options`. After `node.Serve(ctx)`
-returns, call `transport.Close()` to release the producer.
+SASL and client metrics through `Config.Options`. After `node.Stop()` or
+`node.Serve(ctx)` returns, call `transport.Close()` to release the producer.
 
 The consumer polls up to 32 available records and accepts them sequentially.
 It commits the accepted offsets together before allowing a rebalance. If an
@@ -238,7 +239,7 @@ A crash or offset commit failure can redeliver the batch. The journal inbox
 must remain available for deduplication.
 
 A fetch, acceptance or commit error ends the consumer and propagates to
-`Serve`. Check the underlying error before restarting the worker. A
+`Serve` or `Stop`. Check the underlying error before restarting the worker. A
 problematic record can block later offsets. Monitor lag and configure
 topic durability and access controls outside Relay.
 

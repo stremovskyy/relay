@@ -2,11 +2,189 @@ package relay
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/stremovskyy/relay/store"
 )
+
+type checkedTransport struct {
+	Transport
+
+	checkErr error
+	exit     chan error
+}
+
+func (tr checkedTransport) Check(context.Context) error { return tr.checkErr }
+
+func (tr checkedTransport) Consume(ctx context.Context, _ string, _ func(context.Context, []byte) error) error {
+	select {
+	case err := <-tr.exit:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+type failedScan struct {
+	store.Store
+
+	err error
+}
+
+func (s failedScan) Due(context.Context, string, string, int) ([]store.Key, error) {
+	return nil, s.err
+}
+
+func TestStartChecksWorkerBeforeReturning(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	c, _ := batchWorker(t, func(_ Call, i int) (int, error) { return i, nil })
+	n := c.nodes[0]
+
+	if err := n.Stop(); err != nil {
+		t.Fatal(err)
+	}
+
+	expired, stop := context.WithCancel(ctx)
+	stop()
+
+	if err := n.Start(expired); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled start: %v", err)
+	}
+
+	broken := errors.New("unavailable")
+	n.cfg.Transport = checkedTransport{Transport: c.bus, checkErr: broken}
+
+	if err := n.Start(ctx); !errors.Is(err, broken) {
+		t.Fatalf("transport check: %v", err)
+	}
+
+	n.cfg.Transport = c.bus
+	journal := n.cfg.Store
+	n.cfg.Store = failedScan{journal, broken}
+
+	if err := n.Start(ctx); !errors.Is(err, broken) {
+		t.Fatalf("first scan: %v", err)
+	}
+
+	n.cfg.Store = journal
+
+	if err := n.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	defer n.Stop()
+
+	if n.Start(ctx) == nil || n.Serve(ctx) == nil {
+		t.Fatal("allowed two workers on one node")
+	}
+}
+
+func TestStopIsConcurrentAndRestartable(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	c, _ := batchWorker(t, func(_ Call, i int) (int, error) { return i, nil })
+	n := c.nodes[0]
+
+	const callers = 8
+	results := make(chan error, callers)
+
+	for range 2 {
+		for range callers {
+			go func() { results <- n.Start(ctx) }()
+		}
+
+		started := 0
+
+		for range callers {
+			if err := <-results; err == nil {
+				started++
+			}
+		}
+
+		if started != 1 {
+			t.Fatalf("started %d workers", started)
+		}
+
+		for range callers {
+			go func() { results <- n.Stop() }()
+		}
+
+		for range callers {
+			if err := <-results; err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}
+
+func TestWorkerFailureInterruptsWaitAndAllowsRecovery(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	started := make(chan struct{})
+	var attempts atomic.Int32
+	c, flow := batchWorker(t, func(call Call, v int) (int, error) {
+		if attempts.Add(1) == 1 {
+			close(started)
+			<-call.Context().Done()
+
+			return 0, call.Context().Err()
+		}
+
+		return v, nil
+	})
+	n := c.nodes[0]
+	exit := make(chan error, 1)
+	n.cfg.Transport = checkedTransport{Transport: c.bus, exit: exit}
+	client := registered(t, n, flow).ForTenant("demo")
+
+	if err := n.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	run, err := client.WithInput([]int{7}).Submit(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+
+	broken := errors.New("consumer disconnected")
+	exit <- broken
+
+	if _, err := run.Wait(ctx); !errors.Is(err, broken) {
+		t.Fatalf("worker failure lost in Wait: %v", err)
+	}
+
+	for range 2 {
+		if err := n.Stop(); !errors.Is(err, broken) {
+			t.Fatalf("worker failure lost in Stop: %v", err)
+		}
+	}
+
+	c.clock.Advance(time.Second)
+
+	if err := n.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	defer n.Stop()
+
+	if got, err := run.Wait(ctx); err != nil || len(got) != 1 || got[0] != 7 {
+		t.Fatalf("recovery: %v, %v", got, err)
+	}
+}
 
 func TestInterruptedWorkerHandsOffLastAttempt(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)

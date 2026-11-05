@@ -7,9 +7,9 @@
 // Chain [Operation.ReadOnly] for operations without side effects.
 // Chain [Pipeline.Each] and [Pipeline.Then] with [Pipe], or use [Define] for
 // dependency graphs. [Pipeline.Build] checks the types between steps.
-// Configure a worker with [NewNode], call [NodeBuilder.Build] and run it with
-// [Node.Serve] or [Node.ServeAsync]. An API process can use [NewClient] on
-// the same journal.
+// Configure a worker with [NewNode] and [NodeBuilder.Build]. Use [Node.Start]
+// and [Node.Stop] for background work or [Node.Serve] for a blocking worker.
+// An API process can use [NewClient] on the same journal.
 //
 // [Register] registers a workflow and returns a typed [WorkflowClient].
 // Scope the client with [WorkflowClient.ForTenant] and set the input with

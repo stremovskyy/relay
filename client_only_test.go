@@ -74,6 +74,7 @@ func TestClientOnlyAcceptanceIsIndependentOfWorkersAndBroker(t *testing.T) {
 	}
 
 	for name, fn := range map[string]func() error{
+		"start":   func() error { return c.Start(ctx) },
 		"serve":   func() error { return c.Serve(ctx) },
 		"tick":    func() error { return c.Tick(ctx) },
 		"receive": func() error { return c.Receive(ctx, []byte("{}")) },
@@ -83,17 +84,8 @@ func TestClientOnlyAcceptanceIsIndependentOfWorkersAndBroker(t *testing.T) {
 		}
 	}
 
-	workerCtx, stop := c.ServeAsync(ctx)
-	_, waitErr := operation.Wait(workerCtx)
-
-	if !errors.Is(waitErr, context.Canceled) || !errors.Is(context.Cause(workerCtx), ErrClientOnly) {
-		t.Fatalf("worker failure did not interrupt the wait: %v, cause: %v", waitErr, context.Cause(workerCtx))
-	}
-
-	for range 2 {
-		if err := stop(); !errors.Is(err, ErrClientOnly) {
-			t.Fatalf("worker error lost on shutdown: %v", err)
-		}
+	if err := c.Stop(); err != nil {
+		t.Fatal(err)
 	}
 
 	again, err := request.Submit(ctx)

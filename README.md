@@ -24,7 +24,8 @@ Sum of squares of [5 12] = 169
 ```
 
 [main.go](examples/quickstart/main.go) registers two ordinary Go functions
-and connects them in one workflow.
+and connects them in one workflow. The snippets below form the body of
+`run() error`. Only `main` calls `log.Fatal`, after cleanup has finished.
 
 ```go
 mathService := relay.NewService("math")
@@ -39,12 +40,12 @@ sumOfSquares := relay.Pipe[[]int, int]("sum-of-squares").
 
 node, err := relay.NewNode(memory.Config("quickstart")).Service(mathService).Build()
 if err != nil {
-    log.Fatal(err)
+    return err
 }
 
 calculator, err := relay.Register(node, sumOfSquares)
 if err != nil {
-    log.Fatal(err)
+    return err
 }
 ```
 
@@ -68,23 +69,30 @@ client. Start the worker, then send the numbers through that client.
 ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 defer cancel()
 
-workerCtx, stopWorker := node.ServeAsync(ctx)
-
-numbers := []int{5, 12}
-run, err := calculator.ForTenant("demo").WithInput(numbers).Submit(workerCtx)
-if err != nil {
-    log.Fatal(errors.Join(err, stopWorker()))
+if err := node.Start(ctx); err != nil {
+    return err
 }
 
-result, err := run.Wait(workerCtx)
-if err := errors.Join(err, stopWorker()); err != nil {
-    log.Fatal(err)
+defer node.Stop()
+
+numbers := []int{5, 12}
+run, err := calculator.ForTenant("demo").WithInput(numbers).Submit(ctx)
+if err != nil {
+    return err
+}
+
+result, err := run.Wait(ctx)
+if err != nil {
+    return err
 }
 
 fmt.Printf("Sum of squares of %v = %d\n", numbers, result)
+
+return nil
 ```
 
 Each submission here creates a new run. `Wait` returns the integer `169`.
+`defer node.Stop()` waits for the worker to shut down on every return path.
 
 The [memory adapter](adapters/memory/config.go) creates a private queue and
 journal for the example. It disables message authentication. All data is
