@@ -93,7 +93,7 @@ func TestServeUsesFreeSlotsWithoutWaitingForPollOrSlowSibling(t *testing.T) {
 	}
 
 	input := []int{0, 1, 2, 3, 4, 5}
-	run, err := Submit(ctx, n.ForTenant("t"), w, "k", input)
+	run, err := registered(t, n, w).ForTenant("t").WithKey("k").WithInput(input).Submit(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +122,7 @@ func TestBatchClaimAndCompletionFenceEachChild(t *testing.T) {
 	ctx := context.Background()
 	c, w := batchWorker(t, func(_ Call, in int) (int, error) { return in, nil })
 	n := c.nodes[0]
-	run, err := Submit(ctx, n.ForTenant("t"), w, "k", []int{1, 2, 3})
+	run, err := registered(t, n, w).ForTenant("t").WithKey("k").WithInput([]int{1, 2, 3}).Submit(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -209,7 +209,7 @@ func TestBatchJournalFailureReclaimsUncommittedResults(t *testing.T) {
 	n := c.nodes[0]
 	journal = &brokenStore{Store: n.cfg.Store}
 	n.cfg.Store = journal
-	r, err := Submit(ctx, n.ForTenant("t"), w, "k", []int{2, 1})
+	r, err := registered(t, n, w).ForTenant("t").WithKey("k").WithInput([]int{2, 1}).Submit(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -241,14 +241,15 @@ func TestReplayAndStaleScansDoNotRewriteJournal(t *testing.T) {
 	c, w := batchWorker(t, func(_ Call, i int) (int, error) { return i, nil })
 	n := c.nodes[0]
 	key := "k"
-	run, err := Submit(ctx, n.ForTenant("t"), w, key, []int{3})
+	request := registered(t, n, w).ForTenant("t").WithKey(key).WithInput([]int{3})
+	run, err := request.Submit(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	c.pump(t, 1)
 
-	if _, err = Submit(ctx, n.ForTenant("t"), w, key, []int{3}); err != nil {
+	if _, err = request.Submit(ctx); err != nil {
 		t.Fatal(err)
 	}
 
@@ -296,7 +297,7 @@ func TestBatchCancellationStopsAllNewEffects(t *testing.T) {
 	})
 	c := newCluster(t, []Definition{w}, workerService)
 	n := c.nodes[0]
-	r, err := Submit(ctx, n.ForTenant("t"), w, "cancel", []int{1, 2, 3, 4})
+	r, err := registered(t, n, w).ForTenant("t").WithKey("cancel").WithInput([]int{1, 2, 3, 4}).Submit(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -344,7 +345,7 @@ func TestClaimReportsCollectionOnceAndDuplicateDeliveryStillAcks(t *testing.T) {
 		workerService,
 		joinService)
 	worker, receiver := c.nodes[0], c.nodes[1]
-	run, err := Submit(ctx, worker.ForTenant("t"), w, "k", []int{1, 2, 3})
+	run, err := registered(t, worker, w).ForTenant("t").WithKey("k").WithInput([]int{1, 2, 3}).Submit(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -437,7 +438,7 @@ func TestSiblingClaimsCommitWithResultsAndRecoverAfterRestart(t *testing.T) {
 
 			c, w := batchWorker(t, func(_ Call, i int) (int, error) { calls.Add(1); return i, nil })
 			n := c.nodes[0]
-			run, err := Submit(ctx, n.ForTenant("t"), w, "refill", []int{1, 2, 3, 4, 5})
+			run, err := registered(t, n, w).ForTenant("t").WithKey("refill").WithInput([]int{1, 2, 3, 4, 5}).Submit(ctx)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -531,7 +532,7 @@ func TestReadOnlyWindowSealAndNextClaimAreAtomic(t *testing.T) {
 	c, w := batchWorker(t, func(_ Call, i int) (int, error) { return i, nil })
 	n := c.nodes[0]
 	input := numberedItems(2 * eachWindow)
-	r, err := Submit(ctx, n.ForTenant("t"), w, "seal", input)
+	r, err := registered(t, n, w).ForTenant("t").WithKey("seal").WithInput(input).Submit(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -579,7 +580,7 @@ func TestReadOnlyWindowSealAndNextClaimAreAtomic(t *testing.T) {
 	}
 
 	// Two fresh windows require Submit, one claim and two result commits.
-	r, err = Submit(ctx, n.ForTenant("t"), w, "success", input)
+	r, err = registered(t, n, w).ForTenant("t").WithKey("success").WithInput(input).Submit(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -619,7 +620,7 @@ func TestReservationExpiryPreservesBudgetAndFencesOldResult(t *testing.T) {
 	})
 	n := c.nodes[0]
 	n.cfg.MaxAttempts = 1
-	r, err := Submit(ctx, n.ForTenant("t"), w, "expiry", []int{1, 2, 3, 4})
+	r, err := registered(t, n, w).ForTenant("t").WithKey("expiry").WithInput([]int{1, 2, 3, 4}).Submit(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -673,7 +674,7 @@ func TestSlowWaveReclaimsUnusedItemsInResultCommit(t *testing.T) {
 	ctx := context.Background()
 	c, w := batchWorker(t, func(_ Call, i int) (int, error) { return i, nil })
 	n := c.nodes[0]
-	r, err := Submit(ctx, n.ForTenant("t"), w, "wave", numberedItems(4))
+	r, err := registered(t, n, w).ForTenant("t").WithKey("wave").WithInput(numberedItems(4)).Submit(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -737,7 +738,7 @@ func TestReservationTimeoutReturnsUnstartedSiblings(t *testing.T) {
 	n := c.nodes[0]
 	n.cfg.MaxAttempts = 1
 	input := numberedItems(8)
-	r, err := Submit(ctx, n.ForTenant("t"), w, "slow", input)
+	r, err := registered(t, n, w).ForTenant("t").WithKey("slow").WithInput(input).Submit(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -790,7 +791,7 @@ func TestStopFencesReservedItems(t *testing.T) {
 	ctx := context.Background()
 	c, w := batchWorker(t, func(_ Call, i int) (int, error) { return i, nil })
 	n := c.nodes[0]
-	r, err := Submit(ctx, n.ForTenant("t"), w, "stop-reserved", numberedItems(6))
+	r, err := registered(t, n, w).ForTenant("t").WithKey("stop-reserved").WithInput(numberedItems(6)).Submit(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -835,7 +836,7 @@ func TestReservedAwaitPersistsBeforeCompletion(t *testing.T) {
 		return i, nil
 	})
 	n := c.nodes[0]
-	r, err := Submit(ctx, n.ForTenant("t"), w, "await", []int{1, 2, 3})
+	r, err := registered(t, n, w).ForTenant("t").WithKey("await").WithInput([]int{1, 2, 3}).Submit(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -894,7 +895,7 @@ func TestReservedHeartbeatRenewsThroughResultCommit(t *testing.T) {
 	n := c.nodes[0]
 	n.cfg.Lease = 60 * time.Millisecond
 	n.cfg.AttemptTimeout = 5 * time.Second
-	run, err := Submit(ctx, n.ForTenant("tenant"), w, "heartbeat", []int{1, 2})
+	run, err := registered(t, n, w).ForTenant("tenant").WithKey("heartbeat").WithInput([]int{1, 2}).Submit(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}

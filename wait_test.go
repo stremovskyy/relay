@@ -45,7 +45,7 @@ func TestWaitSharesCommittedResultAcrossRacingReaders(t *testing.T) {
 
 	c, w := batchWorker(t, func(_ Call, i int) (int, error) { return i * i, nil })
 	n := c.nodes[0]
-	run, err := Submit(ctx, n.ForTenant("t"), w, "k", []int{4})
+	run, err := registered(t, n, w).ForTenant("t").WithKey("k").WithInput([]int{4}).Submit(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +112,7 @@ func TestWaitOnlyObservesCommittedResults(t *testing.T) {
 	c, w := batchWorker(t, func(_ Call, i int) (int, error) { return i, nil })
 	n := c.nodes[0]
 	ctx := context.Background()
-	run, err := Submit(ctx, n.ForTenant("t"), w, "k", []int{1})
+	run, err := registered(t, n, w).ForTenant("t").WithKey("k").WithInput([]int{1}).Submit(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,7 +164,7 @@ func TestWaitCancellationAndOtherWriter(t *testing.T) {
 
 	c, w := batchWorker(t, func(_ Call, i int) (int, error) { return i, nil })
 	n := c.nodes[0]
-	run, err := Submit(ctx, n.ForTenant("t"), w, "k", []int{2})
+	run, err := registered(t, n, w).ForTenant("t").WithKey("k").WithInput([]int{2}).Submit(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -12,10 +12,21 @@ import (
 
 	_ "github.com/go-sql-driver/mysql"
 	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/stremovskyy/relay"
 	"github.com/stremovskyy/relay/internal/storetest"
 	"github.com/stremovskyy/relay/store"
 	"github.com/stremovskyy/relay/store/sqlstore"
 )
+
+func registered[I, O any](t testing.TB, node *relay.Node, flow relay.Workflow[I, O]) relay.WorkflowClient[I, O] {
+	t.Helper()
+	client, err := relay.Register(node, flow)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return client
+}
 
 type database struct {
 	name, driver, env string

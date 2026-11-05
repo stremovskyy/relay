@@ -133,10 +133,10 @@ benchmarking a revised index.
 [`adapters/memory`](../adapters/memory/config.go) package.
 
 ```go
-node, err := relay.NewNode(memory.Config("quickstart")).
-    Service(mathService).
-    Workflow(sumOfSquares).
-    Build()
+node, err := relay.NewNode(memory.Config("quickstart")).Service(mathService).Build()
+if err != nil { return err }
+calculator, err := relay.Register(node, sumOfSquares)
+if err != nil { return err }
 ```
 
 Each call to `memory.Config` creates a fresh journal and queue in the current

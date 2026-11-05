@@ -149,13 +149,13 @@ func (n *Node) Receive(ctx context.Context, body []byte) error {
 		return err
 	}
 
-	manifest, ok := n.definitions[m.PlanHash]
+	manifest := n.definition(m.PlanHash)
 
-	if !ok {
+	if manifest == nil {
 		return fmt.Errorf("%w: unknown plan version", ErrUnsupported)
 	}
 
-	if err := n.authorize(m, manifest); err != nil {
+	if err := n.authorize(m, *manifest); err != nil {
 		return err
 	}
 
@@ -163,7 +163,7 @@ func (n *Node) Receive(ctx context.Context, body []byte) error {
 	raw, _ := json.Marshal(m)
 	hash := digest(raw)
 	init := func(now int64) *runState {
-		s := newState(m.Run, m.Tenant, m.Origin, manifest, n.cfg.Service, now)
+		s := newState(m.Run, m.Tenant, m.Origin, *manifest, n.cfg.Service, now)
 		s.InputHash = m.InputHash
 		s.Trace = traceHeaders(m.Trace)
 

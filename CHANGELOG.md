@@ -15,13 +15,15 @@
   operations and bindings. Add `//relay:plan` for typed plan methods.
 - `relay.NewService` and generated binders return `*relay.Service`. Regenerate
   existing bindings. Build a worker with
-  `relay.NewNode(config).Service(service).Workflow(flow).Build()`. One service
+  `relay.NewNode(config).Service(service).Build()`. One service
   supplies the node name by default. `memory.Config` now takes only a namespace.
 - `node.ServeAsync` runs a worker in the background and returns a context and
   a stop function.
-- Scope submissions with `node.ForTenant(tenant)`. Pass that client and a
-  workflow to `relay.Submit` for retries, `relay.SubmitNew` for independent
-  runs or `relay.SubmitAtomic` for transactional acceptance.
+- `relay.Register(node, flow)` registers a workflow and returns a typed client.
+  Start the worker before sending requests in [Quickstart](examples/quickstart/main.go).
+  `client.ForTenant(tenant).WithInput(input).Submit(ctx)` creates a new run.
+  Add `WithKey(key)` before `WithInput` to retry safely. `SubmitAtomic` requires
+  a key. Workers that only process incoming work can use `NodeBuilder.Workflow`.
 - Generated methods now use `relay.Ref[T]`. Call `relay.Each` and `relay.Field`
   directly for collections and field access.
 

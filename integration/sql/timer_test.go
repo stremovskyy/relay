@@ -71,7 +71,7 @@ func TestSQLTimerRecoveryAcrossReplicas(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			run, err := relay.Submit(ctx, first.ForTenant("tenant"), flow, "request", 1)
+			run, err := registered(t, first, flow).ForTenant("tenant").WithKey("request").WithInput(1).Submit(ctx)
 			if err != nil {
 				t.Fatal(err)
 			}

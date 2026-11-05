@@ -128,7 +128,6 @@ func benchmarkJournal(b *testing.B, cfg relay.Config, size int) {
 	w := relay.MustDefine("batch", "v1", func(b *relay.Builder, in relay.Ref[[]int]) relay.Plan[[]int] {
 		return relay.Plan[[]int]{Result: relay.Each(b, op, in)}
 	})
-	cfg.Definitions = []relay.Definition{w}
 	cfg.MaxFanout = max(size, 256)
 
 	squareService := relay.NewService(service)
@@ -138,6 +137,7 @@ func benchmarkJournal(b *testing.B, cfg relay.Config, size int) {
 		b.Fatal(err)
 	}
 
+	client := registered(b, n, w).ForTenant("bench")
 	ctx, stopWorker := n.ServeAsync(b.Context())
 	defer func() {
 		if err := stopWorker(); err != nil {
@@ -158,7 +158,7 @@ func benchmarkJournal(b *testing.B, cfg relay.Config, size int) {
 	for b.Loop() {
 		i++
 		call, stop := context.WithTimeout(ctx, 5*time.Minute)
-		run, err := relay.Submit(call, n.ForTenant("bench"), w, strconv.Itoa(i), input)
+		run, err := client.WithKey(strconv.Itoa(i)).WithInput(input).Submit(call)
 		if err != nil {
 			stop()
 

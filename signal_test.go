@@ -20,7 +20,10 @@ func startSignalTest(
 	op.On(workerService).Bind(handler)
 	c := newCluster(t, []Definition{w}, workerService)
 	c.nodes[0].cfg.MaxAttempts = attempts
-	run, err := Submit(context.Background(), c.nodes[0].ForTenant("tenant"), w, "request", "in")
+	run, err := registered(t, c.nodes[0], w).ForTenant("tenant").
+		WithKey("request").
+		WithInput("in").
+		Submit(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}

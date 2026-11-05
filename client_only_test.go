@@ -42,10 +42,9 @@ func TestClientOnlyAcceptanceIsIndependentOfWorkersAndBroker(t *testing.T) {
 
 	c, err := NewClient(
 		Config{
-			Namespace:   "test",
-			Service:     "banker",
-			Store:       workers.nodes[0].cfg.Store,
-			Definitions: []Definition{flow},
+			Namespace: "test",
+			Service:   "banker",
+			Store:     workers.nodes[0].cfg.Store,
 		},
 	)
 	if err != nil {
@@ -55,7 +54,13 @@ func TestClientOnlyAcceptanceIsIndependentOfWorkersAndBroker(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 
-	operation, err := Submit(ctx, c.ForTenant("tenant-a"), flow, "key", testRequest{250})
+	payments, err := Register(c, flow)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	request := payments.ForTenant("tenant-a").WithKey("key").WithInput(testRequest{250})
+	operation, err := request.Submit(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +96,7 @@ func TestClientOnlyAcceptanceIsIndependentOfWorkersAndBroker(t *testing.T) {
 		}
 	}
 
-	again, err := Submit(ctx, c.ForTenant("tenant-a"), flow, "key", testRequest{250})
+	again, err := request.Submit(ctx)
 
 	if err != nil || again.ID != operation.ID {
 		t.Fatal("idempotent acceptance", err)
@@ -159,17 +164,18 @@ func TestNodeBuilderScopesMultipleWorkflows(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 
-	if _, err := SubmitNew(ctx, first.ForTenant("demo"), many, []int{3}); !errors.Is(err, ErrUnsupported) {
-		t.Fatalf("earlier node accepted a later workflow: %v", err)
+	if first.definition(many.manifest.Hash) != nil || node.definition(many.manifest.Hash) == nil {
+		t.Fatal("earlier node picked up a later workflow")
 	}
 
-	tenant := node.ForTenant("demo")
-	one, err := SubmitNew(ctx, tenant, single, 3)
+	singleClient := registered(t, node, single)
+	batchClient := registered(t, node, many)
+	one, err := singleClient.ForTenant("demo").WithInput(3).Submit(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	batch, err := SubmitNew(ctx, tenant, many, []int{3, 4})
+	batch, err := batchClient.ForTenant("demo").WithInput([]int{3, 4}).Submit(ctx)
 
 	if err != nil || batch.Tenant != one.Tenant || one.ID == batch.ID {
 		t.Fatalf("different workflows on one node: %v, %v, %v", one, batch, err)
@@ -184,6 +190,84 @@ func TestNodeBuilderScopesMultipleWorkflows(t *testing.T) {
 
 	if got, err := batch.Wait(ctx); err != nil || !slices.Equal(got, []int{9, 16}) {
 		t.Fatalf("batch of squares: %v, %v", got, err)
+	}
+}
+
+func TestRegisterValidatesBeforePublishing(t *testing.T) {
+	service := NewService("math")
+	square := NewOperation(service, "square", Func(func(n int) int { return n * n })).ReadOnly()
+	flow := Pipe[int, int]("calculate").Then(square).MustBuild()
+	node := newCluster(t, nil, service).nodes[0]
+
+	if _, err := Register(nil, flow); err == nil {
+		t.Fatal("registered a workflow on a nil node")
+	}
+
+	if _, err := Register(node, Workflow[int, int]{}); !errors.Is(err, ErrInvalidPlan) {
+		t.Fatalf("empty workflow: %v", err)
+	}
+
+	missing := NewOperation[int, int]("math", "missing")
+	invalid := Pipe[int, int]("calculate").Then(missing).MustBuild()
+
+	if _, err := Register(node, invalid); err == nil || node.definition(invalid.manifest.Hash) != nil {
+		t.Fatal("published a workflow with a missing handler")
+	}
+
+	client := registered(t, node, flow)
+	conflict := Pipe[int, int]("calculate").Then(square).Then(square).MustBuild()
+
+	if _, err := Register(node, conflict); err == nil || node.definition(conflict.manifest.Hash) != nil {
+		t.Fatal("replaced an existing workflow version")
+	}
+
+	if again := registered(t, node, flow); again.plan != client.plan {
+		t.Fatal("registering the same workflow twice replaced its plan")
+	}
+
+	request := client.ForTenant("demo").WithInput(3)
+
+	if _, err := request.SubmitAtomic(context.Background(), func(Transaction) error {
+		t.Fatal("ran prepare without an idempotency key")
+
+		return nil
+	}); err == nil {
+		t.Fatal("atomic submission without a key succeeded")
+	}
+}
+
+func TestRegisterVersionsAndTenantIsolation(t *testing.T) {
+	service := NewService("math")
+	square := NewOperation(service, "square", Func(func(n int) int { return n * n })).ReadOnly()
+	single := Pipe[int, int]("calculate").Then(square).MustBuild()
+	batch := Pipe[[]int, []int]("calculate").Version("v2").Each(square).MustBuild()
+	cluster := newCluster(t, nil, service)
+	node := cluster.nodes[0]
+	client := registered(t, node, single)
+
+	for _, tenant := range []string{"a", "b"} {
+		t.Run(tenant, func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			request := client.ForTenant(tenant).WithKey("request").WithInput(3)
+			first, err := request.Submit(ctx)
+
+			if err != nil || first.Tenant != tenant {
+				t.Fatal(first, err)
+			}
+
+			other := registered(t, node, batch).ForTenant(tenant)
+
+			if _, err := other.WithKey("batch").WithInput([]int{4}).Submit(ctx); err != nil {
+				t.Fatal(err)
+			}
+
+			again, err := request.Submit(ctx)
+
+			if err != nil || first.ID != again.ID {
+				t.Fatal("registration changed an existing request", err)
+			}
+		})
 	}
 }
 

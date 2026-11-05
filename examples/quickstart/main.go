@@ -39,10 +39,12 @@ func main() {
 		Then(sum).
 		MustBuild()
 
-	node, err := relay.NewNode(memory.Config("quickstart")).
-		Service(mathService).
-		Workflow(sumOfSquares).
-		Build()
+	node, err := relay.NewNode(memory.Config("quickstart")).Service(mathService).Build()
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	calculator, err := relay.Register(node, sumOfSquares)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -50,13 +52,14 @@ func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
+	workerCtx, stopWorker := node.ServeAsync(ctx)
+
 	numbers := []int{5, 12}
-	run, err := relay.SubmitNew(ctx, node.ForTenant("demo"), sumOfSquares, numbers)
+	run, err := calculator.ForTenant("demo").WithInput(numbers).Submit(workerCtx)
 	if err != nil {
-		log.Fatal(err)
+		log.Fatal(errors.Join(err, stopWorker()))
 	}
 
-	workerCtx, stopWorker := node.ServeAsync(ctx)
 	result, err := run.Wait(workerCtx)
 
 	if err := errors.Join(err, stopWorker()); err != nil {

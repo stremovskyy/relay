@@ -15,9 +15,12 @@ Keep the transaction inside the callback and let Relay commit or roll back.
 
 ## Atomic acceptance
 
+Register the workflow at startup with `requests, err := relay.Register(node, workflow)`.
+For each request, supply a stable key before calling `SubmitAtomic`.
+
 ```go
-requests := node.ForTenant(tenant)
-run, err := relay.SubmitAtomic(ctx, requests, workflow, input.ID, input,
+request := requests.ForTenant(tenant).WithKey(input.ID).WithInput(input)
+run, err := request.SubmitAtomic(ctx,
     func(tx relay.Transaction) error {
         native, err := tx.SQL()
         if err != nil { return err }

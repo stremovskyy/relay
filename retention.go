@@ -119,7 +119,7 @@ func (n *Node) Prune(ctx context.Context, tenant, id string, before time.Time) e
 			return err
 		}
 
-		if _, known := n.definitions[s.Manifest.Hash]; !known {
+		if n.definition(s.Manifest.Hash) == nil {
 			return ErrUnsupported
 		}
 

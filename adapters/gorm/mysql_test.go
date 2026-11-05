@@ -47,8 +47,13 @@ func TestMySQLTransactionIsSharedAndBaseUnchanged(t *testing.T) {
 		return relay.Plan[string]{Result: relay.CallTask(b, op, in)}
 	})
 	client, err := relay.NewClient(
-		relay.Config{Namespace: "gorm", Service: "writer", Store: journal, Definitions: []relay.Definition{flow}},
+		relay.Config{Namespace: "gorm", Service: "writer", Store: journal},
 	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	writer, err := relay.Register(client, flow)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,8 +96,10 @@ func TestMySQLTransactionIsSharedAndBaseUnchanged(t *testing.T) {
 		return nil
 	}
 
+	request := writer.ForTenant("test").WithKey(key).WithInput("value")
+
 	for i := 0; i < 3; i++ {
-		_, err = relay.SubmitAtomic(ctx, client.ForTenant("test"), flow, key, "value", prepare)
+		_, err = request.SubmitAtomic(ctx, prepare)
 
 		if i == 0 && !errors.Is(err, rollback) || i != 0 && err != nil {
 			t.Fatalf("attempt %d: %v", i, err)

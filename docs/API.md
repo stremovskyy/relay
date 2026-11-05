@@ -10,7 +10,7 @@ The [sum of squares example](../examples/quickstart/main.go) uses `import "githu
 | Find runs or retire old payloads | [`ListRuns` and `Prune`](OPERATIONS.md#retention) |
 | Run a worker | `relay.NewNode` with [`node.Serve` or `node.ServeAsync`](#runtime) |
 | Accept work without running a worker in the same process | [`relay.NewClient`](#journal-only-clients) |
-| Submit, wait or reopen | [`Submit`, `run.Wait` and `relay.Get`](#submit-observe-and-recover) |
+| Submit, wait or reopen | [`relay.Register`, `Submit`, `run.Wait` and `relay.Get`](#submit-observe-and-recover) |
 | Read progress or diagnose a failure | [`Status`, `InspectPage` and `ExportDiagnostics`](#observing-large-runs) |
 | Stop work or retry a parked step | [`run.Cancel` and `node.Resume`](RECOVERY.md) |
 
@@ -92,7 +92,7 @@ inputs into one typed object. Methods return `relay.Ref[T]`.
 Use `relay.Field` to select a JSON field. For a collection of workspace
 IDs, `relay.Each(p.Builder, StorageAllocateOperation, ids)` uses the same
 builder as `p.Storage.Allocate`. [Submit the workflow](#submit-observe-and-recover)
-through a node scoped to the caller’s tenant.
+through the registered client scoped to the caller’s tenant.
 
 | Directive | Where to put it | Meaning |
 |---|---|---|
@@ -280,23 +280,35 @@ authentication, allowed workflow definitions and its local bindings. Use
 the [SQL](ADAPTERS.md#sql-transport) or [Asynq](ADAPTERS.md#asynq) setup.
 
 `relay.NewService(name)` groups the handlers for a service.
-Register the handlers and the workflows this worker accepts before starting it.
+Build the node after binding the handlers. Register each workflow you submit
+once during startup.
 
 ```go
-node, err := relay.NewNode(config).
-    Service(payments).
-    Workflow(checkout).
-    Build()
+node, err := relay.NewNode(config).Service(payments).Build()
+if err != nil {
+    return err
+}
+
+orders, err := relay.Register(node, checkout)
 if err != nil {
     return err
 }
 ```
 
-Call `Workflow` once per allowed version. These entries extend `config.Definitions`.
 With a single service, `Build` infers `config.Service` when omitted. For multiple
 binding groups, specify the service ID explicitly. Every group must belong to
-that service. `Build` validates bindings, handler modes, compensators and
-workflow definitions. It runs no DDL.
+that service. `Build` validates the configuration and bindings. It runs no DDL.
+
+`Register` validates the workflow against the node's handlers and returns a
+`WorkflowClient[Request, Result]` for this version of checkout. Registering the
+same plan again is safe. A different plan with the same name and version
+fails registration. Use a new version when the plan changes.
+
+A worker that only processes incoming work can use
+`relay.NewNode(config).Service(payments).Workflow(checkout).Build()`.
+Each `Workflow` adds an allowed version to `config.Definitions`. Both paths
+apply the same plan checks. A submitting worker needs only `Register`
+for that workflow.
 
 `node.Serve(ctx)` runs the transport, outbox and journal workers. Canceling its
 context stops claims and starts [shutdown](OPERATIONS.md#worker-shutdown).
@@ -304,8 +316,8 @@ Accepted runs stay in the journal. Close clients and databases after `Serve` ret
 
 For a background worker in the same process, use `node.ServeAsync(ctx)`
 as in [Quickstart](../examples/quickstart/main.go). The returned context
-is canceled when the worker exits. Pass it to `run.Wait` so a worker
-failure interrupts the wait. Call the returned stop function to wait for
+is canceled when the worker exits. Pass it to `Submit` and `run.Wait` so a worker
+failure interrupts the request. Call the returned stop function to wait for
 shutdown and check the worker error, even if the context was canceled.
 
 With `relayasynq.NewWithServer`, the application constructs the native client
@@ -315,15 +327,16 @@ schedulers, `Tick` performs one bounded scheduling pass.
 
 ## Submit, observe and recover
 
-`node.ForTenant(tenant)` scopes submissions on a worker or a
-[journal-only client](#journal-only-clients). Derive the tenant from
-authenticated application context. You can reuse the resulting client for
-any workflow registered on the node. The workflow determines the input and
-result types for each call.
+Reuse the client returned by `relay.Register` on a worker or a
+[journal-only node](#journal-only-clients). Derive the tenant from authenticated
+application context. Each call to `ForTenant` and `WithKey` returns a copy.
+`WithInput` prepares the request. Relay encodes its input when you submit.
 
 ```go
-client := node.ForTenant(tenant)
-run, err := relay.Submit(ctx, client, checkout, orderID, input)
+run, err := orders.ForTenant(tenant).
+    WithKey(orderID).
+    WithInput(input).
+    Submit(ctx)
 if err != nil {
     return err
 }
@@ -333,15 +346,16 @@ if err != nil {
 request. The worker can pick it up later. Save `run.ID` to return immediately,
 or call `run.Wait(ctx)` for the result.
 
-| Function | When to use it |
+| After `orders.ForTenant(tenant)` | When to use it |
 |---|---|
-| `relay.Submit(ctx, client, flow, key, input)` | A retry should reopen the same run. Reuse the key and input if the response is lost. |
-| `relay.SubmitNew(ctx, client, flow, input)` | Every call should create a new run. Relay generates a random key. Retrying can repeat the work. |
-| [`relay.SubmitAtomic(ctx, client, flow, key, input, prepare)`](LOCAL_SQL.md#atomic-acceptance) | A business row and a request must commit together. Retries skip `prepare` after acceptance. |
+| `.WithKey(key).WithInput(input).Submit(ctx)` | A retry should reopen the same run. Reuse the key and input if the response is lost. |
+| `.WithInput(input).Submit(ctx)` | Every call should create a new run. Relay generates a random key. Retrying can repeat the work. |
+| [`.WithKey(key).WithInput(input).SubmitAtomic(ctx, prepare)`](LOCAL_SQL.md#atomic-acceptance) | A business row and a request must commit together. Retries skip `prepare` after acceptance. |
 
 Tenant and key must be nonblank UTF-8 strings, up to 128 and 512 bytes
-respectively. An empty key is an error. Use a stable business key for
+respectively. `WithKey("")` is an error. Use a stable business key for
 payments and other effects that must survive submission retries.
+`SubmitAtomic` always requires an explicit key.
 
 The identity includes namespace, initiating service, tenant, workflow name
 and key value. The workflow version is excluded. A duplicate keeps the first
@@ -428,12 +442,16 @@ process executes them. Connect both to the same **writer** and use matching
 namespace, initiating service and workflow definitions.
 
 ```go
-client, err := relay.NewClient(relay.Config{
-    Namespace:   namespace,
-    Service:     origin,
-    Store:       journal,
-    Definitions: []relay.Definition{workflow},
+node, err := relay.NewClient(relay.Config{
+    Namespace: namespace,
+    Service:   origin,
+    Store:     journal,
 })
+if err != nil {
+    return err
+}
+
+orders, err := relay.Register(node, checkout)
 if err != nil {
     return err
 }

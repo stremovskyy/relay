@@ -88,7 +88,10 @@ func TestEachProducesOrderedResultsAndCompletesJoin(t *testing.T) {
 
 		workerService,
 	)
-	run, err := Submit(context.Background(), c.nodes[0].ForTenant("tenant"), w, "items", []int{3, 1, 9, 2})
+	run, err := registered(t, c.nodes[0], w).ForTenant("tenant").
+		WithKey("items").
+		WithInput([]int{3, 1, 9, 2}).
+		Submit(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +132,10 @@ func TestEachFailureCompensatesOnlySuccessfulChildren(t *testing.T) {
 		return Unit{}, nil
 	})
 	c := newCluster(t, []Definition{w}, worker)
-	run, err := Submit(context.Background(), c.nodes[0].ForTenant("t"), w, "k", []int{1, 2, 3})
+	run, err := registered(t, c.nodes[0], w).ForTenant("t").
+		WithKey("k").
+		WithInput([]int{1, 2, 3}).
+		Submit(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,7 +202,10 @@ func TestNoCompensationBeforeAllStartedBranchesAreResolved(t *testing.T) {
 		storageService,
 		searchService,
 	)
-	run, err := Submit(context.Background(), c.nodes[0].ForTenant("t"), w, "k", "workspace")
+	run, err := registered(t, c.nodes[0], w).ForTenant("t").
+		WithKey("k").
+		WithInput("workspace").
+		Submit(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -288,7 +297,7 @@ func TestEarlySignalIsDurableAndConflictingDuplicateRejected(t *testing.T) {
 		[]Definition{w},
 		workerService,
 	)
-	run, err := Submit(context.Background(), c.nodes[0].ForTenant("t"), w, "k", "input")
+	run, err := registered(t, c.nodes[0], w).ForTenant("t").WithKey("k").WithInput("input").Submit(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -464,7 +473,7 @@ func TestIgnoredAwaitCannotReportSuccess(t *testing.T) {
 		return "fake", nil
 	})
 	c := newCluster(t, []Definition{w}, workerService)
-	run, err := Submit(context.Background(), c.nodes[0].ForTenant("t"), w, "k", "in")
+	run, err := registered(t, c.nodes[0], w).ForTenant("t").WithKey("k").WithInput("in").Submit(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -532,7 +541,7 @@ func TestCancellationFencesNewEffectsAndReconcilesPriorIntent(t *testing.T) {
 			})
 			c := newCluster(t, []Definition{w}, svc)
 			var err error
-			run, err = Submit(ctx, c.nodes[0].ForTenant("tenant"), w, "pay", 100)
+			run, err = registered(t, c.nodes[0], w).ForTenant("tenant").WithKey("pay").WithInput(100).Submit(ctx)
 			if err != nil {
 				t.Fatal(err)
 			}

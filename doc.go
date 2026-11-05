@@ -11,9 +11,11 @@
 // [Node.Serve] or [Node.ServeAsync]. An API process can use [NewClient] on
 // the same journal.
 //
-// Use [Node.ForTenant] to scope requests. [Submit] creates or reopens a run
-// by key. [SubmitNew] creates a fresh run. [Run.Wait] returns the result and
-// [Run.Status] reports progress.
+// [Register] registers a workflow and returns a typed [WorkflowClient].
+// Scope the client with [WorkflowClient.ForTenant] and set the input with
+// [WorkflowClient.WithInput]. [Submission.Submit] starts a fresh run unless
+// you supply an idempotency key with [WorkflowClient.WithKey]. [Run.Wait]
+// returns the result and [Run.Status] reports progress.
 //
 // Each service records its progress and retries outgoing messages until
 // the receiver acknowledges them. The service running the final step

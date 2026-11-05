@@ -49,7 +49,9 @@ func traceHeaders(in map[string]string) map[string]string {
 type Node struct {
 	cfg         Config
 	bindings    map[string]*Binding
-	definitions map[string]Manifest
+	registryMu  sync.RWMutex
+	definitions map[string]*Manifest
+	versions    map[string]string
 	serving     atomic.Bool
 	wake        chan struct{}
 	scanMu      sync.Mutex
@@ -81,7 +83,8 @@ func (b *NodeBuilder) Service(service *Service) *NodeBuilder {
 	return b
 }
 
-// Workflow adds one allowed workflow, including its version and plan hash.
+// Workflow adds one allowed workflow to a worker. Use [Register] instead
+// when the node also needs a typed client for this workflow.
 func (b *NodeBuilder) Workflow(flow Definition) *NodeBuilder {
 	b.config.Definitions = append(b.config.Definitions, flow)
 
@@ -124,7 +127,8 @@ func newNode(c Config, clientOnly bool, services ...*Service) (*Node, error) {
 		clientOnly:  clientOnly,
 		wake:        make(chan struct{}, 1),
 		bindings:    map[string]*Binding{},
-		definitions: map[string]Manifest{},
+		definitions: map[string]*Manifest{},
+		versions:    map[string]string{},
 	}
 
 	for _, svc := range services {
@@ -133,8 +137,14 @@ func newNode(c Config, clientOnly bool, services ...*Service) (*Node, error) {
 		}
 	}
 
-	if err := n.loadDefinitions(); err != nil {
-		return nil, err
+	for _, d := range c.Definitions {
+		if nilLike(d) {
+			return nil, errors.New("relay: nil definition")
+		}
+
+		if _, err := n.register(cloneManifest(d.Definition())); err != nil {
+			return nil, err
+		}
 	}
 
 	return n, nil
@@ -177,62 +187,66 @@ func (n *Node) bindService(svc *Service) error {
 	return nil
 }
 
-func (n *Node) loadDefinitions() error {
-	identities := map[string]string{}
-
-	for _, d := range n.cfg.Definitions {
-		if nilLike(d) {
-			return errors.New("relay: nil definition")
-		}
-
-		m := cloneManifest(d.Definition())
-
-		if err := validateManifest(m); err != nil {
-			return err
-		}
-
-		hash, err := m.checksum()
-		if err != nil {
-			return err
-		}
-
-		if hash != m.Hash {
-			return errors.New("relay: invalid manifest hash")
-		}
-
-		identity := m.Name + "@" + m.Version
-
-		if prior, ok := identities[identity]; ok && prior != hash {
-			return errors.New("relay: same workflow version has conflicting plans")
-		}
-
-		identities[identity] = hash
-
-		for _, s := range m.Nodes {
-			if n.clientOnly || s.Operation.Service != n.cfg.Service {
-				continue
-			}
-
-			key := s.Operation.Key()
-			b, ok := n.bindings[key]
-
-			if !ok {
-				return fmt.Errorf("relay: unbound local operation %s", key)
-			}
-
-			if !n.cfg.retryPolicy(s.Operation.Retry).valid() {
-				return fmt.Errorf("relay: retry policy conflicts with worker limits for %s", key)
-			}
-
-			if !b.spec.matches(s.Operation) {
-				return fmt.Errorf("relay: contract mismatch %s", key)
-			}
-		}
-
-		n.definitions[m.Hash] = m
+// register publishes an immutable plan only after all local contracts match.
+func (n *Node) register(m Manifest) (*Manifest, error) {
+	if err := validateManifest(m); err != nil {
+		return nil, err
 	}
 
-	return nil
+	hash, err := m.checksum()
+	if err != nil {
+		return nil, err
+	}
+
+	if hash != m.Hash {
+		return nil, errors.New("relay: invalid manifest hash")
+	}
+
+	for _, s := range m.Nodes {
+		if n.clientOnly || s.Operation.Service != n.cfg.Service {
+			continue
+		}
+
+		key := s.Operation.Key()
+		b, ok := n.bindings[key]
+
+		if !ok {
+			return nil, fmt.Errorf("relay: unbound local operation %s", key)
+		}
+
+		if !n.cfg.retryPolicy(s.Operation.Retry).valid() {
+			return nil, fmt.Errorf("relay: retry policy conflicts with worker limits for %s", key)
+		}
+
+		if !b.spec.matches(s.Operation) {
+			return nil, fmt.Errorf("relay: contract mismatch %s", key)
+		}
+	}
+
+	n.registryMu.Lock()
+	defer n.registryMu.Unlock()
+
+	identity := m.Name + "@" + m.Version
+
+	if prior, ok := n.versions[identity]; ok {
+		if prior != hash {
+			return nil, errors.New("relay: same workflow version has conflicting plans")
+		}
+
+		return n.definitions[prior], nil
+	}
+
+	n.versions[identity] = hash
+	n.definitions[hash] = &m
+
+	return &m, nil
+}
+
+func (n *Node) definition(hash string) *Manifest {
+	n.registryMu.RLock()
+	defer n.registryMu.RUnlock()
+
+	return n.definitions[hash]
 }
 
 func digest(b []byte) string { x := sha256.Sum256(b); return hex.EncodeToString(x[:]) }

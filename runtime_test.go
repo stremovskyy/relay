@@ -104,9 +104,22 @@ func (c *cluster) pump(t *testing.T, rounds int) {
 	}
 }
 
+func registered[I, O any](t testing.TB, node *Node, flow Workflow[I, O]) WorkflowClient[I, O] {
+	t.Helper()
+	client, err := Register(node, flow)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return client
+}
+
 func startTest(t *testing.T, c *cluster, w Workflow[testRequest, testCompleted]) Run[testCompleted] {
 	t.Helper()
-	run, err := Submit(context.Background(), c.nodes[0].ForTenant("tenant-a"), w, "request-a", testRequest{250})
+	run, err := registered(t, c.nodes[0], w).ForTenant("tenant-a").
+		WithKey("request-a").
+		WithInput(testRequest{250}).
+		Submit(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,24 +183,24 @@ func TestSubmitConflictAndTenantIsolation(t *testing.T) {
 	var count atomic.Int32
 	c := newCluster(t, []Definition{w}, basicServices(&count)...)
 	ctx := context.Background()
-	client := c.nodes[0]
+	client := registered(t, c.nodes[0], w)
 	first := client.ForTenant("tenant-a")
 	second := client.ForTenant("tenant-b")
 
 	a := startTest(t, c, w)
-	b, err := Submit(ctx, first, w, "request-a", testRequest{250})
+	b, err := first.WithKey("request-a").WithInput(testRequest{250}).Submit(ctx)
 
 	if err != nil || a.ID != b.ID {
 		t.Fatal("idempotent submission failed", err)
 	}
 
-	_, err = Submit(ctx, first, w, "request-a", testRequest{251})
+	_, err = first.WithKey("request-a").WithInput(testRequest{251}).Submit(ctx)
 
 	if !errors.Is(err, ErrConflict) {
 		t.Fatalf("expected conflict: %v", err)
 	}
 
-	b, err = Submit(ctx, second, w, "request-a", testRequest{250})
+	b, err = second.WithKey("request-a").WithInput(testRequest{250}).Submit(ctx)
 
 	if err != nil || a.ID == b.ID {
 		t.Fatal("tenant collision", err)
@@ -198,29 +211,30 @@ func TestSubmitConflictAndTenantIsolation(t *testing.T) {
 	}
 }
 
-func TestSubmitNewCreatesIndependentRuns(t *testing.T) {
+func TestSubmitWithoutKeyCreatesIndependentRuns(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
 	cluster, flow := batchWorker(t, func(_ Call, n int) (int, error) { return n * n, nil })
-	client := cluster.nodes[0]
+	client := registered(t, cluster.nodes[0], flow)
 	tenant := client.ForTenant("demo")
 	input := []int{5}
 
-	if _, err := SubmitNew(ctx, client.ForTenant(""), flow, input); err == nil {
+	if _, err := client.ForTenant("").WithInput(input).Submit(ctx); err == nil {
 		t.Fatal("submission without tenant succeeded")
 	}
 
-	if _, err := Submit(ctx, tenant, flow, "", input); err == nil {
+	if _, err := tenant.WithKey("").WithInput(input).Submit(ctx); err == nil {
 		t.Fatal("an empty request key must not create a new run")
 	}
 
-	first, err := SubmitNew(ctx, tenant, flow, input)
+	request := tenant.WithInput(input)
+	first, err := request.Submit(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	second, err := SubmitNew(ctx, tenant, flow, input)
+	second, err := request.Submit(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -469,7 +483,7 @@ func TestEffectReplayDoesNotRewriteJournal(t *testing.T) {
 			op.On(workerService).Bind(handler)
 			c := newCluster(t, []Definition{w}, workerService)
 			n := c.nodes[0]
-			run, err := Submit(ctx, n.ForTenant("tenant"), w, "key", 42)
+			run, err := registered(t, n, w).ForTenant("tenant").WithKey("key").WithInput(42).Submit(ctx)
 			if err != nil {
 				t.Fatal(err)
 			}

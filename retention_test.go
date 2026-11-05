@@ -15,7 +15,8 @@ func TestPruneKeepsIdentityAndDropsPages(t *testing.T) {
 	n := c.nodes[0]
 	input := numberedItems(eachWindow + 1)
 	k := "items"
-	r, err := Submit(ctx, n.ForTenant("tenant"), w, k, input)
+	client := registered(t, n, w).ForTenant("tenant").WithKey(k)
+	r, err := client.WithInput(input).Submit(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +61,7 @@ func TestPruneKeepsIdentityAndDropsPages(t *testing.T) {
 	}
 
 	for _, v := range [][]int{input, {999}} {
-		if _, err := Submit(ctx, n.ForTenant("tenant"), w, k, v); !errors.Is(err, ErrPruned) {
+		if _, err := client.WithInput(v).Submit(ctx); !errors.Is(err, ErrPruned) {
 			t.Fatal("duplicate accepted", err)
 		}
 	}
@@ -84,7 +85,7 @@ func TestPruneWaitsForAfterSuccess(t *testing.T) {
 		svc,
 	)
 	n := c.nodes[0]
-	r, err := Submit(ctx, n.ForTenant("t"), flow, "k", 1)
+	r, err := registered(t, n, flow).ForTenant("t").WithKey("k").WithInput(1).Submit(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,8 +114,10 @@ func TestListRunsBoundedFilteredPages(t *testing.T) {
 	})
 	n := c.nodes[0]
 
+	client := registered(t, n, w)
+
 	for i, tenant := range []string{"a", "b", "c"} {
-		if _, err := Submit(ctx, n.ForTenant(tenant), w, "k", []int{i}); err != nil {
+		if _, err := client.ForTenant(tenant).WithKey("k").WithInput([]int{i}).Submit(ctx); err != nil {
 			t.Fatal(err)
 		}
 	}

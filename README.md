@@ -37,10 +37,12 @@ sumOfSquares := relay.Pipe[[]int, int]("sum-of-squares").
     Then(sum).
     MustBuild()
 
-node, err := relay.NewNode(memory.Config("quickstart")).
-    Service(mathService).
-    Workflow(sumOfSquares).
-    Build()
+node, err := relay.NewNode(memory.Config("quickstart")).Service(mathService).Build()
+if err != nil {
+    log.Fatal(err)
+}
+
+calculator, err := relay.Register(node, sumOfSquares)
 if err != nil {
     log.Fatal(err)
 }
@@ -59,9 +61,30 @@ results and adds 25 and 144. Change `numbers` to try other inputs.
 The operations and workflow each default to `v1` and can be
 [versioned independently](docs/API.md#contracts).
 
-`relay.SubmitNew(ctx, node.ForTenant("demo"), sumOfSquares, numbers)`
-creates a fresh run. `node.ServeAsync` runs the worker in the
-background. `run.Wait` returns 169, then `stopWorker()` shuts down the worker.
+`Register` checks the plan against the node's handlers and returns a reusable
+client. Start the worker, then send the numbers through that client.
+
+```go
+ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+defer cancel()
+
+workerCtx, stopWorker := node.ServeAsync(ctx)
+
+numbers := []int{5, 12}
+run, err := calculator.ForTenant("demo").WithInput(numbers).Submit(workerCtx)
+if err != nil {
+    log.Fatal(errors.Join(err, stopWorker()))
+}
+
+result, err := run.Wait(workerCtx)
+if err := errors.Join(err, stopWorker()); err != nil {
+    log.Fatal(err)
+}
+
+fmt.Printf("Sum of squares of %v = %d\n", numbers, result)
+```
+
+Each submission here creates a new run. `Wait` returns the integer `169`.
 
 The [memory adapter](adapters/memory/config.go) creates a private queue and
 journal for the example. It disables message authentication. All data is
@@ -91,11 +114,14 @@ are separate transport options.
 
 Submit the calculation on the worker or a [journal-only client](docs/API.md#journal-only-clients)
 connected to the same database. Derive the tenant from the authenticated
-caller. For requests that might be retried, use `Submit` and pass the same
-request ID each time.
+caller. For requests that might be retried, pass the same request ID to
+`WithKey` each time.
 
 ```go
-run, err := relay.Submit(ctx, node.ForTenant(tenant), sumOfSquares, requestID, []int{5, 12})
+run, err := calculator.ForTenant(tenant).
+    WithKey(requestID).
+    WithInput([]int{5, 12}).
+    Submit(ctx)
 if err != nil {
     return 0, err
 }

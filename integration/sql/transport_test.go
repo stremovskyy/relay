@@ -89,8 +89,8 @@ func TestSQLTransportRecovery(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			key := "request"
-			run, err := relay.Submit(ctx, client.ForTenant("tenant"), flow, key, 1)
+			requests := registered(t, client, flow).ForTenant("tenant").WithKey("request")
+			run, err := requests.WithInput(1).Submit(ctx)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -138,16 +138,13 @@ func TestSQLTransportRecovery(t *testing.T) {
 				t.Fatalf("result=%d calls=%d err=%v", got, saves.Load(), err)
 			}
 
-			again, err := relay.Submit(ctx, client.ForTenant("tenant"), flow, key, 1)
+			again, err := requests.WithInput(1).Submit(ctx)
 
 			if err != nil || again.ID != run.ID {
 				t.Fatalf("replay=%s, err=%v", again.ID, err)
 			}
 
-			if _, err := relay.Submit(ctx, client.ForTenant("tenant"), flow, key, 2); !errors.Is(
-				err,
-				relay.ErrConflict,
-			) {
+			if _, err := requests.WithInput(2).Submit(ctx); !errors.Is(err, relay.ErrConflict) {
 				t.Fatalf("conflicting replay: %v", err)
 			}
 		})
@@ -177,7 +174,7 @@ func TestSQLTransportRecoversDistributedOutbox(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			run, err := relay.Submit(ctx, origin.ForTenant("t"), flow, "k", 20)
+			run, err := registered(t, origin, flow).ForTenant("t").WithKey("k").WithInput(20).Submit(ctx)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -277,7 +274,7 @@ func TestSQLTransportResumesLocalEach(t *testing.T) {
 				items[i] = i
 			}
 
-			run, err := relay.Submit(ctx, client.ForTenant("t"), flow, "batch", items)
+			run, err := registered(t, client, flow).ForTenant("t").WithKey("batch").WithInput(items).Submit(ctx)
 			if err != nil {
 				t.Fatal(err)
 			}

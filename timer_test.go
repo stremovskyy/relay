@@ -197,7 +197,10 @@ func TestCancelSleepingItems(t *testing.T) {
 	c, flow := batchWorker(t, func(call Call, v int) (int, error) {
 		return v, Sleep(call, "pause", 24*time.Hour)
 	})
-	run, err := Submit(ctx, c.nodes[0].ForTenant("tenant"), flow, "request", []int{1, 2, 3})
+	run, err := registered(t, c.nodes[0], flow).ForTenant("tenant").
+		WithKey("request").
+		WithInput([]int{1, 2, 3}).
+		Submit(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}

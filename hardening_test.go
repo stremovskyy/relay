@@ -35,7 +35,7 @@ func TestIgnoredEffectInputConflictCannotSucceed(t *testing.T) {
 		return out, nil
 	})
 	c := newCluster(t, []Definition{w}, workerService)
-	run, err := Submit(context.Background(), c.nodes[0].ForTenant("t"), w, "k", 10)
+	run, err := registered(t, c.nodes[0], w).ForTenant("t").WithKey("k").WithInput(10).Submit(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +70,7 @@ func TestIgnoredLocalFailureCannotSucceed(t *testing.T) {
 		return in, nil
 	})
 	c := newCluster(t, []Definition{w}, workerService)
-	run, err := Submit(context.Background(), c.nodes[0].ForTenant("t"), w, "k", 10)
+	run, err := registered(t, c.nodes[0], w).ForTenant("t").WithKey("k").WithInput(10).Submit(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +100,7 @@ func TestIgnoredInvalidEarlySignalCannotSucceed(t *testing.T) {
 		return in, nil
 	})
 	c := newCluster(t, []Definition{w}, workerService)
-	run, err := Submit(context.Background(), c.nodes[0].ForTenant("t"), w, "k", 10)
+	run, err := registered(t, c.nodes[0], w).ForTenant("t").WithKey("k").WithInput(10).Submit(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +137,10 @@ func TestEachPublishesAttentionAndResumeClearsIt(t *testing.T) {
 		return in, nil
 	})
 	c := newCluster(t, []Definition{w}, workerService)
-	run, err := Submit(context.Background(), c.nodes[0].ForTenant("t"), w, "k", []int{1})
+	run, err := registered(t, c.nodes[0], w).ForTenant("t").
+		WithKey("k").
+		WithInput([]int{1}).
+		Submit(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -231,7 +234,10 @@ func TestCancelledFinalFanoutNeverNotifies(t *testing.T) {
 
 			notify.On(notifier).Bind(func(Call, []int) (Unit, error) { sent.Add(1); return Unit{}, nil })
 			c := newCluster(t, []Definition{w}, svcs...)
-			run, err := Submit(context.Background(), c.nodes[0].ForTenant("t"), w, "k", []int{1})
+			run, err := registered(t, c.nodes[0], w).ForTenant("t").
+				WithKey("k").
+				WithInput([]int{1}).
+				Submit(context.Background())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -295,7 +301,7 @@ func TestConcurrentManagedOperationsFailClosed(t *testing.T) {
 		return in, nil
 	})
 	c := newCluster(t, []Definition{w}, workerService)
-	run, err := Submit(context.Background(), c.nodes[0].ForTenant("t"), w, "k", 1)
+	run, err := registered(t, c.nodes[0], w).ForTenant("t").WithKey("k").WithInput(1).Submit(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}

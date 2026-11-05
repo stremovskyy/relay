@@ -112,7 +112,7 @@ func (n *Node) process(ctx context.Context, key store.Key, slots int, released c
 	err := n.update(ctx, key, nil, func(s *runState, tx store.Transaction) error {
 		now := tx.Now().UnixMilli()
 
-		if _, ok := n.definitions[s.Manifest.Hash]; !ok || tx.Record().WakeAt > now {
+		if tx.Record().WakeAt > now || n.definition(s.Manifest.Hash) == nil {
 			return errUnchanged
 		}
 

@@ -44,7 +44,7 @@ func TestEachPagesRestartSignalsAndReplay(t *testing.T) {
 	c, w := batchWorker(t, handler)
 	n := c.nodes[0]
 	key := "pages"
-	r, err := Submit(ctx, n.ForTenant("tenant"), w, key, items)
+	r, err := registered(t, n, w).ForTenant("tenant").WithKey(key).WithInput(items).Submit(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +85,7 @@ func TestEachPagesRestartSignalsAndReplay(t *testing.T) {
 	restarted, _ := batchWorker(t, handler)
 	worker := restarted.nodes[0]
 	worker.cfg.Store = n.cfg.Store
-	replay, err := Submit(ctx, worker.ForTenant("tenant"), w, key, items)
+	replay, err := registered(t, worker, w).ForTenant("tenant").WithKey(key).WithInput(items).Submit(ctx)
 
 	if err != nil || replay.ID != r.ID {
 		t.Fatal("changed identity", err)
@@ -150,7 +150,10 @@ func TestEachPagesCancelSkipsFutureAndReversesCommitted(t *testing.T) {
 		return Unit{}, nil
 	})
 	c := newCluster(t, []Definition{w}, worker)
-	r, err := Submit(ctx, c.nodes[0].ForTenant("t"), w, "stop", numberedItems(3*eachWindow))
+	r, err := registered(t, c.nodes[0], w).ForTenant("t").
+		WithKey("stop").
+		WithInput(numberedItems(3 * eachWindow)).
+		Submit(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -228,7 +231,7 @@ func TestEachPagesRemoteRejectionAndRecovery(t *testing.T) {
 		ownerService,
 	)
 	input := numberedItems(eachWindow + 2)
-	r, err := Submit(ctx, c.nodes[0].ForTenant("t"), w, "remote", input)
+	r, err := registered(t, c.nodes[0], w).ForTenant("t").WithKey("remote").WithInput(input).Submit(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -274,7 +277,7 @@ func TestEachPagesResultLimitAndCorruptHistory(t *testing.T) {
 	)
 	n := c.nodes[0]
 	n.cfg.MaxMessageBytes = 4096
-	r, err := Submit(ctx, n.ForTenant("t"), w, "limit", numberedItems(eachWindow+1))
+	r, err := registered(t, n, w).ForTenant("t").WithKey("limit").WithInput(numberedItems(eachWindow + 1)).Submit(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -323,7 +326,10 @@ func TestEachPagesCommitFailureKeepsPreviousWindow(t *testing.T) {
 	ctx := context.Background()
 	c, w := batchWorker(t, func(_ Call, i int) (int, error) { return i, nil })
 	n := c.nodes[0]
-	r, err := Submit(ctx, n.ForTenant("t"), w, "rollback", numberedItems(eachWindow+1))
+	r, err := registered(t, n, w).ForTenant("t").
+		WithKey("rollback").
+		WithInput(numberedItems(eachWindow + 1)).
+		Submit(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -385,7 +391,7 @@ func TestEachPagesCrossInputBlocksAndClientLimit(t *testing.T) {
 	n := c.nodes[0]
 	items := numberedItems(inputBlock + 3)
 	n.cfg.MaxFanout = len(items)
-	r, err := Submit(ctx, n.ForTenant("t"), w, "blocks", items)
+	r, err := registered(t, n, w).ForTenant("t").WithKey("blocks").WithInput(items).Submit(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -558,7 +564,7 @@ func TestEachCompactResultSurvivesRestart(t *testing.T) {
 	c, w := batchWorker(t, handler)
 	n := c.nodes[0]
 	key := "compact"
-	run, err := Submit(ctx, n.ForTenant("tenant"), w, key, items)
+	run, err := registered(t, n, w).ForTenant("tenant").WithKey(key).WithInput(items).Submit(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -607,7 +613,7 @@ func TestEachCompactResultSurvivesRestart(t *testing.T) {
 		}
 	}
 
-	replay, err := Submit(ctx, owner.ForTenant("tenant"), w, key, items)
+	replay, err := registered(t, owner, w).ForTenant("tenant").WithKey(key).WithInput(items).Submit(ctx)
 
 	if err != nil || replay.ID != run.ID {
 		t.Fatal("replay", err)
@@ -710,7 +716,7 @@ func TestEachPagedDependencyAcrossServices(t *testing.T) {
 		sourceService,
 		ownerService,
 	)
-	run, err := Submit(ctx, c.nodes[0].ForTenant("tenant"), w, "dependency", items)
+	run, err := registered(t, c.nodes[0], w).ForTenant("tenant").WithKey("dependency").WithInput(items).Submit(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}

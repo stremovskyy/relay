@@ -47,12 +47,12 @@ func TestRetryPolicyFollowsAcceptedPlan(t *testing.T) {
 	n := c.nodes[0]
 	n.cfg.MaxAttempts = 1
 	start := c.clock.Now()
-	first, err := Submit(ctx, n.ForTenant("tenant"), old, "old", 1)
+	first, err := registered(t, n, old).ForTenant("tenant").WithKey("old").WithInput(1).Submit(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	run, err := Submit(ctx, n.ForTenant("tenant"), current, "new", 1)
+	run, err := registered(t, n, current).ForTenant("tenant").WithKey("new").WithInput(1).Submit(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}

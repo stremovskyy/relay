@@ -132,7 +132,10 @@ func TestAtomicPublicationSharesWorkflowCommit(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	run, err := Submit(context.Background(), n.ForTenant("tenant"), w, "key", "workspace-1")
+	run, err := registered(t, n, w).ForTenant("tenant").
+		WithKey("key").
+		WithInput("workspace-1").
+		Submit(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,7 +210,8 @@ func TestSubmitAtomicRollsBackAndDoesNotPrepareIdempotentRetry(t *testing.T) {
 
 		return e
 	}
-	_, err = SubmitAtomic(ctx, n.ForTenant("tenant"), w, key, "input", func(tx Transaction) error {
+	request := registered(t, n, w).ForTenant("tenant").WithKey(key).WithInput("input")
+	_, err = request.SubmitAtomic(ctx, func(tx Transaction) error {
 		if e := prepare(tx); e != nil {
 			return e
 		}
@@ -225,12 +229,12 @@ func TestSubmitAtomicRollsBackAndDoesNotPrepareIdempotentRetry(t *testing.T) {
 		t.Fatal(count, err)
 	}
 
-	a, err := SubmitAtomic(ctx, n.ForTenant("tenant"), w, key, "input", prepare)
+	a, err := request.SubmitAtomic(ctx, prepare)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	b, err := SubmitAtomic(ctx, n.ForTenant("tenant"), w, key, "input", prepare)
+	b, err := request.SubmitAtomic(ctx, prepare)
 
 	if err != nil || a.ID != b.ID || calls != 2 {
 		t.Fatalf("idempotency err=%v calls=%d", err, calls)
@@ -292,7 +296,7 @@ func TestAtomicHandlerIgnoredManagedFailureRollsBack(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	run, err := Submit(context.Background(), n.ForTenant("t"), w, "k", "draft")
+	run, err := registered(t, n, w).ForTenant("t").WithKey("k").WithInput("draft").Submit(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -345,7 +349,8 @@ func TestSubmitAtomicIgnoredManagedErrorRollsBack(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, err = SubmitAtomic(ctx, node.ForTenant("tenant"), flow, "request", "request", func(tx Transaction) error {
+	request := registered(t, node, flow).ForTenant("tenant").WithKey("request").WithInput("request")
+	_, err = request.SubmitAtomic(ctx, func(tx Transaction) error {
 		sqltx, err := tx.SQL()
 		if err != nil {
 			return err
@@ -487,7 +492,7 @@ func TestStopAfterClaimPreventsNewSQLWork(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			run, err := Submit(ctx, n.ForTenant("t"), w, "k", 1)
+			run, err := registered(t, n, w).ForTenant("t").WithKey("k").WithInput(1).Submit(ctx)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -547,7 +552,7 @@ func TestLocalReplayAndTypeConflict(t *testing.T) {
 	c := newCluster(t, []Definition{w}, workerService)
 	n := c.nodes[0]
 	n.cfg.Store = journal
-	run, err := Submit(ctx, n.ForTenant("tenant"), w, "key", 1)
+	run, err := registered(t, n, w).ForTenant("tenant").WithKey("key").WithInput(1).Submit(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}

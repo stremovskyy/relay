@@ -2,6 +2,7 @@ package relay_test
 
 import (
 	"context"
+	"errors"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -43,20 +44,22 @@ func TestQuickstart(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	node, err := relay.NewNode(memory.Config("test")).
-		Service(service).
-		Workflow(flow).
-		Build()
+	node, err := relay.NewNode(memory.Config("test")).Service(service).Build()
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	run, err := relay.Submit(ctx, node.ForTenant("demo"), flow, "calculation-1", numbers)
+	calculator, err := relay.Register(node, flow)
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	workerCtx, stopWorker := node.ServeAsync(ctx)
+	run, err := calculator.ForTenant("demo").WithKey("calculation-1").WithInput(numbers).Submit(workerCtx)
+	if err != nil {
+		t.Fatal(errors.Join(err, stopWorker()))
+	}
+
 	result, err := run.Wait(workerCtx)
 	if err := stopWorker(); err != nil {
 		t.Fatal(err)

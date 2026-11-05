@@ -69,8 +69,9 @@ func TestTenantAdmissionAcrossWriters(t *testing.T) {
 				return n
 			}
 			first, second := worker(), worker()
+			jobs := registered(t, first, flow)
 			start := func(tenant string, i int) relay.Run[int] {
-				r, err := relay.Submit(ctx, first.ForTenant(tenant), flow, fmt.Sprint(i), i)
+				r, err := jobs.ForTenant(tenant).WithKey(fmt.Sprint(i)).WithInput(i).Submit(ctx)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -129,7 +130,6 @@ func TestPruneAndListSQL(t *testing.T) {
 			flow := relay.MustDefine("batch", "v1", func(b *relay.Builder, in relay.Ref[[]int]) relay.Plan[[]int] {
 				return relay.Plan[[]int]{Result: relay.Each(b, op, in)}
 			})
-			cfg.Definitions = []relay.Definition{flow}
 			workerService := relay.NewService("worker")
 			op.On(workerService).Bind(func(c relay.Call, i int) (int, error) { return i, nil })
 			worker, err := relay.NewNode(cfg).Service(workerService).Build()
@@ -137,10 +137,10 @@ func TestPruneAndListSQL(t *testing.T) {
 				t.Fatal(err)
 			}
 
+			request := registered(t, worker, flow).ForTenant("tenant").WithKey("key").WithInput(make([]int, 67))
 			defer serve(t, ctx, worker)()
 
-			key := "key"
-			r, err := relay.Submit(ctx, worker.ForTenant("tenant"), flow, key, make([]int, 67))
+			r, err := request.Submit(ctx)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -173,10 +173,7 @@ func TestPruneAndListSQL(t *testing.T) {
 				t.Fatal(s, err)
 			}
 
-			if _, err := relay.Submit(ctx, worker.ForTenant("tenant"), flow, key, make([]int, 67)); !errors.Is(
-				err,
-				relay.ErrPruned,
-			) {
+			if _, err := request.Submit(ctx); !errors.Is(err, relay.ErrPruned) {
 				t.Fatal(err)
 			}
 
@@ -252,7 +249,7 @@ func TestWorkerReplacementRollsBackAtomicWrite(t *testing.T) {
 				return n
 			}
 			old, next := worker(), worker()
-			run, err := relay.Submit(ctx, old.ForTenant("a"), flow, "k", 42)
+			run, err := registered(t, old, flow).ForTenant("a").WithKey("k").WithInput(42).Submit(ctx)
 			if err != nil {
 				t.Fatal(err)
 			}
