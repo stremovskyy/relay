@@ -7,8 +7,9 @@ and the integration services.
 ## Where changes belong
 
 - Keep the `relay` package independent of concrete transports and stores.
-  The memory adapter is part of the root module. Third-party adapters
-  and `integration/sql` have separate modules.
+  The memory adapter is part of the root module. Third-party adapters,
+  SQL integration tests and the [distributed example](examples/distributed/README.md)
+  have separate modules.
 - Define dependencies in the plan and perform I/O in handlers. The final
   service decides completion and recovery. A failed `AfterSuccess` action
   must leave the main result intact.

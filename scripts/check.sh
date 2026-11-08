@@ -10,7 +10,7 @@ done < <(find . -path './.git' -prune -o -name '*.go' -print0)
 python3 scripts/check-public.py
 python3 scripts/test_public.py
 go vet ./...
-go run ./cmd/relaylint ./examples/quickstart
+go run ./cmd/relaylint ./examples
 GOPROXY=off CGO_ENABLED=0 go run ./examples/quickstart
 go test -race ./...
 if [[ "${RELAY_SQLITE_TEST:-0}" == 1 ]]; then

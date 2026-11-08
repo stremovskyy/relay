@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Examples
+
+- Run `make quickstart-distributed` to calculate 5² + 12² with two square
+  workers, one sum worker, Redis and PostgreSQL in Docker Compose.
+
 ### Contracts
 
 - [Quickstart](examples/quickstart/main.go) passes `relay.Func(fn)` directly
@@ -76,5 +81,5 @@
   [Diagnostic exports](docs/SUPPORT.md#report-a-problem) omit identifiers and payloads.
 - An uninitialized run returns `relay.ErrInvalidRun`, including from `Cancel`.
 - Workers reject mismatched signing and verification keys at startup.
-- `make check-security` checks the Go patch level and scans all seven modules.
+- `make check-security` checks the Go patch level and scans all eight modules.
   `make check-consumer` builds a separate module against the local sources.

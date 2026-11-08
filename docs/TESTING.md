@@ -6,10 +6,11 @@ Start in the repository root. Use the smallest check that covers your change.
 |---|---|---|
 | `go test -v quickstart_test.go` | One workflow and a retry in memory | Go 1.23+ |
 | `make check-core` | Core tests, race detector, formatting, Quickstart, lint and documentation checks | Go, Bash, Make, Python 3.9+ and a C compiler |
-| `make check` | All of the above plus dependency verification, vet and test compilation in six nested modules | Go 1.26+ and the pinned dependencies |
+| `make check` | All of the above plus dependency verification, vet and test compilation in seven nested modules | Go 1.26+ and the pinned dependencies |
 | `make check-consumer` | Quickstart, retry test and installed generator in a separate module | Run `make check` first |
-| `make check-security` | Toolchain and known vulnerabilities in all seven modules including tests | [Security prerequisites](#security) |
+| `make check-security` | Toolchain and known vulnerabilities in all eight modules including tests | [Security prerequisites](#security) |
 | `make quickstart` | [Sum of squares](../examples/quickstart/main.go) in one process | Go 1.23+ and Make |
+| `make quickstart-distributed` | [Two square workers and one sum worker](../examples/distributed/README.md) with Redis and PostgreSQL | Docker Compose and Make |
 | `make external` | Integration tests with the race detector, rejecting skipped backend tests | [Four disposable services](#external-modules) |
 
 ## Core
@@ -167,4 +168,6 @@ See the [release process](RELEASING.md).
 
 The [Quickstart workflow](../.github/workflows/examples.yml) runs
 `make quickstart` with `GOPROXY=off` and `CGO_ENABLED=0` on a clean
-checkout. It checks that the sum of 5² and 12² is 169.
+checkout. It checks that the sum of 5² and 12² is 169. A separate job runs
+`make quickstart-distributed` and verifies both intermediate values and
+the final sum in the Compose logs.

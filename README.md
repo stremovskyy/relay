@@ -25,7 +25,7 @@ Sum of squares of [5 12] = 169
 
 [main.go](examples/quickstart/main.go) registers two ordinary Go functions
 and connects them in one workflow. The snippets below form the body of
-`run() error`. Only `main` calls `log.Fatal`, after cleanup has finished.
+`calculate() error`. Only `main` calls `log.Fatal`, after cleanup has finished.
 
 ```go
 mathService := relay.NewService("math")
@@ -98,6 +98,22 @@ The [memory adapter](adapters/memory/config.go) creates a private queue and
 journal for the example. It disables message authentication. All data is
 lost when the process exits. To see Relay retry just the addition, run
 `go test -v quickstart_test.go` and read the [retry test](quickstart_test.go).
+
+## Distributed Quickstart
+
+Run the same calculation with Docker Compose from the repository root.
+
+```sh
+make quickstart-distributed
+```
+
+Two `square` workers share the work. One `sum` worker submits `[5, 12]`,
+adds the returned squares and prints `169`. Asynq delivers messages through
+Redis. PostgreSQL stores the workflow journal. The command starts the
+containers and removes them and their temporary data on exit.
+
+See the [distributed example](examples/distributed/README.md) for the Go code,
+sample output and commands to inspect the running services.
 
 ## Use Relay in a service
 

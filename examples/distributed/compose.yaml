@@ -1,0 +1,80 @@
+name: relay-distributed
+
+x-worker: &worker
+  build:
+    context: ../..
+    dockerfile: examples/distributed/Dockerfile
+  volumes:
+    - keys:/keys:ro
+
+services:
+  keys:
+    image: alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+    volumes:
+      - keys:/keys
+    command:
+      - sh
+      - -ec
+      - |
+        if [ -s /keys/pgpass ]; then exit 0; fi
+        head -c 32 /dev/urandom > /keys/hmac
+        head -c 24 /dev/urandom | base64 > /keys/postgres
+        echo "postgres:5432:relay:relay:$$(cat /keys/postgres)" > /keys/pgpass
+        chown 65532 /keys/pgpass /keys/hmac
+        chmod 400 /keys/pgpass /keys/hmac
+
+  postgres:
+    image: postgres:17.12@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
+    depends_on:
+      keys:
+        condition: service_completed_successfully
+    environment:
+      POSTGRES_USER: relay
+      POSTGRES_DB: relay
+      POSTGRES_PASSWORD_FILE: /keys/postgres
+    volumes:
+      - keys:/keys:ro
+      - ../../store/sqlstore/schema/postgres.sql:/docker-entrypoint-initdb.d/relay.sql:ro
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "relay"]
+      interval: 1s
+      timeout: 3s
+      retries: 30
+
+  redis:
+    image: redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 1s
+      timeout: 3s
+      retries: 30
+
+  square:
+    <<: *worker
+    scale: 2
+    environment:
+      SERVICE: square
+      PGPASSFILE: /keys/pgpass
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  sum:
+    <<: *worker
+    environment:
+      SERVICE: sum
+      PGPASSFILE: /keys/pgpass
+    depends_on:
+      - square
+
+volumes:
+  keys:
+
+networks:
+  default:
+    internal: true

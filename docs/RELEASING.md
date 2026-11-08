@@ -8,7 +8,7 @@ checksums. Keep evidence for each check separate from the source package.
 
 Use a current security patch of Go 1.26 or 1.27. The [security check](TESTING.md#security)
 requires at least 1.26.12 or 1.27.5 respectively. Verify the source, the
-consumer build and all seven modules from the same checkout.
+consumer build and all eight modules from the same checkout.
 
 ```sh
 RELAY_SQLITE_TEST=1 make check
@@ -69,8 +69,8 @@ and consumer build. Tagging and publication are separate steps.
 
 The root module uses `v<VERSION>`. Nested adapters use directory-prefixed tags,
 for example `adapters/asynq/v<VERSION>`. Publish compatible core tags before
-adapters. `integration/sql` is a development module. Quickstart belongs
-to the root module.
+adapters. `integration/sql` and `examples/distributed` are development modules.
+The in-memory Quickstart belongs to the root module.
 
 Before tagging, run `make check-consumer` after `make check`. The check
 stages the core and adapter sources in a temporary file proxy. It builds an
