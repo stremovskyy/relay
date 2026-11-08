@@ -10,7 +10,7 @@ Start in the repository root. Use the smallest check that covers your change.
 | `make check-consumer` | Quickstart, retry test and installed generator in a separate module | Run `make check` first |
 | `make check-security` | Toolchain and known vulnerabilities in all eight modules including tests | [Security prerequisites](#security) |
 | `make quickstart` | [Sum of squares](../examples/quickstart/main.go) in one process | Go 1.23+ and Make |
-| `make quickstart-distributed` | [Two square workers and one sum worker](../examples/distributed/README.md) with Redis and PostgreSQL | Docker Compose and Make |
+| `make quickstart-distributed` | [Two square workers, one sum worker and a caller](../examples/distributed/README.md) with Redis and PostgreSQL | Docker Compose and Make |
 | `make external` | Integration tests with the race detector, rejecting skipped backend tests | [Four disposable services](#external-modules) |
 
 ## Core
@@ -169,5 +169,5 @@ See the [release process](RELEASING.md).
 The [Quickstart workflow](../.github/workflows/examples.yml) runs
 `make quickstart` with `GOPROXY=off` and `CGO_ENABLED=0` on a clean
 checkout. It checks that the sum of 5² and 12² is 169. A separate job runs
-`make quickstart-distributed` and verifies both intermediate values and
-the final sum in the Compose logs.
+`make quickstart-distributed` and checks the Compose logs for `25` and `144`
+from `square`, the addition from `sum` and the answer `169` from `caller`.

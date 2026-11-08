@@ -1,39 +1,57 @@
 name: relay-distributed
 
+x-build: &build
+  context: ../..
+  dockerfile: examples/distributed/Dockerfile
+
+x-database: &database
+  DATABASE_URL: postgres://relay@postgres/relay?sslmode=disable
+  PGPASSFILE: /database/pgpass
+  RELAY_NAMESPACE: math
+
 x-worker: &worker
-  build:
-    context: ../..
-    dockerfile: examples/distributed/Dockerfile
+  environment:
+    <<: *database
+    REDIS_ADDR: redis:6379
   volumes:
-    - keys:/keys:ro
+    - database:/database:ro
+    - signing:/keys:ro
+  networks: [journal, broker]
+  depends_on:
+    postgres:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
 
 services:
   keys:
     image: alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+    network_mode: none
     volumes:
-      - keys:/keys
+      - database:/database
+      - signing:/keys
     command:
       - sh
       - -ec
       - |
-        if [ -s /keys/pgpass ]; then exit 0; fi
-        head -c 32 /dev/urandom > /keys/hmac
-        head -c 24 /dev/urandom | base64 > /keys/postgres
-        echo "postgres:5432:relay:relay:$$(cat /keys/postgres)" > /keys/pgpass
-        chown 65532 /keys/pgpass /keys/hmac
-        chmod 400 /keys/pgpass /keys/hmac
+        if [ ! -s /keys/hmac ]; then head -c 32 /dev/urandom > /keys/hmac; fi
+        if [ ! -s /database/postgres ]; then head -c 24 /dev/urandom | base64 > /database/postgres; fi
+        echo "postgres:5432:relay:relay:$$(cat /database/postgres)" > /database/pgpass
+        chown 65532 /database/pgpass /keys/hmac
+        chmod 400 /database/pgpass /keys/hmac
 
   postgres:
     image: postgres:17.12@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
+    networks: [journal]
     depends_on:
       keys:
         condition: service_completed_successfully
     environment:
       POSTGRES_USER: relay
       POSTGRES_DB: relay
-      POSTGRES_PASSWORD_FILE: /keys/postgres
+      POSTGRES_PASSWORD_FILE: /database/postgres
     volumes:
-      - keys:/keys:ro
+      - database:/database:ro
       - ../../store/sqlstore/schema/postgres.sql:/docker-entrypoint-initdb.d/relay.sql:ro
     tmpfs:
       - /var/lib/postgresql/data
@@ -45,6 +63,7 @@ services:
 
   redis:
     image: redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    networks: [broker]
     command: ["redis-server", "--save", "", "--appendonly", "no"]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
@@ -54,27 +73,38 @@ services:
 
   square:
     <<: *worker
+    build:
+      <<: *build
+      args:
+        PACKAGE: square
     scale: 2
-    environment:
-      SERVICE: square
-      PGPASSFILE: /keys/pgpass
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
 
   sum:
     <<: *worker
-    environment:
-      SERVICE: sum
-      PGPASSFILE: /keys/pgpass
+    build:
+      <<: *build
+      args:
+        PACKAGE: sum
+
+  caller:
+    build:
+      <<: *build
+      args:
+        PACKAGE: caller
+    environment: *database
+    volumes:
+      - database:/database:ro
+    networks: [journal]
     depends_on:
-      - square
+      postgres:
+        condition: service_healthy
 
 volumes:
-  keys:
+  database:
+  signing:
 
 networks:
-  default:
+  journal:
+    internal: true
+  broker:
     internal: true

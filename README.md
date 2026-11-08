@@ -107,10 +107,11 @@ Run the same calculation with Docker Compose from the repository root.
 make quickstart-distributed
 ```
 
-Two `square` workers share the work. One `sum` worker submits `[5, 12]`,
-adds the returned squares and prints `169`. Asynq delivers messages through
-Redis. PostgreSQL stores the workflow journal. The command starts the
-containers and removes them and their temporary data on exit.
+A `caller` submits `[5, 12]` and waits for `169`. Two `square` replicas
+share a queue and a single `sum` worker adds the squares. The three
+programs share a [Go contract](examples/distributed/contracts/math.go).
+Only the workers use Redis through Asynq. The caller uses the PostgreSQL
+journal directly. The command removes the containers and demo data on exit.
 
 See the [distributed example](examples/distributed/README.md) for the Go code,
 sample output and commands to inspect the running services.

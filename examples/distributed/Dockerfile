@@ -5,9 +5,10 @@ COPY adapters/asynq/go.mod adapters/asynq/
 COPY examples/distributed/go.mod examples/distributed/go.sum examples/distributed/
 RUN go -C examples/distributed mod download
 COPY . .
-RUN --mount=type=cache,target=/root/.cache/go-build CGO_ENABLED=0 go -C examples/distributed build -mod=readonly -trimpath -o /math .
+ARG PACKAGE
+RUN --mount=type=cache,target=/root/.cache/go-build CGO_ENABLED=0 go -C examples/distributed build -mod=readonly -trimpath -o /app "./${PACKAGE}"
 
 FROM scratch
-COPY --from=build /math /math
+COPY --from=build /app /app
 USER 65532:65532
-ENTRYPOINT ["/math"]
+ENTRYPOINT ["/app"]

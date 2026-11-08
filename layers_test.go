@@ -56,4 +56,14 @@ func TestLayerImports(t *testing.T) {
 	check("adapters/*/*.go", root+"examples")
 	check("adapters/sql/*.go", root+"store")
 	check("examples/quickstart/*.go", "flag", root+"examples")
+	check(
+		"examples/distributed/contracts/*.go",
+		root+"examples", root+"adapters", root+"store", root+"security",
+		"github.com/hibiken/asynq", "github.com/redis/go-redis",
+	)
+	check(
+		"examples/distributed/caller/*.go",
+		root+"examples/distributed/worker", root+"adapters",
+		"github.com/hibiken/asynq", "github.com/redis/go-redis",
+	)
 }
