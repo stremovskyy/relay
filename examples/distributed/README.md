@@ -23,28 +23,38 @@ The [shared contract](contracts/math.go) defines the input and output types,
 the service names and the workflow `Each(Square).Then(Sum)`. Each program
 has its own `main.go` and Docker image.
 
-1. [caller](caller/main.go) submits `[5, 12]` and waits up to 30 seconds
-   for the result. Its `relay.NewClient` writes to the `sum` journal in
-   PostgreSQL. The service name tells Relay which worker will pick up the run.
-2. [sum](sum/main.go) owns the run. Relay sends the first step to `square`
-   through Asynq and Redis.
-3. Two [square](square/main.go) replicas share a queue. They claim individual
-   numbers from the journal and return their squares. Either replica can
-   take either number. `Each` preserves input order even if 12 finishes first.
-4. The `sum` handler adds `[25, 144]`. The caller reads `169` from the journal,
-   prints it and exits. Both worker services keep running.
+1. [caller](caller/main.go) starts a Relay node without any handlers.
+   It saves `[5, 12]` and the outgoing messages in its own MySQL journal.
+   Relay delivers the start messages to `square` and `sum` through Redis.
+2. Two [square](square/main.go) replicas share a queue and the `square`
+   schema. They claim individual items and send their results to `sum`.
+   Either replica can take either number. `Each` preserves input order.
+3. [sum](sum/main.go) adds `[25, 144]` and sends the final status and
+   result back to `caller` through Redis.
+4. `run.Wait(ctx)` reads the result from the `caller` journal. The caller
+   prints `169` and exits. The workers keep running until shutdown.
 
-[Worker setup](worker/worker.go) connects PostgreSQL and Redis, configures
-message signing and runs each worker until shutdown. One execution slot per
-worker and a half-second pause in `square` help show both replicas at work.
-A single replica can also process both numbers.
+## What each service owns
 
-[Compose](compose.yaml) publishes no host ports. Only the workers join the
-Redis network and mount the generated signing key. The caller needs write
-access to the same PostgreSQL database and namespace as `sum`. This demo
-shares a database user and uses one signing key for both workers. Use
-separate credentials and [signing keys](../../docs/SECURITY.md) for
-independent services.
+[Compose](compose.yaml) starts one MySQL instance and one Redis broker.
+Each service has a separate MySQL user, schema and Ed25519 signing key.
+Only the two replicas of `square` share a service identity.
+
+| Service | MySQL schema | Asynq queue | Instances |
+|---|---|---|---|
+| `caller` | `caller` | `relay.4.math.caller` | 1 |
+| `square` | `square` | `relay.4.math.square` | 2 |
+| `sum` | `sum` | `relay.4.math.sum` | 1 |
+
+[Node setup](worker/worker.go) connects each process to its own journal
+and configures Asynq and signature verification. One execution slot per
+replica and a half-second pause in `square` help show both replicas at work.
+
+For this demo, [MySQL initialization](init.sh) creates the schemas, applies
+the [Relay tables](../../store/sqlstore/schema/mysql.sql) and runs `relaykeys`
+once. Each process mounts its own credentials and the public keyring
+read-only. No ports are published. In production, provision each service’s
+[signing key](../../docs/SECURITY.md) through your secret manager.
 
 ## Repeat a calculation
 
@@ -56,11 +66,12 @@ docker compose up --build -d
 docker compose wait caller
 docker compose logs square sum caller
 docker compose exec redis redis-cli SMEMBERS asynq:queues
-docker compose exec postgres psql -U relay -c 'SELECT service, run_id FROM relay_state'
+docker compose exec -T mysql bash -s < ../../scripts/check-distributed.sh
 ```
 
-Expect two queues and two journal rows with the same run ID. Run the caller
-again without restarting either worker service.
+Expect three queues. The last command checks that each service sees the
+same run ID in its own journal and cannot read the other two journals.
+Run the caller again without restarting either worker service.
 
 ```sh
 docker compose run --rm --no-deps caller
@@ -80,5 +91,5 @@ Remove the demo containers and their data when finished.
 docker compose down --volumes --rmi local
 ```
 
-PostgreSQL uses temporary storage in this example. Stopping its container
-discards the journal.
+The named volumes hold the journals and credentials across restarts.
+`--volumes` deletes them and resets the example.

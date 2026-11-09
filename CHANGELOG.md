@@ -5,8 +5,9 @@
 ### Examples
 
 - Run `make quickstart-distributed` to calculate 5² + 12² with two square
-  workers, one sum worker and a separate caller. Docker Compose builds
-  each program from the same Go contract and starts Redis and PostgreSQL.
+  workers, one sum worker and a separate caller. The three services
+  communicate through Redis. Each has its own schema and user on a
+  single MySQL instance.
 
 ### Contracts
 

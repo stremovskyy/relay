@@ -2,16 +2,13 @@ package main
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"log"
-	"os"
 	"time"
 
-	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/stremovskyy/relay"
 	"github.com/stremovskyy/relay/examples/distributed/contracts"
-	"github.com/stremovskyy/relay/store/sqlstore"
+	"github.com/stremovskyy/relay/examples/distributed/worker"
 )
 
 func main() {
@@ -21,35 +18,26 @@ func main() {
 }
 
 func calculate() error {
-	db, err := sql.Open("pgx", os.Getenv("DATABASE_URL"))
+	node, closeConnections, err := worker.Open(relay.NewService("caller"))
 	if err != nil {
 		return err
 	}
 
-	defer db.Close()
+	defer closeConnections()
 
-	journal, err := sqlstore.New(db, sqlstore.PostgreSQL)
-	if err != nil {
-		return err
-	}
-
-	// The sum worker picks up requests from its own journal.
-	client, err := relay.NewClient(relay.Config{
-		Namespace: os.Getenv("RELAY_NAMESPACE"),
-		Service:   contracts.SumService,
-		Store:     journal,
-	})
-	if err != nil {
-		return err
-	}
-
-	calculator, err := relay.Register(client, contracts.SumOfSquares)
+	calculator, err := relay.Register(node, contracts.SumOfSquares)
 	if err != nil {
 		return err
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
+
+	if err := node.Start(ctx); err != nil {
+		return err
+	}
+
+	defer node.Stop()
 
 	numbers := []int{5, 12}
 	run, err := calculator.ForTenant("demo").WithInput(numbers).Submit(ctx)

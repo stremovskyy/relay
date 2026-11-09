@@ -59,11 +59,11 @@ func TestLayerImports(t *testing.T) {
 	check(
 		"examples/distributed/contracts/*.go",
 		root+"examples", root+"adapters", root+"store", root+"security",
-		"github.com/hibiken/asynq", "github.com/redis/go-redis",
+		"github.com/hibiken/asynq", "github.com/redis/go-redis", "github.com/go-sql-driver/mysql",
 	)
 	check(
-		"examples/distributed/caller/*.go",
-		root+"examples/distributed/worker", root+"adapters",
-		"github.com/hibiken/asynq", "github.com/redis/go-redis",
+		"examples/distributed/*/main.go",
+		root+"store", root+"adapters", root+"security",
+		"github.com/hibiken/asynq", "github.com/redis/go-redis", "github.com/go-sql-driver/mysql",
 	)
 }

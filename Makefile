@@ -17,10 +17,11 @@ quickstart-distributed:
 	export COMPOSE_PROJECT_NAME=relay-quickstart-$$$$; \
 	trap 'docker compose --progress quiet down --volumes --rmi local' EXIT; \
 	docker compose --progress quiet up --build --quiet-build --detach; \
-	docker compose wait caller >/dev/null 2>&1 || { docker compose logs; exit 1; }; \
+	docker compose wait caller >/dev/null 2>&1 || { docker compose logs caller square sum; exit 1; }; \
 	docker compose logs --no-color square; \
 	docker compose logs --no-color sum; \
-	docker compose logs --no-color caller
+	docker compose logs --no-color caller; \
+	docker compose exec -T mysql bash -s < ../../scripts/check-distributed.sh
 bootstrap-external:
 	./scripts/bootstrap-external.sh
 external-compile:

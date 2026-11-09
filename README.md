@@ -110,8 +110,10 @@ make quickstart-distributed
 A `caller` submits `[5, 12]` and waits for `169`. Two `square` replicas
 share a queue and a single `sum` worker adds the squares. The three
 programs share a [Go contract](examples/distributed/contracts/math.go).
-Only the workers use Redis through Asynq. The caller uses the PostgreSQL
-journal directly. The command removes the containers and demo data on exit.
+Each service has its own MySQL schema, user and signing key. The services
+exchange messages through Redis using Asynq. The caller waits for the
+result in its own journal. The command removes the containers and demo
+data on exit.
 
 See the [distributed example](examples/distributed/README.md) for the Go code,
 sample output and commands to inspect the running services.
