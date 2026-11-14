@@ -33,7 +33,7 @@ For example, `sales.eu` and `worker` map to
 
 Create the [Asynq](https://github.com/hibiken/asynq) client and server
 in your application. Import `github.com/stremovskyy/relay/adapters/asynq`
-as `relayasynq`. Supply the journal, signing keys, workflow and service binding
+as `relayasynq`. Supply the journal, signing keys and service binding
 when creating the worker.
 
 ```go
@@ -64,7 +64,7 @@ node, err := relay.NewNode(relay.Config{
     Store:       journal,
     Transport:   transport,
     Auth:        auth,
-}).Service(binding).Workflow(definition).Build()
+}).Service(binding).Build()
 if err != nil { return err }
 return node.Serve(ctx)
 ```
@@ -76,7 +76,7 @@ Set concurrency, TLS, Sentinel, health checks, retries and logging in Asynq.
 The adapter calls [`Start` and `Shutdown`](https://github.com/hibiken/asynq/blob/v0.26.0/server.go).
 Give each worker a fresh server. Close the client after `Stop` or `Serve` returns.
 
-The task type is `relay.envelope.v1`. The adapter sets a 15-second task
+The task type is `relay.envelope.v2`. The adapter sets a 15-second task
 timeout by default (`DeliveryTimeout`) and allows ten Asynq retries.
 A task timeout applies to message acceptance, independently of the
 [handler attempt timeout](OPERATIONS.md#runtime-limits).
@@ -186,7 +186,7 @@ node, err := relay.NewNode(relay.Config{
     Store:       journal,
     Transport:   queue,
     Auth:        auth,
-}).Service(binding).Workflow(workflow).Build()
+}).Service(binding).Build()
 if err != nil { return err }
 return node.Serve(ctx)
 ```
@@ -195,7 +195,7 @@ Import `relaysql "github.com/stremovskyy/relay/adapters/sql"` and
 `"github.com/stremovskyy/relay/store/sqlstore"`.
 
 The adapter routes opaque bytes by namespace and destination service. Relay
-verifies signatures, checks workflow contracts and owns inbox/outbox state.
+verifies signatures, checks operation contracts and owns inbox/outbox state.
 Use the regular journal-only client to accept work without a consumer.
 
 A consumer checks an idle queue every 100 ms by default (`PollInterval`).

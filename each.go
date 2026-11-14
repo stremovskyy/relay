@@ -93,26 +93,24 @@ func (p itemProgress) valid(limit int) bool {
 	return true
 }
 
-func validGroups(groups map[string]itemProgress, limit int) bool {
-	for _, p := range groups {
-		if !p.valid(limit) {
-			return false
-		}
-	}
-
-	return true
-}
-
 func (t *taskState) validPages(count uint64, limit int) bool {
 	p := t.Pages
 	g := p.Progress
 
-	if !g.valid(limit) || p.First == 0 || p.First > count || uint64((g.Total-1)/inputBlock) > count-p.First ||
-		(len(p.History) == 0) != (g.Done == 0) {
+	if !g.valid(limit) || (len(p.History) == 0) != (g.Done == 0) {
 		return false
 	}
 
-	last := p.First + uint64((g.Total-1)/inputBlock)
+	var last uint64
+	if t.Operation == nil {
+		if p.First == 0 || p.First > count || uint64((g.Total-1)/inputBlock) > count-p.First {
+			return false
+		}
+
+		last = p.First + uint64((g.Total-1)/inputBlock)
+	} else if p.First != 0 {
+		return false
+	}
 
 	for i, r := range p.History {
 		if (i == 0 && r.Index != 0) || r.Index < 0 || r.Index >= p.pageCount() || r.First <= last || r.First > count {
@@ -133,7 +131,8 @@ func (t *taskState) validPages(count uint64, limit int) bool {
 	}
 
 	if t.Phase == grouping {
-		return g.Done%eachWindow == 0 && g.Done < g.Total && len(t.Children) == min(eachWindow, g.Total-g.Done)
+		return g.Done%eachWindow == 0 && g.Done < g.Total &&
+			(len(t.Children) == min(eachWindow, g.Total-g.Done) || (t.Operation != nil && len(t.Children) == 0))
 	}
 
 	return t.Phase.terminal() && len(t.Children) == 0 && (t.Phase != success || g.Done == g.Total)
@@ -468,7 +467,7 @@ func (p *archivedPage) taskAt(parent *taskState, i int) *taskState {
 	}
 }
 
-func (n *Node) advanceEach(s *runState, t *taskState, now int64) (bool, error) {
+func (s *runState) windowResult(t *taskState) (bool, *Failure) {
 	p := t.Pages
 	var failed *Failure
 
@@ -495,6 +494,12 @@ func (n *Node) advanceEach(s *runState, t *taskState, now int64) (bool, error) {
 		}
 	}
 
+	return complete, failed
+}
+
+func (n *Node) advanceEach(s *runState, t *taskState, now int64) (bool, error) {
+	p := t.Pages
+	complete, failed := s.windowResult(t)
 	changed := t.childrenChanged
 	t.childrenChanged = false
 
@@ -515,6 +520,8 @@ func (n *Node) advanceEach(s *runState, t *taskState, now int64) (bool, error) {
 
 		if p.Progress.Done < p.Progress.Total {
 			if !s.stopping(t) {
+				t.Command = ""
+
 				if err := n.nextItems(s, t, now); err != nil {
 					return false, err
 				}

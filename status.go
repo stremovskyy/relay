@@ -5,7 +5,6 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"hash/crc32"
-	"strings"
 
 	"github.com/stremovskyy/relay/store"
 )
@@ -34,8 +33,8 @@ func (r Run[O]) Status(ctx context.Context) (RunStatus, error) {
 	return r.node.Status(ctx, r.Tenant, r.ID)
 }
 
-// Status reads the same projection as Snapshot. At the initiating service
-// the most recently delivered projection may lag the authority.
+// Status reads the local projection. Read workflow status on the caller.
+// Use InspectPage on an operation provider for its execution details.
 func (n *Node) Status(ctx context.Context, tenant, id string) (RunStatus, error) {
 	if tenant == "" || len(id) != 64 {
 		return RunStatus{}, store.ErrNotFound
@@ -110,54 +109,17 @@ func (s *runState) runStatus() RunStatus {
 		CancellationRequested: v.CancellationRequested,
 	}
 
-	for _, spec := range s.Manifest.Nodes {
-		if !spec.Each || spec.After {
+	for _, t := range s.Tasks {
+		if t.After || t.Parent != "" {
 			continue
 		}
 
-		id := spec.ID
-
-		if s.Control == nil {
-			if g, ok := s.Groups[id]; ok {
-				status.addGroup(g, phase(v.Steps[id].State))
-			}
-
-			continue
+		if t.Pages != nil {
+			status.addGroup(t.Pages.Progress, t.Phase)
 		}
 
-		// Local projections may already have been removed for storage.
-		if t := s.Tasks[id]; t != nil {
-			if t.Pages != nil {
-				status.addGroup(t.Pages.Progress, t.Phase)
-			}
-
-			for _, child := range t.Children {
-				status.addItem(s.Tasks[child].Phase, t.Pages != nil)
-			}
-
-			continue
-		}
-
-		o := s.Control.Global[id]
-
-		if o.Items != nil {
-			status.addGroup(*o.Items, o.Phase)
-		}
-
-		for _, child := range o.Children {
-			status.addItem(child.Phase, o.Items != nil)
-		}
-	}
-
-	if s.Control == nil {
-		// The origin receives only the current window plus aggregate counts.
-		for id, step := range v.Steps {
-			parent, _, item := strings.Cut(id, "/item/")
-
-			if item && !step.AfterSuccess {
-				_, paged := s.Groups[parent]
-				status.addItem(phase(step.State), paged)
-			}
+		for _, child := range t.Children {
+			status.addItem(s.Tasks[child].Phase, t.Pages != nil)
 		}
 	}
 

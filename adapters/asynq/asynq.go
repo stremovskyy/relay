@@ -14,7 +14,7 @@ import (
 	"github.com/stremovskyy/relay/internal/routing"
 )
 
-const TaskType = "relay.envelope.v1"
+const TaskType = "relay.envelope.v2"
 
 // Config identifies the worker and sets the Asynq task timeout for envelope delivery.
 // DeliveryTimeout defaults to 15 seconds. Relay configures business attempt timeouts separately.

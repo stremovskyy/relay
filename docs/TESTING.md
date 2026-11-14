@@ -171,5 +171,7 @@ The [Quickstart workflow](../.github/workflows/examples.yml) runs
 checkout. It checks that the sum of 5² and 12² is 169. A separate job runs
 `make quickstart-distributed` and checks the Compose logs for `25` and `144`
 from `square`, the addition from `sum` and the answer `169` from `caller`.
+The [operation tests](../operation_test.go) exercise plan-free providers,
+windowed calls, duplicate delivery, restart and cancellation before delivery.
 The [schema check](../scripts/check-distributed.sh) verifies the same run
 ID in each journal and tests all six cross-service reads for access denial.

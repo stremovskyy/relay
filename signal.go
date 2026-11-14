@@ -41,6 +41,10 @@ func (n *Node) Signal(ctx context.Context, tenant, id, step, name, key string, v
 			return err
 		}
 
+		if s.delegated(t) {
+			return store.ErrNotFound
+		}
+
 		if old, ok := t.Signals[name]; ok {
 			if old.Key != key || old.Hash != digest(raw) {
 				return ErrConflict

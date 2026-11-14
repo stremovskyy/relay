@@ -21,11 +21,11 @@ import (
 )
 
 // Serve runs a single service until the process receives a shutdown signal.
-func Serve(service *relay.Service, workflow relay.Definition) error {
+func Serve(service *relay.Service) error {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 
-	node, closeConnections, err := Open(service, workflow)
+	node, closeConnections, err := Open(service)
 	if err != nil {
 		return err
 	}
@@ -36,7 +36,7 @@ func Serve(service *relay.Service, workflow relay.Definition) error {
 }
 
 // Open connects one service. The caller registers its workflow after opening the node.
-func Open(service *relay.Service, workflows ...relay.Definition) (*relay.Node, func(), error) {
+func Open(service *relay.Service) (*relay.Node, func(), error) {
 	dsn, err := os.ReadFile("/run/relay/mysql.dsn")
 	if err != nil {
 		return nil, nil, err
@@ -61,7 +61,6 @@ func Open(service *relay.Service, workflows ...relay.Definition) (*relay.Node, f
 		return nil, nil, err
 	}
 
-	config.Definitions = workflows
 	node, err := relay.NewNode(config).Service(service).Build()
 	if err != nil {
 		closeConnections()
@@ -114,7 +113,7 @@ func configure(service string, db *sql.DB, redis asynq.RedisClientOpt, client *a
 
 // relaykeys writes one base64 private key per service and a shared public keyring.
 func signingIdentity(service string) (*security.Ed25519, error) {
-	encoded, err := os.ReadFile("/run/relay/private.key")
+	encoded, err := os.ReadFile("/run/secrets/private.key")
 	if err != nil {
 		return nil, err
 	}
@@ -124,7 +123,7 @@ func signingIdentity(service string) (*security.Ed25519, error) {
 		return nil, err
 	}
 
-	data, err := os.ReadFile("/run/relay/trusted.json")
+	data, err := os.ReadFile("/run/secrets/trusted.json")
 	if err != nil {
 		return nil, err
 	}

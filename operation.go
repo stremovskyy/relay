@@ -1,0 +1,291 @@
+package relay
+
+import (
+	"encoding/json"
+	"strconv"
+	"strings"
+)
+
+// An invocation carries resolved arguments for one operation. A batch is a
+// single window of independent calls. Only the caller knows what follows.
+type invocation struct {
+	Step      string            `json:"step"`
+	Operation OperationSpec     `json:"operation"`
+	Input     json.RawMessage   `json:"input,omitempty"`
+	Batch     []json.RawMessage `json:"batch,omitempty"`
+	Offset    int               `json:"offset,omitempty"`
+	Total     int               `json:"total,omitempty"`
+}
+
+func (n *Node) dispatch(s *runState, t *taskState, op OperationSpec, now int64) {
+	call := invocation{Step: t.ID, Operation: op}
+	if t.Phase == grouping {
+		call.Total = len(t.Children)
+
+		if t.Pages != nil {
+			call.Offset = t.Pages.Progress.Done
+			call.Total = t.Pages.Progress.Total
+		}
+
+		for _, id := range t.Children {
+			call.Batch = append(call.Batch, s.Tasks[id].Input)
+		}
+	} else {
+		call.Input = t.Input
+	}
+	n.enqueue(s, op.Service, "invoke", now, func(m *message) {
+		t.Command = m.ID
+		m.Invoke = &call
+	})
+}
+
+func (n *Node) acceptInvocation(s *runState, m message, now int64) error {
+	call := m.Invoke
+	if call == nil {
+		return ErrUnauthorized
+	}
+
+	op := call.Operation
+	binding := n.bindings[op.Key()]
+
+	if binding == nil || !binding.spec.matches(op) {
+		return ErrUnsupported
+	}
+
+	suffix, ok := strings.CutPrefix(call.Step, op.Key()+"#")
+	index, err := strconv.Atoi(suffix)
+
+	if !ok || err != nil || index < 1 || index > maxPlanSteps || strconv.Itoa(index) != suffix ||
+		op.AttemptTimeout < 0 || !n.cfg.retryPolicy(op.Retry).valid() {
+		return ErrUnauthorized
+	}
+
+	t := s.Tasks[call.Step]
+	if t == nil {
+		if call.Offset != 0 || len(s.Tasks) >= maxPlanSteps*(eachWindow+1) {
+			return ErrUnauthorized
+		}
+
+		t = newTask(call.Step, call.Step, false)
+		t.Operation = &op
+		s.Tasks[t.ID] = t
+	} else if t.Pages == nil || len(t.Children) != 0 || t.Phase != grouping ||
+		t.Pages.Progress.Done != call.Offset || t.Pages.Progress.Total != call.Total ||
+		!t.Operation.matches(op) {
+		return ErrConflict
+	}
+
+	t.Command = m.ID
+	t.Revision++
+
+	if len(call.Batch) == 0 {
+		if len(call.Input) == 0 || call.Total != 0 || call.Offset != 0 {
+			return ErrUnauthorized
+		}
+
+		t.Input = call.Input
+		t.Phase = ready
+		t.NextAt = now
+
+		return nil
+	}
+
+	if len(call.Input) != 0 || call.Total > n.progressLimit() || call.Offset < 0 || call.Offset >= call.Total ||
+		len(call.Batch) != min(eachWindow, call.Total-call.Offset) {
+		return ErrUnauthorized
+	}
+
+	t.Phase = grouping
+	t.Started = true
+
+	if call.Total > eachWindow && t.Pages == nil {
+		t.Pages = &eachPages{Progress: itemProgress{Total: call.Total}}
+	}
+
+	s.openItems(t, call.Offset, call.Batch, now)
+
+	return nil
+}
+
+// Providers retain business inputs and effects for retries and compensation.
+// They return results to the caller, never to downstream services.
+func (n *Node) report(s *runState, t *taskState, now int64) {
+	kind := "report"
+
+	if t.Undo {
+		kind = "undo-result"
+	}
+
+	o := taskOutcome(t)
+
+	for _, id := range t.Children {
+		child := s.Tasks[id]
+
+		if child.reportPending {
+			o.Children = append(o.Children, taskOutcome(child))
+			child.reportPending = false
+		}
+	}
+
+	n.enqueue(s, s.Origin, kind, now, func(m *message) {
+		m.Reply = s.Tasks[t.Node].Command
+		m.Outcome = &o
+	})
+}
+
+// Publish one consistent view per changed window and transaction. Keep
+// completed pages for local inspection, signals and compensation by step ID.
+func (n *Node) advanceOperations(s *runState, now int64) error {
+	if s.Stopping {
+		for _, t := range s.Tasks {
+			n.skipStopped(s, t, now)
+		}
+	}
+
+	for _, t := range s.Tasks {
+		if !t.childrenChanged {
+			continue
+		}
+
+		t.childrenChanged = false
+		complete, failed := s.windowResult(t)
+		n.report(s, t, now)
+
+		if !complete {
+			continue
+		}
+
+		if t.Pages != nil {
+			if err := n.sealItems(s, t); err != nil {
+				return err
+			}
+
+			t.Pages.Failure = failed
+
+			if t.Pages.Progress.Done < t.Pages.Progress.Total {
+				continue
+			}
+		}
+
+		t.Phase = success
+
+		if failed != nil {
+			t.Phase = rejected
+			t.Problem = failed
+		}
+	}
+
+	return nil
+}
+
+func (n *Node) acceptReport(s *runState, m message, now int64) error {
+	o := m.Outcome
+
+	if o == nil || m.Reply == "" {
+		return ErrUnauthorized
+	}
+
+	spec, ok := s.Manifest.node(o.Node)
+
+	if !ok || spec.Operation.Service != m.Source {
+		return ErrUnauthorized
+	}
+
+	root := s.Tasks[o.Node]
+
+	if root.Command == "" {
+		return ErrUnauthorized
+	}
+
+	if m.Reply != root.Command {
+		// A delayed progress report from a sealed window still needs an ACK.
+		if spec.Each && root.Pages != nil && root.Pages.Progress.Done > 0 {
+			return nil
+		}
+
+		return ErrUnauthorized
+	}
+
+	switch m.Kind {
+	case "undo-result":
+		if !spec.Operation.Reversible || !validResult(*o) {
+			return ErrUnauthorized
+		}
+
+		s.acceptUndoResult(*o)
+
+		return nil
+
+	case "report":
+		if o.Step != root.ID {
+			return ErrUnauthorized
+		}
+
+	default:
+		return ErrUnauthorized
+	}
+
+	if root.Phase.terminal() {
+		return nil
+	}
+
+	if !spec.Each {
+		return n.applyReport(s, root, *o, now)
+	}
+
+	if len(o.Children) > len(root.Children) || len(o.Children) == 0 {
+		return ErrUnauthorized
+	}
+
+	for _, child := range o.Children {
+		task := s.Tasks[child.Step]
+
+		if task == nil || task.Parent != root.ID {
+			return ErrUnauthorized
+		}
+
+		if err := n.applyReport(s, task, child, now); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func validResult(o outcome) bool {
+	if len(o.Children) != 0 || o.Items != nil {
+		return false
+	}
+
+	switch o.Phase {
+	case success:
+		return len(o.Output) > 0
+	case ready, executing, retrying, attention, rejected, skipped:
+		return len(o.Output) == 0
+	default:
+		return false
+	}
+}
+
+func (n *Node) applyReport(s *runState, t *taskState, o outcome, now int64) error {
+	if o.Step != t.ID || o.Node != t.Node || !validResult(o) || o.Attempt < 0 {
+		return ErrUnauthorized
+	}
+
+	if t.Phase.terminal() || t.Revision >= o.Revision {
+		return nil
+	}
+
+	t.Attempt = o.Attempt
+	t.Started = o.Attempt > 0
+	t.Revision = o.Revision
+	if o.Phase.terminal() {
+		n.finish(s, t, o.Phase, o.Output, o.Problem, now)
+	} else {
+		t.Phase = o.Phase
+		t.Problem = o.Problem
+		n.progress(s, t, now)
+	}
+
+	return nil
+}

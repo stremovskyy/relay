@@ -87,30 +87,34 @@ type signalState struct {
 	ReceivedAt int64           `json:"received_at,omitempty"`
 }
 type taskState struct {
-	childrenChanged bool                    // transient, consumed by advance before commit
-	ID              string                  `json:"id"`
-	Node            string                  `json:"node"`
-	Parent          string                  `json:"parent,omitempty"`
-	Undo            bool                    `json:"undo,omitempty"`
-	After           bool                    `json:"after,omitempty"`
-	Phase           phase                   `json:"phase"`
-	Input           json.RawMessage         `json:"input,omitempty"`
-	Output          json.RawMessage         `json:"output,omitempty"`
-	Problem         *Failure                `json:"problem,omitempty"`
-	Started         bool                    `json:"started,omitempty"`
-	Token           uint64                  `json:"token"`
-	Attempt         int                     `json:"attempt"`
-	RetryBase       int                     `json:"retry_base"`
-	Revision        uint64                  `json:"revision"`
-	LeaseUntil      int64                   `json:"lease_until,omitempty"`
-	NextAt          int64                   `json:"next_at,omitempty"`
-	Pages           *eachPages              `json:"pages,omitempty"`
-	ResultBytes     int                     `json:"result_bytes,omitempty"`
-	Children        []string                `json:"children,omitempty"`
-	Effects         map[string]*effectState `json:"effects"`
-	Signals         map[string]signalState  `json:"signals"`
-	WaitDeadlines   map[string]int64        `json:"wait_deadlines"`
-	Timers          map[string]timerState   `json:"timers,omitempty"`
+	reportPending   bool // provider child changed in this transaction
+	childrenChanged bool // transient, consumed by advance before commit
+	// Command correlates the active remote operation or item window with its reports.
+	Command       string                  `json:"command,omitempty"`
+	Operation     *OperationSpec          `json:"operation,omitempty"`
+	ID            string                  `json:"id"`
+	Node          string                  `json:"node"`
+	Parent        string                  `json:"parent,omitempty"`
+	Undo          bool                    `json:"undo,omitempty"`
+	After         bool                    `json:"after,omitempty"`
+	Phase         phase                   `json:"phase"`
+	Input         json.RawMessage         `json:"input,omitempty"`
+	Output        json.RawMessage         `json:"output,omitempty"`
+	Problem       *Failure                `json:"problem,omitempty"`
+	Started       bool                    `json:"started,omitempty"`
+	Token         uint64                  `json:"token"`
+	Attempt       int                     `json:"attempt"`
+	RetryBase     int                     `json:"retry_base"`
+	Revision      uint64                  `json:"revision"`
+	LeaseUntil    int64                   `json:"lease_until,omitempty"`
+	NextAt        int64                   `json:"next_at,omitempty"`
+	Pages         *eachPages              `json:"pages,omitempty"`
+	ResultBytes   int                     `json:"result_bytes,omitempty"`
+	Children      []string                `json:"children,omitempty"`
+	Effects       map[string]*effectState `json:"effects"`
+	Signals       map[string]signalState  `json:"signals"`
+	WaitDeadlines map[string]int64        `json:"wait_deadlines"`
+	Timers        map[string]timerState   `json:"timers,omitempty"`
 }
 type outcome struct {
 	Node     string          `json:"node"`
@@ -118,7 +122,6 @@ type outcome struct {
 	Phase    phase           `json:"phase"`
 	Revision uint64          `json:"revision"`
 	Attempt  int             `json:"attempt"`
-	Input    json.RawMessage `json:"input,omitempty"`
 	Output   json.RawMessage `json:"output,omitempty"`
 	Problem  *Failure        `json:"problem,omitempty"`
 	Items    *itemProgress   `json:"items,omitempty"`
@@ -126,16 +129,13 @@ type outcome struct {
 	After    bool            `json:"after,omitempty"`
 }
 type undoCommand struct {
-	Node   string          `json:"node"`
-	Step   string          `json:"step"`
-	Input  json.RawMessage `json:"input,omitempty"`
-	Output json.RawMessage `json:"output,omitempty"`
-	Reason string          `json:"reason"`
+	Node   string `json:"node"`
+	Step   string `json:"step"`
+	Reason string `json:"reason"`
 }
 type controlState struct {
 	Decision         string             `json:"decision,omitempty"`
 	Reason           string             `json:"reason,omitempty"`
-	Quiesced         map[string]bool    `json:"quiesced"`
 	Global           map[string]outcome `json:"global"`
 	Undos            []undoCommand      `json:"undos,omitempty"`
 	UndoIndex        int                `json:"undo_index"`
@@ -153,15 +153,14 @@ type outbound struct {
 }
 type runState struct {
 	tx        store.Transaction
-	InputPage uint64                  `json:"input_page,omitempty"`
-	Groups    map[string]itemProgress `json:"groups,omitempty"`
+	InputPage uint64 `json:"input_page,omitempty"`
 
 	Trace           map[string]string     `json:"trace,omitempty"`
 	Schema          int                   `json:"schema"`
 	ID              string                `json:"id"`
 	Tenant          string                `json:"tenant"`
 	Origin          string                `json:"origin"`
-	Manifest        Manifest              `json:"manifest"`
+	Manifest        *Manifest             `json:"manifest,omitempty"`
 	Input           json.RawMessage       `json:"input,omitempty"`
 	InputHash       string                `json:"input_hash"`
 	CreatedAt       int64                 `json:"created_at"`
@@ -173,7 +172,6 @@ type runState struct {
 	MessageSequence uint64                `json:"message_sequence"`
 	Stopping        bool                  `json:"stopping,omitempty"`
 	StopReason      string                `json:"stop_reason,omitempty"`
-	QuiescedSent    bool                  `json:"quiesced_sent,omitempty"`
 	Control         *controlState         `json:"control,omitempty"`
 	Snapshot        Snapshot              `json:"snapshot"`
 }
@@ -203,42 +201,37 @@ func newTask(id, node string, after bool) *taskState {
 	}
 }
 
-func newState(id, tenant, origin string, m Manifest, service string, now int64) *runState {
-	s := &runState{
-		Schema:    2,
-		ID:        id,
-		Tenant:    tenant,
-		Origin:    origin,
-		Manifest:  m,
-		CreatedAt: now,
-		UpdatedAt: now,
-		Tasks:     map[string]*taskState{},
-		Outcomes:  map[string]outcome{},
-		Inbox:     map[string]string{},
-		Outbox:    map[string]*outbound{},
+// Both roles keep an inbox and outbox. Only the submitting service stores a plan.
+func newState(id, tenant, origin string, now int64) *runState {
+	return &runState{
+		Schema: 3, ID: id, Tenant: tenant, Origin: origin, CreatedAt: now,
+		Tasks:    map[string]*taskState{},
+		Outcomes: map[string]outcome{},
+		Inbox:    map[string]string{},
+		Outbox:   map[string]*outbound{},
+		Snapshot: Snapshot{ID: id, Tenant: tenant, Authority: origin, State: Accepted},
+	}
+}
+
+func (s *runState) operation(id string) (OperationSpec, bool) {
+	if s.Manifest != nil {
+		spec, ok := s.Manifest.node(id)
+
+		return spec.Operation, ok
 	}
 
-	for _, n := range m.Nodes {
-		if n.Operation.Service == service {
-			s.Tasks[n.ID] = newTask(n.ID, n.ID, n.After)
-		}
+	root := s.Tasks[id]
+
+	if root == nil || root.Operation == nil {
+		return OperationSpec{}, false
 	}
 
-	if m.authority() == service {
-		s.Control = &controlState{Quiesced: map[string]bool{}, Global: map[string]outcome{}}
-	}
+	return *root.Operation, true
+}
 
-	s.Snapshot = Snapshot{
-		ID:        id,
-		Tenant:    tenant,
-		Workflow:  m.Name,
-		Version:   m.Version,
-		State:     Accepted,
-		Authority: m.authority(),
-		Steps:     map[string]StepStatus{},
-	}
-
-	return s
+// The caller mirrors remote progress but must never claim the provider's work.
+func (s *runState) delegated(t *taskState) bool {
+	return s.Control != nil && s.Tasks[t.Node].Command != ""
 }
 
 func (s *runState) wake() int64 {
@@ -251,6 +244,10 @@ func (s *runState) wake() int64 {
 	}
 
 	for _, t := range s.Tasks {
+		if s.delegated(t) {
+			continue
+		}
+
 		due := store.Idle
 
 		switch t.Phase {
@@ -280,8 +277,8 @@ func sortedTasks(s *runState) []string {
 	return ids
 }
 
-func taskOutcome(s *runState, t *taskState) outcome {
-	o := outcome{
+func taskOutcome(t *taskState) outcome {
+	return outcome{
 		Node:     t.Node,
 		Step:     t.ID,
 		Phase:    t.Phase,
@@ -291,48 +288,29 @@ func taskOutcome(s *runState, t *taskState) outcome {
 		Problem:  t.Problem,
 		After:    t.After,
 	}
-	n, _ := s.Manifest.node(t.Node)
-
-	if n.Operation.Reversible && len(t.Children) == 0 && t.Pages == nil {
-		o.Input = t.Input
-	}
-
-	return o
 }
 
+// The caller already holds the operation inputs and outputs in the task or its
+// history pages. Only the workflow result belongs in the public projection.
 func controlOutcome(s *runState, t *taskState) outcome {
-	o := taskOutcome(s, t)
+	o := taskOutcome(t)
 
-	if t.Pages != nil {
-		o.Items = &t.Pages.Progress
-	} else if len(t.Children) == 0 {
-		// A read-only intermediate result belongs to its dependents.
-		// The authority only needs its status for completion and recovery.
-		if t.ID != s.Manifest.Result && len(o.Output) > 0 {
-			if spec, ok := s.Manifest.node(t.Node); ok && spec.Operation.ReadOnly {
-				o.Output = nil
-			}
-		}
-
-		return o
-	}
-
-	// Only the final result is projected. A reversible collection needs
-	// individual input/output pairs at settlement, never two full copies.
 	if t.ID != s.Manifest.Result {
 		o.Output = nil
 	}
 
-	spec, _ := s.Manifest.node(t.Node)
+	if t.Pages != nil {
+		o.Items = &t.Pages.Progress
+	}
 
-	// Only a newer local projection can reuse its predecessor. Remote
-	// reports may still be referenced by the outbox until delivery.
-	if s.Control != nil {
-		old := s.Control.Global[t.ID]
+	if len(t.Children) == 0 {
+		return o
+	}
 
-		if old.Revision < t.Revision && !old.Phase.terminal() {
-			o.Children = old.Children[:0]
-		}
+	old := s.Control.Global[t.ID]
+
+	if old.Revision < t.Revision && !old.Phase.terminal() {
+		o.Children = old.Children[:0]
 	}
 
 	if cap(o.Children) < len(t.Children) {
@@ -341,12 +319,8 @@ func controlOutcome(s *runState, t *taskState) outcome {
 
 	for _, id := range t.Children {
 		if c := s.Tasks[id]; c != nil {
-			child := taskOutcome(s, c)
-
-			if !t.Phase.terminal() || !spec.Operation.Reversible || c.Phase != success {
-				child.Input, child.Output = nil, nil
-			}
-
+			child := taskOutcome(c)
+			child.Output = nil
 			o.Children = append(o.Children, child)
 		}
 	}
@@ -374,34 +348,39 @@ func (n *Node) decodeState(row store.Record) (*runState, error) {
 
 	bad := func() (*runState, error) { return nil, ErrCorruptState }
 
-	if s == nil || s.Schema != 2 || s.ID != row.Key.Run || s.Tenant != row.Key.Tenant ||
+	if s == nil || s.Schema != 3 || s.ID != row.Key.Run || s.Tenant != row.Key.Tenant ||
 		!s.Snapshot.State.valid() || s.Tasks == nil || s.Outcomes == nil || s.Inbox == nil || s.Outbox == nil ||
-		!routing.ValidIdentifier(s.Origin) || !digestPattern.MatchString(s.Manifest.Hash) {
+		!routing.ValidIdentifier(s.Origin) || s.InputPage > row.PageCount {
 		return bad()
 	}
 
-	if s.InputPage > row.PageCount || !validGroups(s.Groups, n.progressLimit()) {
+	caller := s.Origin == row.Key.Service
+
+	if caller != (s.Control != nil) || caller != (s.Manifest != nil) {
 		return bad()
 	}
 
-	if (s.Manifest.authority() == row.Key.Service) != (s.Control != nil) {
-		return bad()
-	}
-
-	if c := s.Control; c != nil && (c.Global == nil || c.Quiesced == nil ||
-		c.UndoIndex < 0 || c.UndoIndex > len(c.Undos) || (c.Decision == "recovering" && c.UndoIndex == len(c.Undos))) {
-		return bad()
-	}
-
-	for _, spec := range s.Manifest.Nodes {
-		if spec.Operation.Service != row.Key.Service {
-			continue
+	if c := s.Control; c != nil {
+		if !digestPattern.MatchString(s.Manifest.Hash) || c.Global == nil ||
+			c.UndoIndex < 0 || c.UndoIndex > len(c.Undos) || (c.Decision == "recovering" && c.UndoIndex == len(c.Undos)) {
+			return bad()
 		}
 
-		root := s.Tasks[spec.ID]
+		for _, spec := range s.Manifest.Nodes {
+			root := s.Tasks[spec.ID]
 
-		if root == nil || root.Node != spec.ID || root.Parent != "" || root.Undo {
-			return bad()
+			if root == nil || root.Node != spec.ID || root.Parent != "" || root.Undo || root.Operation != nil ||
+				root.After != spec.After {
+				return bad()
+			}
+
+			if spec.Operation.Service == row.Key.Service && root.Command != "" {
+				return bad()
+			}
+
+			if !spec.Each && (root.Pages != nil || len(root.Children) > 0 || root.Phase == grouping) {
+				return bad()
+			}
 		}
 	}
 
@@ -413,20 +392,26 @@ func (n *Node) decodeState(row store.Record) (*runState, error) {
 			return bad()
 		}
 
-		spec, ok := s.Manifest.node(t.Node)
+		root := s.Tasks[t.Node]
 
-		if !ok || spec.Operation.Service != row.Key.Service || spec.After != t.After {
+		if root == nil || root.Parent != "" || root.Undo || root.Node != t.Node || root.After != t.After {
 			return bad()
 		}
 
-		// Only a top-level Each owns children. Both progress and taskOutcome
-		// follow these links, so reject cycles before walking the graph.
-		if (t.Pages != nil || len(t.Children) != 0 || t.Phase == grouping) && (!spec.Each || t.Undo || t.Parent != "") {
+		if caller {
+			if _, ok := s.Manifest.node(t.Node); !ok {
+				return bad()
+			}
+		} else if root.Operation == nil || root.Operation.Service != row.Key.Service || root.Command == "" {
+			return bad()
+		}
+
+		if (t.Pages != nil || len(t.Children) != 0 || t.Phase == grouping) && (t.Undo || t.Parent != "") {
 			return bad()
 		}
 
 		if t.Parent != "" {
-			if !spec.Each || t.Undo || t.Parent != t.Node {
+			if t.Undo || t.Parent != t.Node {
 				return bad()
 			}
 
@@ -454,7 +439,7 @@ func (n *Node) decodeState(row store.Record) (*runState, error) {
 				return bad()
 			}
 
-			if t.Phase == success {
+			if caller && t.Phase == success {
 				o, ok := s.Outcomes[id]
 
 				if !ok || len(t.Output) == 0 || o.Phase != success {

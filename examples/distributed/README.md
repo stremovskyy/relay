@@ -19,20 +19,27 @@ caller-1  | Sum of squares of [5 12] = 169
 
 ## Follow one request
 
-The [shared contract](contracts/math.go) defines the input and output types,
-the service names and the workflow `Each(Square).Then(Sum)`. Each program
-has its own `main.go` and Docker image.
+Only [caller/main.go](caller/main.go) defines the calculation.
 
-1. [caller](caller/main.go) starts a Relay node without any handlers.
-   It saves `[5, 12]` and the outgoing messages in its own MySQL journal.
-   Relay delivers the start messages to `square` and `sum` through Redis.
-2. Two [square](square/main.go) replicas share a queue and the `square`
-   schema. They claim individual items and send their results to `sum`.
-   Either replica can take either number. `Each` preserves input order.
-3. [sum](sum/main.go) adds `[25, 144]` and sends the final status and
-   result back to `caller` through Redis.
-4. `run.Wait(ctx)` reads the result from the `caller` journal. The caller
-   prints `169` and exits. The workers keep running until shutdown.
+```go
+sumOfSquares := relay.Pipe[[]int, int]("sum-of-squares").
+    Each(contracts.Square).
+    Then(contracts.Sum).
+    MustBuild()
+```
+
+The [shared contracts](contracts/math.go) describe the two operations.
+A provider binds a handler and serves its queue. It can handle the same
+operation for another workflow without a code change.
+
+1. The caller records `[5, 12]` in its journal and sends a batch of two
+   square operations through Redis.
+2. The [square](square/main.go) replicas share a queue and a journal.
+   Either replica can claim either number. They return results to the caller.
+3. The caller assembles `[25, 144]` in input order and sends it to
+   [sum](sum/main.go). That worker returns `169` to the caller.
+4. The caller commits the result. `run.Wait(ctx)` reads it from the
+   caller's journal. The program prints `169` and exits.
 
 ## What each service owns
 
@@ -50,18 +57,24 @@ Only the two replicas of `square` share a service identity.
 and configures Asynq and signature verification. One execution slot per
 replica and a half-second pause in `square` help show both replicas at work.
 
-For this demo, [MySQL initialization](init.sh) creates the schemas, applies
-the [Relay tables](../../store/sqlstore/schema/mysql.sql) and runs `relaykeys`
-once. Each process mounts its own credentials and the public keyring
-read-only. No ports are published. In production, provision each service’s
-[signing key](../../docs/SECURITY.md) through your secret manager.
+The [launcher](../../scripts/quickstart-distributed.sh) runs `relaykeys`
+before Compose starts. It uses local Go when available, or a disposable
+Go toolchain container. Each service mounts its own signing key and the
+public keyring read-only. [MySQL initialization](init.sh) provisions only
+the database accounts, schemas and [tables](../../store/sqlstore/schema/mysql.sql).
+No ports are published. Use a secret manager for production [signing keys](../../docs/SECURITY.md).
 
 ## Repeat a calculation
 
-The Make target cleans up on exit. To keep the workers running, start the
-stack yourself from `examples/distributed`.
+The Make target cleans up on exit. To keep the workers running, use the
+following commands with Go 1.23+ from `examples/distributed`. Generate
+the demo keys once. The private temporary directory lets Compose mount
+individual files for containers that run under a different user ID.
 
 ```sh
+export RELAY_KEYS_DIR="$(mktemp -d)"
+go -C ../.. run ./cmd/relaykeys -services caller,square,sum -out "$RELAY_KEYS_DIR"
+chmod 0444 "$RELAY_KEYS_DIR"/*
 docker compose up --build -d
 docker compose wait caller
 docker compose logs square sum caller
@@ -89,7 +102,10 @@ Remove the demo containers and their data when finished.
 
 ```sh
 docker compose down --volumes --rmi local
+rm "${RELAY_KEYS_DIR:?}/caller.key" "$RELAY_KEYS_DIR/square.key" "$RELAY_KEYS_DIR/sum.key" "$RELAY_KEYS_DIR/trusted.json"
+rmdir "$RELAY_KEYS_DIR"
+unset RELAY_KEYS_DIR
 ```
 
-The named volumes hold the journals and credentials across restarts.
+The named volumes hold the journals and database credentials across restarts.
 `--volumes` deletes them and resets the example.

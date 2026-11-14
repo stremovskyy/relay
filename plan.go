@@ -282,7 +282,7 @@ func (b *Builder) addNode(op OperationSpec, input Expr, each bool) Expr {
 	return Expr{Node: id}
 }
 
-// Recovery selects how the authority handles confirmed partial success.
+// Recovery selects how the caller handles confirmed partial success.
 type Recovery string
 
 const (
@@ -298,7 +298,7 @@ type Plan[O any] struct {
 	OnFailure    Recovery
 }
 
-// Manifest is the versioned graph shared by all participants. Hash covers its contents.
+// Manifest is the versioned workflow graph stored by the caller. Hash covers its contents.
 type Manifest struct {
 	Protocol   int        `json:"protocol"`
 	Name       string     `json:"name"`
@@ -441,7 +441,7 @@ func Define[I, O any](name, version string, build func(*Builder, Ref[I]) Plan[O]
 	}
 
 	m := Manifest{
-		Protocol:   1,
+		Protocol:   protocolVersion,
 		Name:       name,
 		Version:    version,
 		InputType:  typeName[I](),
@@ -534,36 +534,27 @@ func (m Manifest) node(id string) (NodeSpec, bool) {
 	return NodeSpec{}, false
 }
 
-func (m Manifest) authority() string { n, _ := m.node(m.Result); return n.Operation.Service }
-func (m Manifest) services(mainOnly bool) []string {
-	set := map[string]bool{}
-
-	for _, n := range m.Nodes {
-		if !mainOnly || !n.After {
-			set[n.Operation.Service] = true
+func (s *runState) localOnly(service string) bool {
+	for _, spec := range s.Manifest.Nodes {
+		if spec.Operation.Service != service {
+			return false
 		}
 	}
 
-	out := make([]string, 0, len(set))
-
-	for s := range set {
-		out = append(out, s)
-	}
-
-	sort.Strings(out)
-
-	return out
+	return true
 }
+
+const maxPlanSteps = 128
 
 func validateManifest(m Manifest) error {
 	bad := func(f string, a ...any) error { return fmt.Errorf("%w: %s", ErrInvalidPlan, fmt.Sprintf(f, a...)) }
 
-	if m.Protocol != 1 || !routing.ValidIdentifier(m.Name) || !routing.ValidIdentifier(m.Version) {
+	if m.Protocol != protocolVersion || !routing.ValidIdentifier(m.Name) || !routing.ValidIdentifier(m.Version) {
 		return bad("invalid workflow identity")
 	}
 
-	if len(m.Nodes) == 0 || len(m.Nodes) > 128 {
-		return bad("plan must have 1..128 operations")
+	if len(m.Nodes) == 0 || len(m.Nodes) > maxPlanSteps {
+		return bad("plan must have 1..%d operations", maxPlanSteps)
 	}
 
 	seen := map[string]NodeSpec{}

@@ -7,8 +7,17 @@ mysql_as_service() {
     -h127.0.0.1 -u "$user" -D "$service" -NB -e "$1"
 }
 
+if command -v relaykeys >/dev/null || [[ -e /run/secrets/private.key || -e /run/secrets/trusted.json ]]; then
+  echo "MySQL has access to Relay signing material or the key generator" >&2
+  exit 1
+fi
+
 run_ids=
 for service in caller square sum; do
+  if [[ -e "/demo/$service/private.key" || -e "/demo/$service/trusted.json" ]]; then
+    echo "Unexpected signing material in the $service database volume" >&2
+    exit 1
+  fi
   IFS=':@' read -r user password _ <<< "$(cat "/demo/$service/mysql.dsn")"
   ids=$(mysql_as_service "SELECT run_id FROM relay_state WHERE service='$service' ORDER BY run_id")
   if [[ -z "$ids" || ( -n "$run_ids" && "$ids" != "$run_ids" ) ]]; then

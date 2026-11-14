@@ -30,6 +30,11 @@ func (n *Node) claimFrom(s *runState, now int64, limit int, ids []string) ([]att
 		}
 
 		t := s.Tasks[id]
+
+		if s.delegated(t) {
+			continue
+		}
+
 		eligible := (t.Phase == ready || t.Phase == retrying) && t.NextAt <= now
 
 		if t.Phase == executing && t.LeaseUntil <= now {
@@ -40,7 +45,7 @@ func (n *Node) claimFrom(s *runState, now int64, limit int, ids []string) ([]att
 			continue
 		}
 
-		spec, ok := s.Manifest.node(t.Node)
+		op, ok := s.operation(t.Node)
 
 		if !ok {
 			return nil, errors.New("relay: task operation not in plan")
@@ -51,7 +56,7 @@ func (n *Node) claimFrom(s *runState, now int64, limit int, ids []string) ([]att
 		switch {
 		case waitingForEvent(t) && signalDeadline(t) <= now:
 			parkCode = signalExpired
-		case t.Attempt-t.RetryBase >= n.cfg.retryPolicy(spec.Operation.Retry).MaxAttempts:
+		case t.Attempt-t.RetryBase >= n.cfg.retryPolicy(op.Retry).MaxAttempts:
 			parkCode = "retry_budget_exhausted"
 		}
 
@@ -60,19 +65,15 @@ func (n *Node) claimFrom(s *runState, now int64, limit int, ids []string) ([]att
 			continue
 		}
 
-		binding := n.bindings[spec.Operation.Key()]
+		binding := n.bindings[op.Key()]
 
-		if binding == nil || !binding.spec.matches(spec.Operation) {
+		if binding == nil || !binding.spec.matches(op) {
 			n.parkTask(s, t, "handler_version_missing", now)
 			continue
 		}
 
-		if t.ID == s.Manifest.Result && !t.Undo {
+		if s.Control != nil && t.ID == s.Manifest.Result && !t.Undo {
 			c := s.Control
-			if c == nil {
-				return nil, errors.New("relay: final task has no authority")
-			}
-
 			if c.Decision == "" {
 				c.Decision = "committing"
 			} else if c.Decision != "committing" {
@@ -97,7 +98,7 @@ func (n *Node) claimFrom(s *runState, now int64, limit int, ids []string) ([]att
 
 		tasks = append(
 			tasks,
-			attempt{t, binding, s.Manifest.Name, s.Manifest.Version, s.Trace, spec.Operation.AttemptTimeout},
+			attempt{t, binding, s.Snapshot.Workflow, s.Snapshot.Version, s.Trace, op.AttemptTimeout},
 		)
 	}
 
@@ -112,7 +113,7 @@ func (n *Node) process(ctx context.Context, key store.Key, slots int, released c
 	err := n.update(ctx, key, nil, func(s *runState, tx store.Transaction) error {
 		now := tx.Now().UnixMilli()
 
-		if tx.Record().WakeAt > now || n.definition(s.Manifest.Hash) == nil {
+		if tx.Record().WakeAt > now || (s.Manifest != nil && n.definition(s.Manifest.Hash) == nil) {
 			return errUnchanged
 		}
 

@@ -177,7 +177,7 @@ func TestAfterSuccessAlwaysDependsOnMainResult(t *testing.T) {
 
 func FuzzEnvelopeDecoder(f *testing.F) {
 	f.Add([]byte(`{}`))
-	f.Add([]byte(`{"body":{"protocol":1}}`))
+	f.Add([]byte(`{"body":{"protocol":2}}`))
 	f.Add([]byte("garbage"))
 	f.Fuzz(func(t *testing.T, raw []byte) {
 		n := &Node{cfg: Config{Namespace: "test", Service: "banker", MaxMessageBytes: 4096, UnsafeDevelopment: true}}

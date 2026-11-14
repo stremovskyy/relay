@@ -25,7 +25,12 @@ func calculate() error {
 
 	defer closeConnections()
 
-	calculator, err := relay.Register(node, contracts.SumOfSquares)
+	sumOfSquares := relay.Pipe[[]int, int]("sum-of-squares").
+		Each(contracts.Square).
+		Then(contracts.Sum).
+		MustBuild()
+
+	calculator, err := relay.Register(node, sumOfSquares)
 	if err != nil {
 		return err
 	}

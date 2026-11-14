@@ -16,20 +16,21 @@ operator for the tenant and action.
 
 Call `run.Cancel(ctx)` on the initiating service. Another participant returns
 `relay.ErrUnauthorized`. A nil error confirms that the request was recorded
-locally. The final service decides whether cancellation can still proceed.
-A late request may return `relay.ErrTooLate` locally or arrive at the final
-service after the final task has already claimed completion.
+on the initiating service, which owns the decision. For a single final
+operation, claiming it locally or dispatching it remotely closes the
+cancellation window. A later request returns `relay.ErrTooLate`.
 
-If cancellation wins, the final service sends a stop message. A participant
-can still start work until it commits that stop in its own journal. It then
+If cancellation wins, the caller sends a stop to each provider with
+outstanding work. A participant can still start work until it commits that
+stop in its own journal. It then
 skips unstarted work and reconciles outstanding operations. An intent saved
 before the stop may still reach the provider. The original operation can
 only use `Resolve` after stop, even if the adapter previously returned
 `Retry`. Compensations have separate operation identities.
 
-Each required service confirms when its work has settled. Automatic
-compensation waits for all these acknowledgments. An unavailable worker
-or unresolved result can delay this point indefinitely.
+The caller waits for a terminal result for every dispatched operation
+before starting compensation. A delivery acknowledgment alone is insufficient.
+An unavailable worker or unresolved result can delay this point indefinitely.
 
 ## Manual policy
 

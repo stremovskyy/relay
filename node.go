@@ -83,7 +83,7 @@ func (b *NodeBuilder) Service(service *Service) *NodeBuilder {
 	return b
 }
 
-// Workflow adds one allowed workflow to a worker. Use [Register] instead
+// Workflow registers a plan on a replica of the caller. Use [Register] instead
 // when the node also needs a typed client for this workflow.
 func (b *NodeBuilder) Workflow(flow Definition) *NodeBuilder {
 	b.config.Definitions = append(b.config.Definitions, flow)

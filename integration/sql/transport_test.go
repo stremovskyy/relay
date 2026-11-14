@@ -204,7 +204,6 @@ func TestSQLTransportRecoversDistributedOutbox(t *testing.T) {
 			defer serve(t, ctx, restarted)()
 
 			last := tc.worker(t, ns, "last", "first")
-			last.Definitions = first.Definitions
 			var calls atomic.Int32
 			lastService := relay.NewService("last")
 			b.On(lastService).Bind(func(_ relay.Call, v int) (int, error) {

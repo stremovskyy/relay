@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"sort"
 	"strconv"
 	"strings"
@@ -15,27 +14,25 @@ import (
 	"github.com/stremovskyy/relay/store"
 )
 
+const protocolVersion = 2
+
 type message struct {
-	Trace     map[string]string       `json:"trace,omitempty"`
-	Protocol  int                     `json:"protocol"`
-	ID        string                  `json:"id"`
-	Kind      string                  `json:"kind"`
-	Namespace string                  `json:"namespace"`
-	Source    string                  `json:"source"`
-	Target    string                  `json:"target"`
-	Tenant    string                  `json:"tenant"`
-	Run       string                  `json:"run"`
-	Origin    string                  `json:"origin"`
-	PlanHash  string                  `json:"plan_hash"`
-	InputHash string                  `json:"input_hash"`
-	Input     json.RawMessage         `json:"input,omitempty"`
-	Ack       string                  `json:"ack,omitempty"`
-	Outcome   *outcome                `json:"outcome,omitempty"`
-	Outcomes  []outcome               `json:"outcomes,omitempty"`
-	Undo      *undoCommand            `json:"undo,omitempty"`
-	Groups    map[string]itemProgress `json:"groups,omitempty"`
-	Status    *Snapshot               `json:"status,omitempty"`
-	Reason    string                  `json:"reason,omitempty"`
+	Trace     map[string]string `json:"trace,omitempty"`
+	Protocol  int               `json:"protocol"`
+	ID        string            `json:"id"`
+	Kind      string            `json:"kind"`
+	Namespace string            `json:"namespace"`
+	Source    string            `json:"source"`
+	Target    string            `json:"target"`
+	Tenant    string            `json:"tenant"`
+	Run       string            `json:"run"`
+	Origin    string            `json:"origin"`
+	Invoke    *invocation       `json:"invoke,omitempty"`
+	Reply     string            `json:"reply,omitempty"`
+	Ack       string            `json:"ack,omitempty"`
+	Outcome   *outcome          `json:"outcome,omitempty"`
+	Undo      *undoCommand      `json:"undo,omitempty"`
+	Reason    string            `json:"reason,omitempty"`
 }
 type frame struct {
 	Body json.RawMessage `json:"body"`
@@ -46,7 +43,7 @@ func (n *Node) enqueue(s *runState, target, kind string, now int64, fill func(*m
 	s.MessageSequence++
 	m := message{
 		Trace:     traceHeaders(s.Trace),
-		Protocol:  1,
+		Protocol:  protocolVersion,
 		ID:        n.cfg.Service + ":" + strconv.FormatUint(s.MessageSequence, 10),
 		Kind:      kind,
 		Namespace: n.cfg.Namespace,
@@ -55,8 +52,6 @@ func (n *Node) enqueue(s *runState, target, kind string, now int64, fill func(*m
 		Tenant:    s.Tenant,
 		Run:       s.ID,
 		Origin:    s.Origin,
-		PlanHash:  s.Manifest.Hash,
-		InputHash: s.InputHash,
 	}
 
 	if fill != nil {
@@ -117,7 +112,7 @@ func (n *Node) unpack(body []byte) (message, error) {
 		return m, ErrUnauthorized
 	}
 
-	if m.Protocol != 1 || m.Namespace != n.cfg.Namespace || m.Target != n.cfg.Service ||
+	if m.Protocol != protocolVersion || m.Namespace != n.cfg.Namespace || m.Target != n.cfg.Service ||
 		!routing.ValidIdentifier(m.Source) ||
 		!routing.ValidIdentifier(m.Origin) ||
 		m.Tenant == "" ||
@@ -128,8 +123,8 @@ func (n *Node) unpack(body []byte) (message, error) {
 		return m, ErrUnauthorized
 	}
 
-	if !digestPattern.MatchString(m.Run) || !digestPattern.MatchString(m.PlanHash) ||
-		!digestPattern.MatchString(m.InputHash) ||
+	if !digestPattern.MatchString(m.Run) || m.Source == m.Target ||
+		(m.Source != m.Origin && m.Target != m.Origin) ||
 		(m.Kind != "ack" && !strings.HasPrefix(m.ID, m.Source+":")) {
 		return m, ErrUnauthorized
 	}
@@ -149,37 +144,32 @@ func (n *Node) Receive(ctx context.Context, body []byte) error {
 		return err
 	}
 
-	manifest := n.definition(m.PlanHash)
-
-	if manifest == nil {
-		return fmt.Errorf("%w: unknown plan version", ErrUnsupported)
-	}
-
-	if err := n.authorize(m, *manifest); err != nil {
-		return err
-	}
-
 	key := n.key(m.Tenant, m.Run)
 	raw, _ := json.Marshal(m)
 	hash := digest(raw)
-	init := func(now int64) *runState {
-		s := newState(m.Run, m.Tenant, m.Origin, *manifest, n.cfg.Service, now)
-		s.InputHash = m.InputHash
-		s.Trace = traceHeaders(m.Trace)
+	var init func(int64) *runState
 
-		return s
-	}
+	// A stop may overtake its invocation. Persist it as a fence. Replies,
+	// compensations and ACKs can only refer to an existing journal entry.
+	if m.Source == m.Origin && (m.Kind == "invoke" || m.Kind == "stop") {
+		init = func(now int64) *runState {
+			s := newState(m.Run, m.Tenant, m.Origin, now)
+			s.Trace = traceHeaders(m.Trace)
 
-	if m.Kind == "ack" {
-		init = nil
+			return s
+		}
 	}
 
 	err = n.update(ctx, key, init, func(s *runState, tx store.Transaction) error {
-		if s.Manifest.Hash != m.PlanHash || s.Origin != m.Origin || s.InputHash != m.InputHash {
+		if s.Origin != m.Origin {
 			return ErrConflict
 		}
 
 		if m.Kind == "ack" {
+			if m.Ack == "" {
+				return ErrUnauthorized
+			}
+
 			if pending := s.Outbox[m.Ack]; pending != nil {
 				if pending.Message.Target != m.Source {
 					return ErrUnauthorized
@@ -223,7 +213,7 @@ func (n *Node) Receive(ctx context.Context, body []byte) error {
 	}
 
 	ack := message{
-		Protocol:  1,
+		Protocol:  protocolVersion,
 		ID:        "ack/" + m.ID,
 		Kind:      "ack",
 		Namespace: n.cfg.Namespace,
@@ -232,8 +222,6 @@ func (n *Node) Receive(ctx context.Context, body []byte) error {
 		Tenant:    m.Tenant,
 		Run:       m.Run,
 		Origin:    m.Origin,
-		PlanHash:  m.PlanHash,
-		InputHash: m.InputHash,
 		Ack:       m.ID,
 	}
 	wire, err := n.pack(ack)
@@ -244,136 +232,6 @@ func (n *Node) Receive(ctx context.Context, body []byte) error {
 	// ACK itself has no outbox: retrying the original elicits it again.
 	if err = n.cfg.Transport.Publish(ctx, ack.Target, wire); err != nil {
 		return err
-	}
-
-	return nil
-}
-
-func (n *Node) authorize(m message, p Manifest) error {
-	authority := p.authority()
-
-	switch m.Kind {
-	case "start":
-		if m.Source != m.Origin || !contains(p.services(false), m.Target) {
-			return ErrUnauthorized
-		}
-
-		if len(m.Input) > 0 && digest(m.Input) != m.InputHash {
-			return ErrUnauthorized
-		}
-
-	case "dependency", "report":
-		if m.Outcome == nil {
-			return ErrUnauthorized
-		}
-
-		spec, ok := p.node(m.Outcome.Node)
-
-		if !ok || spec.Operation.Service != m.Source || m.Outcome.Step != spec.ID || m.Outcome.After != spec.After {
-			return ErrUnauthorized
-		}
-
-		if m.Outcome.Items != nil && (!spec.Each || !m.Outcome.Items.valid(n.progressLimit())) {
-			return ErrUnauthorized
-		}
-
-		if m.Kind == "report" {
-			if m.Target != authority {
-				return ErrUnauthorized
-			}
-		} else {
-			allowed := false
-
-			for _, child := range p.Nodes {
-				if child.Operation.Service == m.Target && contains(child.Dependencies, spec.ID) {
-					allowed = true
-				}
-			}
-
-			if !allowed || !m.Outcome.Phase.terminal() {
-				return ErrUnauthorized
-			}
-		}
-
-	case "stop", "status", "undo":
-		if m.Source != authority {
-			return ErrUnauthorized
-		}
-
-		if m.Kind == "stop" && !contains(p.services(true), m.Target) {
-			return ErrUnauthorized
-		}
-
-		if m.Kind == "status" &&
-			(!validGroups(m.Groups, n.progressLimit()) || m.Target != m.Origin || m.Status == nil || m.Status.Authority != authority || m.Status.ID != m.Run || m.Status.Tenant != m.Tenant) {
-			return ErrUnauthorized
-		}
-
-		if m.Kind == "undo" {
-			if m.Undo == nil {
-				return ErrUnauthorized
-			}
-
-			spec, ok := p.node(m.Undo.Node)
-
-			if !ok || spec.Operation.Service != m.Target || !spec.Operation.Reversible || spec.After {
-				return ErrUnauthorized
-			}
-		}
-
-	case "quiesced":
-		if m.Target != authority || !contains(p.services(true), m.Source) {
-			return ErrUnauthorized
-		}
-
-		expected := 0
-
-		for _, spec := range p.Nodes {
-			if spec.Operation.Service == m.Source && !spec.After {
-				expected++
-			}
-		}
-
-		if len(m.Outcomes) != expected {
-			return ErrUnauthorized
-		}
-
-		seen := map[string]bool{}
-
-		for _, o := range m.Outcomes {
-			spec, ok := p.node(o.Node)
-
-			if !ok || spec.Operation.Service != m.Source || spec.After || o.Step != o.Node || !o.Phase.terminal() ||
-				seen[o.Node] || (o.Items != nil && (!spec.Each || !o.Items.valid(n.progressLimit()))) {
-				return ErrUnauthorized
-			}
-
-			seen[o.Node] = true
-		}
-
-	case "undo-result":
-		if m.Target != authority || m.Outcome == nil {
-			return ErrUnauthorized
-		}
-
-		spec, ok := p.node(m.Outcome.Node)
-
-		if !ok || spec.Operation.Service != m.Source || !spec.Operation.Reversible {
-			return ErrUnauthorized
-		}
-
-	case "cancel":
-		if m.Source != m.Origin || m.Target != authority {
-			return ErrUnauthorized
-		}
-
-	case "ack":
-		if m.Ack == "" {
-			return ErrUnauthorized
-		}
-
-	default:
-		return ErrUnauthorized
 	}
 
 	return nil
@@ -390,60 +248,40 @@ func setOutcome(dest map[string]outcome, o outcome) {
 }
 
 func (n *Node) accept(s *runState, m message, now int64) error {
+	if s.Control != nil {
+		if n.definition(s.Manifest.Hash) == nil {
+			return ErrUnsupported
+		}
+
+		return n.acceptReport(s, m, now)
+	}
+
 	switch m.Kind {
-	case "start":
-		if len(m.Input) > 0 {
-			if len(s.Input) > 0 && !bytes.Equal(s.Input, m.Input) {
-				return ErrConflict
-			}
-
-			if s.InputPage == 0 {
-				s.Input = append(json.RawMessage(nil), m.Input...)
-			}
-		}
-
-	case "dependency":
-		setOutcome(s.Outcomes, *m.Outcome)
-	case "report":
-		setOutcome(s.Control.Global, *m.Outcome)
-
-	case "status":
-		if m.Status.Sequence > s.Snapshot.Sequence {
-			s.Snapshot = *m.Status
-			s.Groups = m.Groups
-		}
-
-	case "cancel":
-		c := s.Control
-
-		if c.Decision == "" {
-			n.stop(s, "cancelled", now)
-		}
-		// A request is not a successful cancellation. Once the result task has
-		// claimed the decision, a late request cannot reverse that decision.
+	case "invoke":
+		return n.acceptInvocation(s, m, now)
 
 	case "stop":
 		s.Stopping = true
 		s.StopReason = m.Reason
 
-	case "quiesced":
-		if s.Control.Decision != "stopping" {
-			return nil
-		}
-
-		s.Control.Quiesced[m.Source] = true
-
-		for _, o := range m.Outcomes {
-			setOutcome(s.Control.Global, o)
-		}
+		return nil
 
 	case "undo":
-		return n.acceptUndo(s, *m.Undo, now)
-	case "undo-result":
-		s.acceptUndoResult(*m.Outcome)
-	}
+		if m.Undo == nil {
+			return ErrUnauthorized
+		}
 
-	return nil
+		op, ok := s.operation(m.Undo.Node)
+
+		if !ok || !op.Reversible {
+			return ErrUnauthorized
+		}
+
+		return n.acceptUndo(s, *m.Undo, now)
+
+	default:
+		return ErrUnauthorized
+	}
 }
 
 func (n *Node) claimMessages(s *runState, now int64) []message {

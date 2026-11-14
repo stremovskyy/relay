@@ -51,6 +51,10 @@ services:
         PACKAGE: square
     volumes:
       - square:/run/relay:ro
+    secrets:
+      - source: square-key
+        target: private.key
+      - trusted.json
     scale: 2
 
   sum:
@@ -61,6 +65,10 @@ services:
         PACKAGE: sum
     volumes:
       - sum:/run/relay:ro
+    secrets:
+      - source: sum-key
+        target: private.key
+      - trusted.json
 
   caller:
     <<: *node
@@ -70,6 +78,10 @@ services:
         PACKAGE: caller
     volumes:
       - caller:/run/relay:ro
+    secrets:
+      - source: caller-key
+        target: private.key
+      - trusted.json
 
 volumes:
   data:
@@ -80,3 +92,13 @@ volumes:
 networks:
   default:
     internal: true
+
+secrets:
+  caller-key:
+    file: ${RELAY_KEYS_DIR:-.relay-keys}/caller.key
+  square-key:
+    file: ${RELAY_KEYS_DIR:-.relay-keys}/square.key
+  sum-key:
+    file: ${RELAY_KEYS_DIR:-.relay-keys}/sum.key
+  trusted.json:
+    file: ${RELAY_KEYS_DIR:-.relay-keys}/trusted.json

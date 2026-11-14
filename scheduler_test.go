@@ -341,11 +341,26 @@ func TestClaimReportsCollectionOnceAndDuplicateDeliveryStillAcks(t *testing.T) {
 	item.On(workerService).Bind(func(_ Call, i int) (int, error) { return i, nil })
 	joinService := NewService("join")
 	join.On(joinService).Bind(func(_ Call, items []int) (int, error) { return len(items), nil })
-	c := newCluster(t, []Definition{w},
-		workerService,
-		joinService)
+	c := newCluster(t, nil, workerService, joinService)
 	worker, receiver := c.nodes[0], c.nodes[1]
-	run, err := registered(t, worker, w).ForTenant("t").WithKey("k").WithInput([]int{1, 2, 3}).Submit(ctx)
+	run, err := registered(t, receiver, w).ForTenant("t").WithKey("k").WithInput([]int{1, 2, 3}).Submit(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := receiver.Tick(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	if count, err := c.bus.Drain(ctx, worker.Service(), worker.Receive, 1); err != nil || count != 1 {
+		t.Fatal(count, err)
+	}
+
+	if count, err := c.bus.Drain(ctx, receiver.Service(), receiver.Receive, 1); err != nil || count != 1 {
+		t.Fatal(count, err)
+	}
+
+	before, err := receiver.cfg.Store.Get(ctx, receiver.key(run.Tenant, run.ID))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -407,7 +422,7 @@ func TestClaimReportsCollectionOnceAndDuplicateDeliveryStillAcks(t *testing.T) {
 
 	row, err = receiver.cfg.Store.Get(ctx, receiver.key(run.Tenant, run.ID))
 
-	if err != nil || row.Revision != 1 {
+	if err != nil || row.Revision != before.Revision+1 {
 		t.Fatalf("duplicate rewrote journal: revision=%d err=%v", row.Revision, err)
 	}
 

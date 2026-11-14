@@ -152,7 +152,14 @@ func (s Submission[I, O]) submit(ctx context.Context, prepare func(Transaction) 
 	id := digest(identity)
 	inputHash := digest(raw)
 	err = n.update(ctx, n.key(c.tenant, id), func(now int64) *runState {
-		s := newState(id, c.tenant, n.cfg.Service, m, n.cfg.Service, now)
+		s := newState(id, c.tenant, n.cfg.Service, now)
+		s.Manifest = &m
+		s.Control = &controlState{Global: map[string]outcome{}}
+
+		for _, spec := range m.Nodes {
+			s.Tasks[spec.ID] = newTask(spec.ID, spec.ID, spec.After)
+		}
+
 		s.InputHash = inputHash
 
 		if n.cfg.Propagation != nil {
@@ -161,7 +168,7 @@ func (s Submission[I, O]) submit(ctx context.Context, prepare func(Transaction) 
 
 		return s
 	}, func(s *runState, tx store.Transaction) error {
-		if s.InputHash != inputHash || s.Manifest.Name != m.Name {
+		if s.Manifest == nil || s.InputHash != inputHash || s.Manifest.Name != m.Name {
 			return ErrConflict
 		}
 
@@ -192,27 +199,6 @@ func (s Submission[I, O]) submit(ctx context.Context, prepare func(Transaction) 
 		// Retries retain the first accepted manifest, including across a
 		// deployment of a newer workflow version with the same request key.
 		s.Input = raw
-
-		for _, service := range s.Manifest.services(false) {
-			if service == n.cfg.Service {
-				continue
-			}
-
-			needsInput := false
-
-			for _, spec := range s.Manifest.Nodes {
-				if spec.Operation.Service == service && usesInput(spec.Input) {
-					needsInput = true
-					break
-				}
-			}
-
-			n.enqueue(s, service, "start", tx.Now().UnixMilli(), func(msg *message) {
-				if needsInput {
-					msg.Input = raw
-				}
-			})
-		}
 
 		return nil
 	})
@@ -303,7 +289,8 @@ func (n *Node) publishResult(key store.Key, snap Snapshot) {
 	}
 }
 
-// Wait listens for a local commit and polls the journal for other writers.
+// Wait observes the caller's journal. A provider cannot resolve a workflow
+// result and returns ErrUnsupported.
 // Canceling ctx stops this observation without canceling the workflow.
 // A local worker failure interrupts a pending wait. A normal stop allows
 // other replicas to finish the run.
@@ -357,6 +344,10 @@ func (n *Node) wait(ctx context.Context, key store.Key) (Snapshot, error) {
 				return Snapshot{}, err
 			}
 
+			if s.Control == nil {
+				return Snapshot{}, ErrUnsupported
+			}
+
 			if s.Snapshot.State.Terminal() || s.Snapshot.State == RequiresAttention {
 				return s.Snapshot, nil
 			}
@@ -403,7 +394,7 @@ func (n *Node) wait(ctx context.Context, key store.Key) (Snapshot, error) {
 	}
 }
 
-// Cancel records a cancellation request for the final service.
+// Cancel records a cancellation request on the caller.
 // After a nil return, check [Run.Status] for the decision.
 func (r Run[O]) Cancel(ctx context.Context) error {
 	if r.node == nil {
@@ -421,21 +412,11 @@ func (r Run[O]) Cancel(ctx context.Context) error {
 			return ErrTooLate
 		}
 
-		if s.Control != nil {
-			if s.Control.Decision != "" {
-				return ErrTooLate
-			}
-
-			n.stop(s, "cancelled", tx.Now().UnixMilli())
-		} else {
-			for _, out := range s.Outbox {
-				if out.Message.Kind == "cancel" {
-					return nil
-				}
-			}
-
-			n.enqueue(s, s.Manifest.authority(), "cancel", tx.Now().UnixMilli(), nil)
+		if s.Control.Decision != "" {
+			return ErrTooLate
 		}
+
+		n.stop(s, "cancelled", tx.Now().UnixMilli())
 
 		return nil
 	})
@@ -451,6 +432,10 @@ func (n *Node) Resume(ctx context.Context, tenant, id, step string) error {
 			return store.ErrNotFound
 		}
 
+		if s.delegated(t) {
+			return store.ErrNotFound
+		}
+
 		if t.Phase != attention {
 			return errors.New("relay: only an attention step can be resumed")
 		}
@@ -459,7 +444,7 @@ func (n *Node) Resume(ctx context.Context, tenant, id, step string) error {
 			return ErrTooLate
 		}
 
-		if !t.Started && !t.Undo && t.Parent == "" {
+		if s.Control != nil && !t.Started && !t.Undo && t.Parent == "" {
 			// Input binding and fanout limits can park a plan node before
 			// execution. Let advance recheck them before any handler runs.
 			t.Phase = waiting

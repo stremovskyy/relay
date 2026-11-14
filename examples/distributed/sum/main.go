@@ -13,7 +13,7 @@ func main() {
 	service := relay.NewService(contracts.SumService)
 	contracts.Sum.On(service).BindFunc(addNumbers)
 
-	if err := worker.Serve(service, contracts.SumOfSquares); err != nil {
+	if err := worker.Serve(service); err != nil {
 		log.Fatal(err)
 	}
 }

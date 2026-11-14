@@ -18,8 +18,9 @@
 // returns the result and [Run.Status] reports progress.
 //
 // Each service records its progress and retries outgoing messages until
-// the receiver acknowledges them. The service running the final step
-// decides completion, cancellation and recovery.
+// the receiver acknowledges them. Only the caller registers the workflow
+// and decides completion, cancellation and recovery. Providers bind their
+// operations and receive resolved arguments through the transport.
 //
 // A handler may run again after a crash. Use [Effect] for provider calls
 // and [Local] or [Operation.BindAtomic] for SQL writes. Relay reuses saved results

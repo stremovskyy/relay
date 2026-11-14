@@ -329,7 +329,7 @@ func TestUnknownAcknowledgementCannotCreateRun(t *testing.T) {
 	c := newCluster(t, []Definition{w}, basicServices(&notify)...)
 	id := digest([]byte("missing"))
 	m := message{
-		Protocol:  1,
+		Protocol:  protocolVersion,
 		ID:        "receipts:1",
 		Kind:      "ack",
 		Namespace: "test",
@@ -338,8 +338,6 @@ func TestUnknownAcknowledgementCannotCreateRun(t *testing.T) {
 		Tenant:    "t",
 		Run:       id,
 		Origin:    "banker",
-		PlanHash:  w.Definition().Hash,
-		InputHash: digest([]byte("input")),
 		Ack:       "banker:1",
 	}
 	body, err := c.nodes[1].pack(m)

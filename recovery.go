@@ -1,7 +1,6 @@
 package relay
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 
@@ -26,61 +25,23 @@ func (n *Node) stopOnFailure(s *runState, now int64) bool {
 	return false
 }
 
-// Report local quiescence before the authority decides whether to compensate.
+// A terminal reply for each dispatched operation is the caller's proof
+// that no further business attempts can start before compensation.
 func (n *Node) advanceRecovery(s *runState, now int64) (bool, error) {
 	changed := false
 
-	if s.Stopping && !s.QuiescedSent {
-		all := true
-		local := []outcome{}
-
+	if s.Control.Decision == "stopping" {
 		for _, spec := range s.Manifest.Nodes {
-			if spec.After || spec.Operation.Service != n.cfg.Service {
-				continue
+			if !spec.After && !s.Tasks[spec.ID].Phase.terminal() {
+				return false, nil
 			}
-
-			t := s.Tasks[spec.ID]
-
-			if t == nil || !t.Phase.terminal() {
-				all = false
-				break
-			}
-
-			local = append(local, controlOutcome(s, t))
 		}
 
-		if all {
-			s.QuiescedSent = true
-			if s.Control != nil {
-				s.Control.Quiesced[n.cfg.Service] = true
-
-				for _, o := range local {
-					setOutcome(s.Control.Global, o)
-				}
-			} else {
-				n.enqueue(s, s.Manifest.authority(), "quiesced", now, func(m *message) { m.Outcomes = local })
-			}
-			changed = true
-		}
+		n.prepareRecovery(s)
+		changed = true
 	}
 
-	if s.Control != nil && s.Control.Decision == "stopping" {
-		all := true
-
-		for _, service := range s.Manifest.services(true) {
-			if !s.Control.Quiesced[service] {
-				all = false
-				break
-			}
-		}
-
-		if all {
-			n.prepareRecovery(s)
-			changed = true
-		}
-	}
-
-	if c := s.Control; c != nil && c.Decision == "recovering" && !c.UndoSent {
+	if c := s.Control; c.Decision == "recovering" && !c.UndoSent {
 		if err := n.scheduleUndo(s, now); err != nil {
 			return false, err
 		}
@@ -105,9 +66,15 @@ func (n *Node) stop(s *runState, reason string, now int64) {
 	s.Stopping = true
 	s.StopReason = reason
 
-	for _, service := range s.Manifest.services(true) {
-		if service != n.cfg.Service {
+	sent := map[string]bool{}
+
+	for _, spec := range s.Manifest.Nodes {
+		service := spec.Operation.Service
+		task := s.Tasks[spec.ID]
+
+		if task.Command != "" && !task.Phase.terminal() && !sent[service] {
 			n.enqueue(s, service, "stop", now, func(m *message) { m.Reason = reason })
+			sent[service] = true
 		}
 	}
 }
@@ -185,7 +152,7 @@ func (n *Node) prepareRecovery(s *runState) {
 	for _, o := range successes {
 		c.Undos = append(
 			c.Undos,
-			undoCommand{Node: o.Node, Step: o.Step, Input: o.Input, Output: o.Output, Reason: c.Reason},
+			undoCommand{Node: o.Node, Step: o.Step, Reason: c.Reason},
 		)
 	}
 
@@ -213,7 +180,9 @@ func (n *Node) scheduleUndo(s *runState, now int64) error {
 		return n.acceptUndo(s, u, now)
 	}
 
-	n.enqueue(s, spec.Operation.Service, "undo", now, func(m *message) { m.Undo = &u })
+	n.enqueue(s, spec.Operation.Service, "undo", now, func(m *message) {
+		m.Undo = &u
+	})
 
 	return nil
 }
@@ -229,12 +198,8 @@ func (n *Node) acceptUndo(s *runState, u undoCommand, now int64) error {
 		return ErrConflict
 	}
 
-	// For sealed pages only the owner holds the immutable business values.
-	if original.Parent != "" && s.Tasks[original.Parent].Pages != nil && len(u.Input) == 0 && len(u.Output) == 0 {
-		u.Input, u.Output = original.Input, original.Output
-	}
-
-	if !bytes.Equal(original.Input, u.Input) || !bytes.Equal(original.Output, u.Output) {
+	// Compensation always uses the provider's own committed business values.
+	if original.Pages != nil || len(original.Children) != 0 {
 		return ErrConflict
 	}
 
@@ -253,7 +218,7 @@ func (n *Node) acceptUndo(s *runState, u undoCommand, now int64) error {
 		Output       json.RawMessage `json:"output"`
 		OriginalStep string          `json:"original_step"`
 		Reason       string          `json:"reason"`
-	}{u.Input, u.Output, u.Step, u.Reason})
+	}{original.Input, original.Output, u.Step, u.Reason})
 	if err != nil {
 		return err
 	}

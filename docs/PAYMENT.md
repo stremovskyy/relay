@@ -5,7 +5,8 @@ connects three handlers.
 
 1. `Banker.Charge` returns `Charged` with the provider payment ID and items.
 2. `Receipts.Register` returns `Completed` with the application payment ID,
-   customer ID, receipt ID, amount in minor units and currency. The payment is now complete.
+   customer ID, receipt ID, amount in minor units and currency. The banker
+   completes the payment when it records the reply.
 3. `Notifier.PaymentSucceeded` sends a notification independently.
 
 ## External integration
@@ -33,8 +34,7 @@ A receipt timeout triggers a lookup with the original key. With
 `relay.Manual`, a confirmed charge followed by a rejected receipt requires
 review. Relay leaves the refund decision to the application.
 
-The notifier can receive its command before the banker learns that the
-payment succeeded. If the banker must update an order before notification,
+The banker queues the notification after recording success. If the banker must update an order before notification,
 make that write the final [atomic step](LOCAL_SQL.md#atomic-publication).
 Push acceptance confirms submission to the provider. Device delivery
 requires separate confirmation.

@@ -2,12 +2,22 @@
 
 ## Unreleased
 
+### Distributed execution
+
+- Only the caller registers the workflow. It resolves inputs, schedules
+  operations, assembles ordered `Each` results and handles cancellation and
+  compensation. A provider binds its operations once and can serve new
+  workflows without redeployment.
+- This pre-release uses wire protocol 2, Asynq task type `relay.envelope.v2`
+  and journal schema 3. Start with empty journals and queues. Earlier
+  records and messages are incompatible.
+
 ### Examples
 
 - Run `make quickstart-distributed` to calculate 5² + 12² with two square
   workers, one sum worker and a separate caller. The three services
   communicate through Redis. Each has its own schema and user on a
-  single MySQL instance.
+  single MySQL instance. The launcher prepares the signing keys before Compose starts.
 
 ### Contracts
 
@@ -69,7 +79,7 @@
 
 ### Operations
 
-- Workers skip unregistered plans and honor `DrainTimeout` on shutdown.
+- Caller replicas skip unregistered plans. Workers honor `DrainTimeout` on shutdown.
   `TenantConcurrency` optionally shares handler slots across replicas
   with an [additional journal table](docs/OPERATIONS.md#shared-tenant-limits).
 - SQL consumers expose `Check` and `Health` and retry transient failures.

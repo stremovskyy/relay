@@ -276,7 +276,7 @@ Outbox delivery continues to use the worker settings.
 ## Runtime
 
 A worker needs a namespace, a service ID, a store, a transport, protocol
-authentication, allowed workflow definitions and its local bindings. Use
+authentication and its local bindings. Only the caller registers workflows. Use
 the [SQL](ADAPTERS.md#sql-transport) or [Asynq](ADAPTERS.md#asynq) setup.
 
 `relay.NewService(name)` groups the handlers for a service.
@@ -304,11 +304,11 @@ that service. `Build` validates the configuration and bindings. It runs no DDL.
 same plan again is safe. A different plan with the same name and version
 fails registration. Use a new version when the plan changes.
 
-A worker that only processes incoming work can use
-`relay.NewNode(config).Service(payments).Workflow(checkout).Build()`.
-Each `Workflow` adds an allowed version to `config.Definitions`. Both paths
-apply the same plan checks. A submitting worker needs only `Register`
-for that workflow.
+A provider that only handles incoming operations can call
+`relay.NewNode(config).Service(payments).Build()` and `node.Serve(ctx)`.
+It needs no workflow registration. A replica of the caller that recovers
+work without submitting requests can use `.Workflow(checkout)` or
+`config.Definitions` to register the plans it serves.
 
 For a background worker in the same process, start the node before submitting
 work as in [Quickstart](../examples/quickstart/main.go).
@@ -395,8 +395,10 @@ and workers available for [pending runs](OPERATIONS.md#deployment-versions).
 ## Observing large runs
 
 Authorize the tenant and run before any read. These are local journal reads.
-The initiating service may lag the final service. Read every page from
-the same service.
+Read workflow status and results on the caller. Calling `run.Wait(ctx)` on
+an operation provider returns `relay.ErrUnsupported`. Inspect the provider’s
+journal for local effects, leases and retries. Read every page from the
+same service.
 
 - `run.Status(ctx)` returns a `RunStatus` with state, sequence, update time,
   cancellation request, code and progress. It never expands item histories.

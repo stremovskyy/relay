@@ -226,9 +226,9 @@ func TestEachPagesRemoteRejectionAndRecovery(t *testing.T) {
 	})
 	c := newCluster(
 		t,
-		[]Definition{w},
-		worker,
+		nil,
 		ownerService,
+		worker,
 	)
 	input := numberedItems(eachWindow + 2)
 	r, err := registered(t, c.nodes[0], w).ForTenant("t").WithKey("remote").WithInput(input).Submit(ctx)
@@ -245,13 +245,11 @@ func TestEachPagesRemoteRejectionAndRecovery(t *testing.T) {
 		t.Fatalf("state=%v steps=%v err=%v", snap.State, snap.Steps, err)
 	}
 
-	for _, n := range c.nodes {
-		status, err := n.Status(ctx, r.Tenant, r.ID)
+	status, err := r.Status(ctx)
 
-		if err != nil || status.State != Compensated || status.ItemsTotal != len(input) ||
-			status.ItemsCompleted != len(input) {
-			t.Fatalf("%s: status=%+v err=%v", n.Service(), status, err)
-		}
+	if err != nil || status.State != Compensated || status.ItemsTotal != len(input) ||
+		status.ItemsCompleted != len(input) {
+		t.Fatalf("status=%+v err=%v", status, err)
 	}
 
 	want := slices.Delete(input, 1, 2)
@@ -743,7 +741,15 @@ func TestEachPagedDependencyAcrossServices(t *testing.T) {
 		return s
 	}
 	dep := read(c.nodes[0]).Outcomes[inputID]
-	report := read(c.nodes[2]).Control.Global[inputID]
+	report := read(c.nodes[0]).Control.Global[inputID]
+
+	for _, worker := range c.nodes[1:] {
+		state := read(worker)
+
+		if state.Control != nil || state.Manifest != nil {
+			t.Fatal("provider stored the caller's workflow")
+		}
+	}
 
 	if dep.Phase != success || report.Phase != success || len(dep.Output)+len(report.Output) != 0 {
 		t.Fatal("expected status only after the collection consumed the array")
@@ -753,7 +759,7 @@ func TestEachPagedDependencyAcrossServices(t *testing.T) {
 func TestEachRetainsDependencyForUnboundConsumer(t *testing.T) {
 	input := json.RawMessage("[1,2]")
 	s := &runState{
-		Manifest: Manifest{Nodes: []NodeSpec{{ID: "other", Dependencies: []string{"source"}}}},
+		Manifest: &Manifest{Nodes: []NodeSpec{{ID: "other", Dependencies: []string{"source"}}}},
 		Tasks:    map[string]*taskState{"other": newTask("other", "other", false)},
 		Outcomes: map[string]outcome{"source": {Phase: success, Output: input}},
 	}

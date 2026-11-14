@@ -6,7 +6,7 @@
    journal on the writer with `journal.Check(ctx)` for SQL stores.
    For SQL delivery check `queue.Check(ctx)` separately.
 2. Verify the namespace, service ID, [trusted keys](SECURITY.md) and
-   workflow definitions on both sides of each handoff.
+   operation contracts on each side. Register workflow definitions on the caller.
 3. Exercise a complete request on disposable services. Check the main
    outcome and post-success work separately, then reopen it by key.
 4. Monitor overdue tasks, pending outbox records and worker exits.
@@ -127,14 +127,14 @@ only for a business request to stop a workflow.
 
 ## Diagnosis
 
-Compare the final service's status with the affected worker's local view.
+Compare the caller's status with the affected worker's local view.
 `Snapshot` includes business result data and requires authorization. `Inspect`
 reports task/effect state, attempt, lease/token, the next wake time
 (`NextAt` in Unix milliseconds) and pending outbox without the business result. See the [support guide](SUPPORT.md) for client responses,
 trace correlation and reporting a reproducible problem.
 
 For a growing outbox, check the transport, queue or topic identity, signing keys,
-manifest allowlists and the receiver's SQL writer. For a missing handler version,
+operation bindings and the receiver's SQL writer. For a missing handler version,
 restore compatible code. For an uncertain effect, inspect the provider
 lookup using the original operation key. For exhausted attempts, resolve
 the cause before calling `node.Resume`.
@@ -195,17 +195,17 @@ Persisted plans retain exact manifests and operation schema fingerprints.
 A repeated key uses the first accepted workflow version. Keep namespace,
 tenant, workflow name and initiating service stable across a rollout.
 
-- Workers claim only registered manifest hashes. Other versions stay due
-  until a compatible worker runs. Monitor overdue records and keep at least
-  one compatible replica serving each live version.
+- Caller replicas claim only registered plans. Keep a compatible caller
+  replica serving each live version. Providers require only compatible
+  bindings for the operations they accept.
 - Upgrade every journal writer and reader before enabling timers,
   `Recheck`, pruning or operation timeout and retry overrides. An older writer
   can drop new fields when it rewrites a record. Only the optional tenant
   limit needs an additional SQL table.
   Keep defaults consistent across replicas sharing a service journal.
-- For a new plan, deploy matching definitions and handlers to receivers
-  before accepting new runs. Keep older definitions and handlers available
-  through main work, recovery, post-success delivery and outstanding retries.
+- A plan change using existing operations only requires a caller deployment.
+  For a new operation version, deploy compatible providers first. Retain old
+  handlers for recovery, retries and pending commands.
 - For a change to the [journal format](ARCHITECTURE.md#storage-model),
   verify pending-run recovery with compatible clients and workers together.
   Avoid mixed readers and writers when the old build cannot decode new records.

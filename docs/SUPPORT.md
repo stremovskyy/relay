@@ -29,11 +29,10 @@ tenant, key and input. Investigate `ErrConflict` before retrying.
 
 ## Find the failing step
 
-1. Resolve the reference through an authorized internal tool. Compare the
-   initiating service's `node.Status(ctx, tenant, runID)` with the final
-   service's view. Record `State`, `Sequence` and `UpdatedAt` (Unix
-   milliseconds). The final service may still be waiting for the run,
-   or its latest status may be in transit.
+1. Resolve the reference through an authorized internal tool. Read
+   `node.Status(ctx, tenant, runID)` on the caller. Record `State`,
+   `Sequence` and `UpdatedAt` (Unix milliseconds). The provider may still
+   be processing a command or waiting to deliver its reply.
 2. Use [InspectPage](API.md#observing-large-runs) on the service owning
    the step. Check the attempt, lease, effect phase and pending outbox.
    Step IDs, codes, effect names and fencing tokens are private. Request

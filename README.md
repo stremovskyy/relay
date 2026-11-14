@@ -109,7 +109,9 @@ make quickstart-distributed
 
 A `caller` submits `[5, 12]` and waits for `169`. Two `square` replicas
 share a queue and a single `sum` worker adds the squares. The three
-programs share a [Go contract](examples/distributed/contracts/math.go).
+programs share [operation contracts](examples/distributed/contracts/math.go).
+Only the [caller](examples/distributed/caller/main.go) defines the workflow.
+The providers return results to the caller, which decides what to run next.
 Each service has its own MySQL schema, user and signing key. The services
 exchange messages through Redis using Asynq. The caller waits for the
 result in its own journal. The command removes the containers and demo
@@ -133,8 +135,8 @@ and returns a result and an error directly to `NewOperation`. For a
 [shared contract](docs/API.md#shared-contracts), declare the operation using
 the service name. In the worker, call `operation.On(service).Bind(handler)`
 or `operation.On(service).BindFunc(fn)` for a plain Go function.
-Build the node with the service and its workflows, then process requests with
-`node.Serve(ctx)`. Configure [signing keys](docs/SECURITY.md) and a journal.
+Build the provider with `relay.NewNode(config).Service(service).Build()`
+and process requests with `node.Serve(ctx)`. Register workflows on the caller. Configure [signing keys](docs/SECURITY.md) and a journal.
 [MySQL or PostgreSQL](docs/ADAPTERS.md#sql-transport) can also deliver work
 between services. [Asynq](docs/ADAPTERS.md#asynq) and [Kafka](docs/ADAPTERS.md#kafka)
 are separate transport options.
@@ -166,7 +168,7 @@ or [reopen the run](docs/API.md#submit-observe-and-recover) by ID.
 
 - Each service commits its progress and outgoing messages in one local
   transaction. Delivery can repeat. Relay has no distributed transaction
-  across services. The final service decides completion and [cancellation](docs/RECOVERY.md#cancellation).
+  across services. The caller decides completion and [cancellation](docs/RECOVERY.md#cancellation).
 - Use `.ReadOnly()` for steps without side effects. For a database write, use
   the [journal transaction](docs/LOCAL_SQL.md). A provider may charge a card
   even when the request times out. [Resolve the original operation](docs/EFFECTS.md)

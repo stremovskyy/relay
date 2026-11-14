@@ -388,9 +388,9 @@ func (n *Node) applyResult(s *runState, current *taskState, r *taskResult, now i
 	}
 
 	if problem.recheck {
-		spec, _ := s.Manifest.node(current.Node)
+		op, _ := s.operation(current.Node)
 
-		if !spec.Operation.ReadOnly || len(current.Effects) > 0 || pendingWait(current, now) != nil {
+		if !op.ReadOnly || len(current.Effects) > 0 || pendingWait(current, now) != nil {
 			problem = &Failure{Kind: NeedsAttention, Code: "invalid_recheck"}
 		}
 	}
@@ -416,8 +416,8 @@ func (n *Node) applyResult(s *runState, current *taskState, r *taskResult, now i
 		current.Phase = retrying
 
 		if !parkWait(current, r.task.Signals, now) {
-			spec, _ := s.Manifest.node(current.Node)
-			n.scheduleRetry(current, spec.Operation.Retry, now)
+			op, _ := s.operation(current.Node)
+			n.scheduleRetry(current, op.Retry, now)
 
 			if polling(current) && len(current.Signals) > len(r.task.Signals) {
 				current.NextAt = now

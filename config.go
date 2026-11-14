@@ -19,7 +19,7 @@ type Config struct {
 	Transport         Transport              // Required for workers.
 	Auth              security.Authenticator // Signs and verifies service messages.
 	UnsafeDevelopment bool                   // Permits unauthenticated workers in tests only.
-	Definitions       []Definition           // Include every version still accepting work.
+	Definitions       []Definition           // Caller plans needed for new and pending runs.
 
 	Logger      *slog.Logger
 	Observer    Observer

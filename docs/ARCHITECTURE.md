@@ -4,29 +4,38 @@
 
 The [payment workflow](PAYMENT.md) spans three services.
 
-1. The banker records the request and pending handoffs in its journal.
-2. A worker runs the charge handler. The confirmed charge supplies the
-   input for receipt registration.
-3. The receipts worker records its decision and the outgoing messages
-   for the banker and notifier. Those messages can arrive independently.
-4. The banker's `Wait` sees the result once its local view catches up.
-   A notification can still be pending.
+1. The banker registers the checkout workflow and records the request.
+2. After the charge succeeds, the banker resolves the receipt arguments
+   and sends a command to the receipts service.
+3. The receipts worker records its result and a reply to the banker in one
+   local transaction. It has no knowledge of the notification step.
+4. The banker accepts the result, completes the main workflow and queues
+   the notification. `Wait` can return before notification delivery.
 
 ## Ownership
 
-Each service keeps a local journal. A versioned manifest lists the operations
-and their dependencies. The service that runs the final step decides whether
-to complete, cancel or recover the run. If all its replicas are offline,
-that decision waits. There is no separate coordinator to deploy.
+Only the initiating service (the caller) stores the workflow manifest.
+It decides when dependencies are ready, sends operation requests and owns
+the final decision. Its replicas share a journal. If all of them go offline,
+providers can finish accepted calls and retry replies until a caller returns.
+
+An operation provider binds the operations it offers. It keeps a local journal
+of accepted commands, attempts, effects and outgoing replies. The same binding
+can serve multiple callers and workflows without importing any of their plans.
+A service can also initiate its own workflows and run local steps directly.
 
 ## Acceptance and delivery
 
-The initiating service derives a run ID from the request key and its scope.
-It stores that ID, an input hash, the immutable plan and initial outgoing
-commands in one local transaction. A service whose steps reference the
-workflow input receives the encoded input. Keep this payload small. Each
-receiver verifies the signature, namespace, sender and destination roles,
-and allowed plan before recording acceptance.
+The caller derives a run ID from the request key and its scope. It stores
+that ID, the input hash, the immutable plan and initial ready work in one
+transaction. A remote command carries a step ID, the versioned operation
+contract, execution settings and resolved arguments. It contains no graph,
+workflow name or downstream routing instructions.
+
+The provider verifies the signature, routing and binding before accepting
+work. Replies go only to the caller. The caller checks the provider, step
+and command ID before applying progress. Revisions protect against late
+reports. A duplicate delivery receives another acknowledgment.
 
 The sender keeps each message in a [transactional outbox](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html)
 until the receiver acknowledges it. A broker may accept a message before
@@ -42,7 +51,7 @@ monotonic fencing tokens. Heartbeats renew ownership. A stale attempt cannot
 commit a journal result under an expired token. Fencing does not recall an HTTP
 request already sent to a provider.
 
-The scheduler skips a run unless its exact plan hash is registered. It
+The caller scheduler skips a run unless its exact plan hash is registered. It
 continues past full pages even when every run on the first page belongs
 to another version. SQL scans use the wake time, run ID and tenant as the
 cursor. Each pass of `Tick` reads one page.
@@ -87,8 +96,9 @@ After a crash, a handler starts again at its first line. Keep inputs,
 result types and operation names stable across attempts. [Effect](EFFECTS.md)
 records intent before I/O and returns the saved result or calls `Resolve`
 with the original key. [Local](LOCAL_SQL.md) commits a SQL change with
-its checkpoint. A final atomic handler can commit business rows, workflow
-completion and outgoing messages in one transaction.
+its checkpoint. A remote atomic handler commits business rows and the reply
+together. A final atomic handler on the caller can commit business rows,
+workflow completion and outgoing messages in one transaction.
 
 ## Parallel dependencies
 
@@ -104,9 +114,11 @@ When all children in a window settle, the service appends their immutable
 records and advances the cursor in the same transaction. A parked or retrying
 child holds its window open. A definitive rejection is remembered while the
 remaining windows run. Cancellation stops admission, skips unstarted items
-and waits for started work to settle. The owner reads the original values
-from its journal for compensation. It assembles a successful result once
-in input order after the last window closes.
+and waits for started work to settle. The provider reads the original values
+from its journal for compensation. For a remote `Each`, the caller sends
+one window of arguments at a time. The provider reports changed items
+together after each transaction. The caller seals completed windows and
+assembles the result in input order.
 
 A window of ordinary first-attempt successes stores the parent, the starting
 index and parallel arrays of inputs and outputs. A retry, effect, signal,
@@ -114,15 +126,13 @@ deadline or failure keeps the detailed task records for the whole window.
 Assembly checks the index, item count and total result length as it copies
 JSON into a single output array. The local paged task holds one copy of the
 aggregate in the run record. Readers reconstruct local projections from it.
-Queued dependency and status messages retain their own payloads.
-Once a direct array dependency has been paged and all local consumers
-have bound their inputs, the service can discard the binding copy.
-Read-only intermediate steps report status to the final service and send
-their outputs to dependent services. Compensation keeps its original values.
+Queued commands and replies retain their own payloads.
+Once a direct array dependency has been paged and its consumers have
+bound their inputs, the caller can discard the binding copy.
 
 See [deployment versions](OPERATIONS.md#deployment-versions) before changing the page format.
 
-Progress reports carry the active children, a count of settled items and
+The caller tracks active children, a count of settled items and
 exceptions to first-attempt success. `Snapshot` expands this description
 on request. `Inspect` also reads the archived pages for local details.
 `Wait` can observe completion from the run record alone.
@@ -141,14 +151,14 @@ in the run record.
 
 ## Completion
 
-The final service serializes the claim of the final task with cancellation.
-If cancellation wins, each worker stops new required work when it records
-the stop locally. Once the final task owns the decision, a late cancellation
-cannot reverse an external action. See [recovery](RECOVERY.md#cancellation).
+The caller serializes cancellation with claiming the final local operation
+or dispatching the final remote operation. A final `Each` can still be
+cancelled while its items are in flight. A stop that arrives before the
+command is recorded by the provider, so a late command cannot start new
+work. See [recovery](RECOVERY.md#cancellation).
 
-The final service commits the result and post-success commands in one
-transaction. A notification can reach its destination before the initiating
-service sees the updated status.
+The caller commits the result and eligible post-success commands in one
+transaction. The caller must stay available to deliver pending commands.
 
 `Run.Wait` subscribes before its first journal read. A local commit can deliver
 the result to all waiters on that node. Other writers are observed through
@@ -168,7 +178,7 @@ and their directory before atomically publishing the record. An interrupted
 write can leave unpublished files beyond the committed count. They remain
 invisible and the next append can reuse their numbers.
 
-The final service reconstructs step views and local collection reports from
+The caller reconstructs step views and local collection reports from
 validated task links. It retains remote outcomes, compensation data and
 queued messages. Relay serializes the aggregate as JSON. At 4 KiB or more,
 it stores a single byte `0x01` followed by a zlib stream if the combined

@@ -119,6 +119,10 @@ func (n *Node) Prune(ctx context.Context, tenant, id string, before time.Time) e
 			return err
 		}
 
+		if s.Manifest == nil {
+			return ErrNotPrunable
+		}
+
 		if n.definition(s.Manifest.Hash) == nil {
 			return ErrUnsupported
 		}
@@ -154,7 +158,7 @@ func (n *Node) Prune(ctx context.Context, tenant, id string, before time.Time) e
 
 // A local success projection alone cannot prove remote quiescence.
 func (s *runState) settled(service string) bool {
-	if s.Origin != service || s.Control == nil || len(s.Manifest.services(false)) != 1 ||
+	if s.Origin != service || s.Control == nil || !s.localOnly(service) ||
 		!s.Snapshot.State.Terminal() ||
 		len(s.Outbox) > 0 ||
 		len(s.Inbox) > 0 {

@@ -9,7 +9,10 @@ vulnerabilities [privately](../SECURITY.md).
 Use the [security package](../security/security.go) to configure `relay.Config.Auth`.
 Receivers verify the signature and check whether the sender may perform
 the requested protocol action. The signed message includes the namespace,
-source, destination, tenant, run, plan hash and payload.
+source, destination, tenant, run, origin and payload. The provider matches
+each invocation to a local versioned operation. The caller verifies replies
+against its outstanding work. Trust only senders allowed to invoke the
+service’s operations. The full workflow is private to the caller.
 
 | Constructor | Who can sign for a service? | Example |
 |---|---|---|

@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sort"
 )
 
 var errNotReady = errors.New("relay: dependency not ready")
@@ -73,39 +72,8 @@ func resolveExpr(s *runState, e Expr) (json.RawMessage, error) {
 }
 
 func (n *Node) emit(s *runState, t *taskState, now int64) {
-	if t.Parent != "" || t.Undo {
-		n.progress(s, t, now)
-
-		return
-	}
-
-	o := taskOutcome(s, t)
-
-	if t.Phase.terminal() {
-		setOutcome(s.Outcomes, o)
-		targets := map[string]bool{}
-
-		for _, child := range s.Manifest.Nodes {
-			if child.After && t.Node == s.Manifest.Result && s.Control != nil && s.Control.Decision != "succeeded" {
-				continue
-			}
-
-			if contains(child.Dependencies, t.Node) && child.Operation.Service != n.cfg.Service {
-				targets[child.Operation.Service] = true
-			}
-		}
-
-		names := make([]string, 0, len(targets))
-
-		for target := range targets {
-			names = append(names, target)
-		}
-
-		sort.Strings(names)
-
-		for _, target := range names {
-			n.enqueue(s, target, "dependency", now, func(m *message) { m.Outcome = &o })
-		}
+	if s.Control != nil && t.Parent == "" && !t.Undo && t.Phase.terminal() {
+		setOutcome(s.Outcomes, taskOutcome(t))
 	}
 
 	n.progress(s, t, now)
@@ -113,31 +81,27 @@ func (n *Node) emit(s *runState, t *taskState, now int64) {
 
 func (n *Node) progress(s *runState, t *taskState, now int64) {
 	if t.Parent != "" {
-		// Report the whole collection once per transaction, after all child
+		// Report one batch per transaction, after all child
 		// transitions have been applied. No intermediate state was committed.
 		parent := s.Tasks[t.Parent]
 		parent.Revision++
 		parent.childrenChanged = true
+		t.reportPending = true
+
+		return
+	}
+
+	if s.Control == nil {
+		n.report(s, t, now)
 
 		return
 	}
 
 	o := controlOutcome(s, t)
-
 	if t.Undo {
-		if s.Control != nil {
-			s.acceptUndoResult(o)
-		} else {
-			n.enqueue(s, s.Manifest.authority(), "undo-result", now, func(m *message) { m.Outcome = &o })
-		}
-
-		return
-	}
-
-	if s.Control != nil {
-		setOutcome(s.Control.Global, o)
+		s.acceptUndoResult(o)
 	} else {
-		n.enqueue(s, s.Manifest.authority(), "report", now, func(m *message) { m.Outcome = &o })
+		setOutcome(s.Control.Global, o)
 	}
 }
 
@@ -157,7 +121,7 @@ func (n *Node) finish(s *runState, t *taskState, p phase, out json.RawMessage, p
 	t.NextAt = 0
 	t.Revision++
 
-	if t.ID == s.Manifest.Result && s.Control != nil && p == success && s.Control.Decision != "stopping" {
+	if s.Control != nil && t.ID == s.Manifest.Result && p == success && s.Control.Decision != "stopping" {
 		s.Control.Decision = "succeeded"
 		s.Control.FinalStatus = Succeeded
 		s.Control.Problem = ""
@@ -170,6 +134,10 @@ func (n *Node) finish(s *runState, t *taskState, p phase, out json.RawMessage, p
 
 // advance applies local transitions until the next action needs a worker or a peer.
 func (n *Node) advance(s *runState, now int64) error {
+	if s.Control == nil {
+		return n.advanceOperations(s, now)
+	}
+
 	const maxPasses = 1024
 
 	for pass := 0; pass < maxPasses; pass++ {
@@ -197,9 +165,7 @@ func (n *Node) advance(s *runState, now int64) error {
 		}
 
 		if !changed && !recoveryChanged {
-			if s.Control != nil {
-				n.project(s, now)
-			}
+			n.project(s, now)
 
 			return nil
 		}
@@ -208,7 +174,7 @@ func (n *Node) advance(s *runState, now int64) error {
 	return errors.New("relay: transition budget exceeded")
 }
 
-func (n *Node) advanceTask(s *runState, t *taskState, now int64) (bool, error) {
+func (n *Node) skipStopped(s *runState, t *taskState, now int64) bool {
 	sleeping := len(t.Timers) != 0 && len(t.WaitDeadlines) == 0 && waitingForEvent(t)
 	retryBeforeIntent := t.Phase == retrying && t.Problem != nil && len(t.Effects) == 0 &&
 		(t.Problem.Kind == Retryable || sleeping)
@@ -216,6 +182,14 @@ func (n *Node) advanceTask(s *runState, t *taskState, now int64) (bool, error) {
 	if s.stopping(t) && !t.Phase.terminal() && (!t.Started || retryBeforeIntent) {
 		n.finish(s, t, skipped, nil, &Failure{Kind: Rejected, Code: "cancelled_before_start"}, now)
 
+		return true
+	}
+
+	return false
+}
+
+func (n *Node) advanceTask(s *runState, t *taskState, now int64) (bool, error) {
+	if !s.delegated(t) && n.skipStopped(s, t, now) {
 		return true, nil
 	}
 
@@ -230,6 +204,12 @@ func (n *Node) advanceTask(s *runState, t *taskState, now int64) (bool, error) {
 	}
 
 	if t.Phase == grouping {
+		if spec.Operation.Service != n.cfg.Service && t.Command == "" && len(t.Children) > 0 && !s.Stopping {
+			n.dispatch(s, t, spec.Operation, now)
+
+			return true, nil
+		}
+
 		return n.advanceEach(s, t, now)
 	}
 
@@ -239,7 +219,7 @@ func (n *Node) advanceTask(s *runState, t *taskState, now int64) (bool, error) {
 
 	// Local after-success tasks require the decision, even when the final
 	// handler has returned successfully during cancellation.
-	if t.After && s.Control != nil && s.Control.Decision != "succeeded" {
+	if t.After && s.Control.Decision != "succeeded" {
 		return false, nil
 	}
 
@@ -295,8 +275,16 @@ func (n *Node) advanceTask(s *runState, t *taskState, now int64) (bool, error) {
 	}
 
 	t.Phase = ready
-	t.NextAt = now
-	t.Revision++
+	if spec.Operation.Service != n.cfg.Service {
+		if t.ID == s.Manifest.Result {
+			s.Control.Decision = "committing"
+		}
+
+		n.dispatch(s, t, spec.Operation, now)
+	} else {
+		t.NextAt = now
+		t.Revision++
+	}
 
 	return true, nil
 }
@@ -326,7 +314,7 @@ func (s *runState) projection(expand bool) Snapshot {
 		Tenant:    s.Tenant,
 		Workflow:  s.Manifest.Name,
 		Version:   s.Manifest.Version,
-		Authority: s.Manifest.authority(),
+		Authority: s.Origin,
 		State:     Running,
 		Steps:     make(map[string]StepStatus, steps),
 	}
@@ -396,35 +384,23 @@ func (s *runState) projection(expand bool) Snapshot {
 	return view
 }
 
-// The authority can reconstruct the step view from its local and remote
-// outcomes. Other services keep the last view received from the authority.
+// Rebuild the caller's view from the committed outcomes and item pages.
 func (s *runState) snapshot() Snapshot {
 	view := s.Snapshot
 
-	if s.Control != nil {
-		view.Steps = s.projection(true).Steps
+	if s.Control == nil {
+		return view
 	}
 
-	if view.Steps == nil {
-		view.Steps = map[string]StepStatus{}
-	}
+	view.Steps = s.projection(true).Steps
 
 	for _, spec := range s.Manifest.Nodes {
-		g, ok := s.Groups[spec.ID]
-
-		if s.Control != nil {
-			p := s.Control.Global[spec.ID].Items
-			if p == nil {
-				continue
-			}
-
-			g, ok = *p, true
-		}
-
-		if !ok {
+		p := s.Control.Global[spec.ID].Items
+		if p == nil {
 			continue
 		}
 
+		g := *p
 		terminal := phase(view.Steps[spec.ID].State).terminal()
 
 		for i := 0; i < g.Total; i++ {
@@ -444,6 +420,11 @@ func (s *runState) snapshot() Snapshot {
 func (n *Node) project(s *runState, now int64) {
 	c := s.Control
 	view := s.projection(false)
+
+	if n.clientOnly && len(c.Global) == 0 && view.State == Running {
+		view.State = Accepted
+	}
+
 	raw, _ := json.Marshal(view)
 	hash := digest(raw)
 
@@ -456,23 +437,4 @@ func (n *Node) project(s *runState, now int64) {
 	view.Sequence = c.Revision
 	view.UpdatedAt = now
 	s.Snapshot = view
-
-	if s.Origin != n.cfg.Service {
-		n.enqueue(s, s.Origin, "status", now, func(m *message) {
-			copy := view
-			m.Status = &copy
-
-			for id, o := range c.Global {
-				if o.Items == nil {
-					continue
-				}
-
-				if m.Groups == nil {
-					m.Groups = map[string]itemProgress{}
-				}
-
-				m.Groups[id] = *o.Items
-			}
-		})
-	}
 }

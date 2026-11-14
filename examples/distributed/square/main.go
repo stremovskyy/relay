@@ -14,7 +14,7 @@ func main() {
 	service := relay.NewService(contracts.SquareService)
 	contracts.Square.On(service).BindFunc(squareNumber)
 
-	if err := worker.Serve(service, contracts.SumOfSquares); err != nil {
+	if err := worker.Serve(service); err != nil {
 		log.Fatal(err)
 	}
 }

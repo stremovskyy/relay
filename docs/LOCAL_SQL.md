@@ -71,8 +71,10 @@ contract package and call `contracts.Activate.On(storage).BindAtomic(activateHan
 in each worker.
 
 The optional [generator](API.md#optional-code-generation) selects it from the method signature.
-For the final step, Relay commits the business rows, workflow result and
-outgoing messages together.
+For a final step on the caller, Relay commits the business rows, workflow
+result and outgoing messages together. For a remote step, the provider
+commits the business rows and outgoing reply. The caller records workflow
+completion when it accepts that reply.
 
 For example, an `Activate` handler can verify ownership and update a
 workspace from `PROVISIONING` to `ACTIVE`. If the transaction fails, both

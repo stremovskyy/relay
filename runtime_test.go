@@ -79,6 +79,7 @@ func newCluster(t *testing.T, defs []Definition, services ...*Service) *cluster 
 		}
 
 		c.nodes = append(c.nodes, n)
+		defs = nil // Only the first service owns the workflows.
 	}
 
 	return c
@@ -411,30 +412,17 @@ func TestCancelBeforeAnyWorkQuiescesEveryParticipant(t *testing.T) {
 	c := newCluster(t, []Definition{w}, basicServices(&count)...)
 	run := startTest(t, c, w)
 
-	// Deliver the cancel before any service consumes its start command.
+	// Cancellation before dispatch must not create any remote work.
 	if err := run.Cancel(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 
-	// Initiator is not the authority and may still begin work until it receives
-	// stop; that race is handled as a settled partial effect, never false undo.
-	if err := c.nodes[0].process(context.Background(), c.nodes[0].key(run.Tenant, run.ID), 0, nil); err != nil {
-		t.Fatal(err)
-	}
-
-	for _, n := range c.nodes[1:] {
-		if _, err := c.bus.Drain(context.Background(), n.Service(), n.Receive, 1000); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	if err := c.nodes[1].process(context.Background(), c.nodes[1].key(run.Tenant, run.ID), 0, nil); err != nil {
-		t.Fatal(err)
-	}
-
-	for _, n := range c.nodes {
-		if _, err := c.bus.Drain(context.Background(), n.Service(), n.Receive, 1000); err != nil {
-			t.Fatal(err)
+	for _, participant := range c.nodes[1:] {
+		if _, err := participant.cfg.Store.Get(context.Background(), participant.key(run.Tenant, run.ID)); !errors.Is(
+			err,
+			store.ErrNotFound,
+		) {
+			t.Fatalf("unexpected provider state: %v", err)
 		}
 	}
 
