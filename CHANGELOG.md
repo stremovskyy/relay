@@ -14,10 +14,13 @@
 
 ### Examples
 
-- Run `make quickstart-distributed` to calculate 5² + 12² with two square
-  workers, one sum worker and a separate caller. The three services
-  communicate through Redis. Each has its own schema and user on a
-  single MySQL instance. The launcher prepares the signing keys before Compose starts.
+- `make quickstart-distributed` starts two HTTP callers, two square workers
+  and a sum worker. Submit a calculation with an idempotency key and read
+  its result by run ID from either caller. `make check-distributed` tests
+  recovery after a caller crashes.
+- Each service has its own schema and user on one MySQL instance. The
+  launcher prepares signing keys before Compose starts. Redis carries
+  operation requests and replies.
 
 ### Contracts
 

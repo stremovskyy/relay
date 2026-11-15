@@ -2,8 +2,12 @@ package main
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"log"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"github.com/stremovskyy/relay"
@@ -12,12 +16,12 @@ import (
 )
 
 func main() {
-	if err := calculate(); err != nil {
+	if err := serve(); err != nil {
 		log.Fatal(err)
 	}
 }
 
-func calculate() error {
+func serve() error {
 	node, closeConnections, err := worker.Open(relay.NewService("caller"))
 	if err != nil {
 		return err
@@ -35,27 +39,36 @@ func calculate() error {
 		return err
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	server := &http.Server{
+		Addr:              ":8080",
+		Handler:           routes(node, calculator),
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      10 * time.Second,
+		IdleTimeout:       time.Minute,
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	// Keep the scheduler alive across requests. Stop both servers if either fails.
+	httpDone := make(chan error, 1)
+	go func() {
+		httpDone <- server.ListenAndServe()
+		stop()
+	}()
+
+	workerErr := node.Serve(ctx)
+	shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	if err := node.Start(ctx); err != nil {
+	if err := server.Shutdown(shutdown); err != nil {
 		return err
 	}
 
-	defer node.Stop()
-
-	numbers := []int{5, 12}
-	run, err := calculator.ForTenant("demo").WithInput(numbers).Submit(ctx)
-	if err != nil {
+	if err := <-httpDone; !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
 
-	result, err := run.Wait(ctx)
-	if err != nil {
-		return err
-	}
-
-	fmt.Printf("Sum of squares of %v = %d\n", numbers, result)
-
-	return nil
+	return workerErr
 }

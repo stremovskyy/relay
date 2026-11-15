@@ -40,11 +40,5 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Run the distributed calculation
-        run: |
-          output=$(make quickstart-distributed) || { echo "$output"; exit 1; }
-          echo "$output"
-          grep -Eq '^square-[0-9]+ +[|] 5 squared = 25$' <<< "$output"
-          grep -Eq '^square-[0-9]+ +[|] 12 squared = 144$' <<< "$output"
-          grep -Eq '^sum-1 +[|] Adding \[25 144\] = 169$' <<< "$output"
-          grep -Eq '^caller-1 +[|] Sum of squares of \[5 12\] = 169$' <<< "$output"
+      - name: Kill caller A and recover the same run on caller B
+        run: make check-distributed

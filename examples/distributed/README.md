@@ -1,25 +1,82 @@
-# Sum of squares with Docker Compose
+# Sum of squares from two HTTP servers
 
-Run this from the repository root with Docker Compose and Make. The first
-run builds three Go programs. You need no local Go installation, config
-files or credentials.
+Send a calculation to one replica and read its result from the other.
+Both serve the same workflow. Two workers square the numbers and a third
+adds the results.
+
+## Start the services
+
+From the repository root, with Docker Compose and Make installed, run
 
 ```sh
 make quickstart-distributed
 ```
 
-A typical run prints the following.
+Leave this terminal open to see the worker logs. The first run builds the
+Go binaries. The launcher handles credentials and also works without local Go.
+Only the two HTTP ports are published, both on loopback. If they are busy,
+run `CALLER_A_PORT=9081 CALLER_B_PORT=9082 make quickstart-distributed`.
 
-```text
-square-1  | 5 squared = 25
-square-2  | 12 squared = 144
-sum-1     | Adding [25 144] = 169
-caller-1  | Sum of squares of [5 12] = 169
+## Submit on A and read on B
+
+In a second terminal, submit 5² + 12² to caller A.
+
+```sh
+curl -i http://127.0.0.1:8081/runs \
+  -H 'Idempotency-Key: example-1' \
+  -H 'Content-Type: application/json' \
+  -d '[5,12]'
 ```
 
-## Follow one request
+The response is `202 Accepted`. The body contains the run ID and the
+`Location` header gives the path to read on either replica. Copy the
+`id` value into the following commands.
 
-Only [caller/main.go](caller/main.go) defines the calculation.
+```sh
+id='paste-the-id-here'
+curl "http://127.0.0.1:8082/runs/$id"
+curl "http://127.0.0.1:8081/runs/$id"
+```
+
+While the run is `RUNNING`, repeat the GET. Both servers eventually return
+the same result. The ID below is abbreviated.
+
+```json
+{"id":"05fe65f3…","state":"SUCCEEDED","items_completed":2,"items_total":2,"result":169}
+```
+
+Repeat the POST on port 8082 with the same key and numbers. The ID stays
+the same, even if the calculation is still running. Change the numbers
+with that key and the server returns `409 Conflict`. Use a new key for a
+new calculation. A missing or blank key or invalid input returns `400`.
+An unknown run ID returns `404`.
+
+The [HTTP handlers](caller/http.go) accept a JSON array of 1 to 256 integers
+within an 8 KiB body. The sum of squares must fit in a Go `int`. This local
+example uses one tenant (`demo`) without HTTP authentication. In an application,
+derive the tenant from the authenticated request and authorize reads and writes.
+
+Press Ctrl+C in the first terminal to remove the containers, journals and
+temporary keys. A new demo starts empty.
+
+## See what happens when A crashes
+
+Run the same check as CI with Docker Compose, Make and Python 3.9+.
+
+```sh
+make check-distributed
+```
+
+The [test](../../scripts/check-callers.py) starts a separate project on
+temporary ports. It stops `sum`, submits a run through A and waits until B
+sees both squares committed. It kills A with `SIGKILL` and starts `sum`.
+B must finish the original run before the test sends another POST. The test
+then checks replay, conflict handling, the result on the restarted A and
+the number of calls in the worker logs. It removes the test project on exit.
+
+## How the work is shared
+
+Only [caller/main.go](caller/main.go) defines the workflow.
 
 ```go
 sumOfSquares := relay.Pipe[[]int, int]("sum-of-squares").
@@ -28,84 +85,23 @@ sumOfSquares := relay.Pipe[[]int, int]("sum-of-squares").
     MustBuild()
 ```
 
-The [shared contracts](contracts/math.go) describe the two operations.
-A provider binds a handler and serves its queue. It can handle the same
-operation for another workflow without a code change.
+| Service | Instances | MySQL schema | Asynq queue |
+|---|---:|---|---|
+| Caller A and B | 2 | `caller` | `relay.4.math.caller` |
+| [Square](square/main.go) | 2 | `square` | `relay.4.math.square` |
+| [Sum](sum/main.go) | 1 | `sum` | `relay.4.math.sum` |
 
-1. The caller records `[5, 12]` in its journal and sends a batch of two
-   square operations through Redis.
-2. The [square](square/main.go) replicas share a queue and a journal.
-   Either replica can claim either number. They return results to the caller.
-3. The caller assembles `[25, 144]` in input order and sends it to
-   [sum](sum/main.go). That worker returns `169` to the caller.
-4. The caller commits the result. `run.Wait(ctx)` reads it from the
-   caller's journal. The program prints `169` and exits.
+Both callers register the same plan and run a scheduler for the process
+lifetime. HTTP requests only submit or read a run. Either replica can
+collect the squared numbers in input order and send them to `sum`.
+If both callers stop, the providers retry delivery until a caller returns.
+The providers share [operation contracts](contracts/math.go) and have no
+workflow definitions.
 
-## What each service owns
-
-[Compose](compose.yaml) starts one MySQL instance and one Redis broker.
-Each service has a separate MySQL user, schema and Ed25519 signing key.
-Only the two replicas of `square` share a service identity.
-
-| Service | MySQL schema | Asynq queue | Instances |
-|---|---|---|---|
-| `caller` | `caller` | `relay.4.math.caller` | 1 |
-| `square` | `square` | `relay.4.math.square` | 2 |
-| `sum` | `sum` | `relay.4.math.sum` | 1 |
-
-[Node setup](worker/worker.go) connects each process to its own journal
-and configures Asynq and signature verification. One execution slot per
-replica and a half-second pause in `square` help show both replicas at work.
-
-The [launcher](../../scripts/quickstart-distributed.sh) runs `relaykeys`
-before Compose starts. It uses local Go when available, or a disposable
-Go toolchain container. Each service mounts its own signing key and the
-public keyring read-only. [MySQL initialization](init.sh) provisions only
-the database accounts, schemas and [tables](../../store/sqlstore/schema/mysql.sql).
-No ports are published. Use a secret manager for production [signing keys](../../docs/SECURITY.md).
-
-## Repeat a calculation
-
-The Make target cleans up on exit. To keep the workers running, use the
-following commands with Go 1.23+ from `examples/distributed`. Generate
-the demo keys once. The private temporary directory lets Compose mount
-individual files for containers that run under a different user ID.
-
-```sh
-export RELAY_KEYS_DIR="$(mktemp -d)"
-go -C ../.. run ./cmd/relaykeys -services caller,square,sum -out "$RELAY_KEYS_DIR"
-chmod 0444 "$RELAY_KEYS_DIR"/*
-docker compose up --build -d
-docker compose wait caller
-docker compose logs square sum caller
-docker compose exec redis redis-cli SMEMBERS asynq:queues
-docker compose exec -T mysql bash -s < ../../scripts/check-distributed.sh
-```
-
-Expect three queues. The last command checks that each service sees the
-same run ID in its own journal and cannot read the other two journals.
-Run the caller again without restarting either worker service.
-
-```sh
-docker compose run --rm --no-deps caller
-```
-
-To see a single replica handle both numbers, scale down `square` and repeat.
-
-```sh
-docker compose up -d --no-deps --scale square=1 square
-docker compose run --rm --no-deps caller
-docker compose logs square
-```
-
-Remove the demo containers and their data when finished.
-
-```sh
-docker compose down --volumes --rmi local
-rm "${RELAY_KEYS_DIR:?}/caller.key" "$RELAY_KEYS_DIR/square.key" "$RELAY_KEYS_DIR/sum.key" "$RELAY_KEYS_DIR/trusted.json"
-rmdir "$RELAY_KEYS_DIR"
-unset RELAY_KEYS_DIR
-```
-
-The named volumes hold the journals and database credentials across restarts.
-`--volumes` deletes them and resets the example.
+[Compose](compose.yaml) runs one Redis broker and one MySQL instance.
+Each service has its own schema, user, queue and signing identity.
+Replicas of the same service share those resources. The
+[launcher](../../scripts/quickstart-distributed.sh) generates temporary
+Ed25519 keys before Compose starts. Each instance mounts its service's
+private key and the public keyring read-only. [MySQL](init.sh) provisions
+only schemas, tables and database credentials.

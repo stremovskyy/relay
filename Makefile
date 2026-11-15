@@ -1,4 +1,4 @@
-.PHONY: test integration check check-core check-security check-consumer examples quickstart quickstart-distributed external external-compile bootstrap-external release-check package
+.PHONY: test integration check check-core check-security check-consumer examples quickstart quickstart-distributed check-distributed external external-compile bootstrap-external release-check package
 test:
 	go test ./...
 integration:
@@ -14,6 +14,8 @@ examples quickstart:
 	@go run ./examples/quickstart
 quickstart-distributed:
 	@./scripts/quickstart-distributed.sh
+check-distributed:
+	@./scripts/quickstart-distributed.sh --check
 bootstrap-external:
 	./scripts/bootstrap-external.sh
 external-compile:

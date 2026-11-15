@@ -107,18 +107,24 @@ Run the same calculation with Docker Compose from the repository root.
 make quickstart-distributed
 ```
 
-A `caller` submits `[5, 12]` and waits for `169`. Two `square` replicas
-share a queue and a single `sum` worker adds the squares. The three
-programs share [operation contracts](examples/distributed/contracts/math.go).
-Only the [caller](examples/distributed/caller/main.go) defines the workflow.
-The providers return results to the caller, which decides what to run next.
-Each service has its own MySQL schema, user and signing key. The services
-exchange messages through Redis using Asynq. The caller waits for the
-result in its own journal. The command removes the containers and demo
-data on exit.
+Keep the stack running. In a second terminal, submit a calculation to
+caller A. Use the returned ID to check progress and read the result on B.
 
-See the [distributed example](examples/distributed/README.md) for the Go code,
-sample output and commands to inspect the running services.
+```sh
+curl -i http://127.0.0.1:8081/runs -H 'Idempotency-Key: example-1' \
+  -H 'Content-Type: application/json' -d '[5,12]'
+curl http://127.0.0.1:8082/runs/RUN_ID
+```
+
+Both [caller replicas](examples/distributed/caller/main.go) share the
+workflow journal. Repeating the request with the same key and numbers
+returns the same ID. Two square workers and one sum worker execute the
+[operations](examples/distributed/contracts/math.go) through Redis. The
+result is `169`. Press Ctrl+C to remove the demo and its data.
+
+Run `make check-distributed` to kill A mid-run and check recovery on B.
+See the [distributed example](examples/distributed/README.md) for the
+HTTP responses and service setup.
 
 ## Use Relay in a service
 
