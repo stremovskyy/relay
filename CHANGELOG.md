@@ -14,6 +14,9 @@
 
 ### Examples
 
+- `make genesis` runs a 3D galaxy simulation. The local dashboard can
+  scale callers and gravity workers independently. `make check-genesis`
+  tests recovery and verifies that scaling preserves trajectories.
 - `make quickstart-distributed` starts two HTTP callers, two square workers
   and a sum worker. Submit a calculation with an idempotency key and read
   its result by run ID from either caller. `make check-distributed` tests

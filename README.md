@@ -126,6 +126,20 @@ Run `make check-distributed` to kill A mid-run and check recovery on B.
 See the [distributed example](examples/distributed/README.md) for the
 HTTP responses and service setup.
 
+## Genesis
+
+[Genesis](examples/distributed/genesis/README.md) is an interactive simulation
+of two galaxies. Scale the gravity workers and caller replicas while it
+runs. Each step combines parallel blocks with an atomic MySQL checkpoint.
+
+```sh
+make genesis
+```
+
+Open [the local dashboard](http://127.0.0.1:8090) and press **Run simulation**.
+Use **Worker** colors to see how Redis and Relay distribute the blocks.
+The demo requires Docker Compose, Make, Bash and Python 3.9+.
+
 ## Use Relay in a service
 
 To use a local checkout in another Go module, adjust the path below and

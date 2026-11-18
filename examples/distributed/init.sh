@@ -2,7 +2,8 @@
 (
     set -e
     umask 077
-    for service in caller square sum; do
+    for directory in /demo/*/; do
+        service=$(basename "$directory")
         password=$(openssl rand -hex 24)
         docker_process_sql <<SQL
 CREATE DATABASE \`$service\`;

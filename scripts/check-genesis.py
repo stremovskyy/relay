@@ -1,0 +1,98 @@
+#!/usr/bin/env python3
+"""Exercise the same local control plane as the browser on a fresh stack."""
+import json
+import threading
+import time
+from http.client import HTTPConnection
+
+from genesis import compose, gateway
+
+
+def request(path, data=None, expected=200, origin=None):
+    conn = HTTPConnection(server.authority, timeout=50)
+    try:
+        if data is None:
+            conn.request('GET', path)
+        else:
+            conn.request('POST', path, json.dumps(data), {
+                'Origin': origin or 'http://' + server.authority,
+                'Content-Type': 'application/json',
+            })
+        res = conn.getresponse()
+        raw = res.read()
+        if path == '/api/frame' and res.status == 503:
+            raise ConnectionError('callers not ready')
+        if res.status != expected:
+            raise RuntimeError(f'{path}: {res.status} instead of {expected}: {raw[:120]!r}')
+        if expected == 200:
+            return json.loads(raw) if path.startswith('/api/') else raw
+    finally:
+        conn.close()
+
+
+def wait_for(ready):
+    deadline = time.monotonic() + 45
+    frame = {'step': '?', 'target': '?'}
+    while time.monotonic() < deadline:
+        try:
+            frame = request('/api/frame')
+        except ConnectionError:
+            time.sleep(0.2)
+            continue
+        if ready(frame):
+            return frame
+        time.sleep(0.15)
+    raise RuntimeError(f"timed out at step {frame['step']} of {frame['target']}")
+
+
+def check():
+    for asset in ('/', '/app.js', '/scene.js', '/style.css', '/orbit.svg'):
+        assert request(asset)
+    initial = request('/api/cluster')
+    assert len(initial['caller']) == 1 and len(initial['gravity']) == 2
+    first = wait_for(lambda f: f['step'] == 1)
+    assert len(first['positions']) == 1000 and len(first['workers']) == 8
+    assert set(first['workers']) <= set(initial['gravity'])
+    request('/api/scale', {'role': 'mysql', 'count': 2}, 400)
+    request('/api/scale', {'role': 'gravity', 'count': 0}, 400)
+    request('/api/scale', {'role': 'caller', 'count': 2}, 403, 'http://invalid.example')
+
+    # Interrupt the caller after acceptance, while no provider can complete the step.
+    compose('stop', 'gravity')
+    request('/api/step', {}, 204)
+    pending = wait_for(lambda f: f['started'] > 0)
+    compose('kill', '-s', 'SIGKILL', 'caller')
+    compose('restart', 'redis')
+    compose('start', 'caller', 'gravity')
+    server.cluster.expires = 0
+    recovered = wait_for(lambda f: f['step'] == 2)
+    assert recovered['session'] == pending['session'] and recovered['run'] != first['run']
+    assert recovered['positions'] != first['positions']
+
+    request('/api/run', {}, 204)
+    for role, count in [('gravity', 3), ('caller', 2), ('gravity', 1), ('caller', 1)]:
+        instances = request('/api/scale', {'role': role, 'count': count})
+        assert len(instances[role]) == count
+        now = request('/api/frame')
+        following = wait_for(lambda f: f['step'] > now['step'])
+        assert following['session'] == first['session']
+        print(f"{role} × {count}, reached step {following['step']}", flush=True)
+    request('/api/pause', {}, 204)
+    wait_for(lambda f: not f['started'] and f['step'] >= f['target'])
+
+    request('/api/reset', {'count': 1000, 'block': 32}, 204)
+    repeated = wait_for(lambda f: f['step'] == 1)
+    assert repeated['session'] != first['session']
+    assert len(repeated['workers']) == 32 and repeated['positions'] == first['positions']
+    request('/api/step', {}, 204)
+    assert wait_for(lambda f: f['step'] == 2)['positions'] == recovered['positions']
+    print('Genesis recovered the pending step and reproduced both frames after rescaling.')
+
+
+if __name__ == '__main__':
+    with gateway(0) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            check()
+        finally:
+            server.shutdown()

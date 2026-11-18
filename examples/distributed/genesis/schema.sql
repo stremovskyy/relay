@@ -1,0 +1,8 @@
+CREATE TABLE caller.world (
+    slot TINYINT PRIMARY KEY,
+    session CHAR(32) NOT NULL,
+    step INT UNSIGNED NOT NULL,
+    target INT UNSIGNED NOT NULL,
+    started BIGINT NOT NULL DEFAULT 0,
+    frame MEDIUMBLOB NOT NULL
+) ENGINE=InnoDB;

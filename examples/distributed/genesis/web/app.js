@@ -1,0 +1,202 @@
+import { display, home, magnify, palette, tint } from './scene.js'
+
+const $ = (id) => document.getElementById(id)
+const format = (n) => n.toLocaleString('en-US')
+let current,
+  cluster,
+  coloring = false,
+  busy = false,
+  scaling = false,
+  timer
+const roles = ['caller', 'gravity']
+
+async function api(action, body) {
+  const options = body
+    ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
+    : {}
+  const res = await fetch('/api/' + action, options)
+  if (!res.ok) throw new Error(action + ' failed (' + res.status + ')')
+  return res.status === 204 ? null : res.json()
+}
+
+function notice(text) {
+  clearTimeout(timer)
+  $('notice').textContent = text
+  timer = setTimeout(() => ($('notice').textContent = ''), 3500)
+}
+
+function distribution() {
+  if (!current || !cluster) return
+  const ids = [...new Set([...cluster.gravity, ...(current.workers || [])])]
+  const map = new Map(ids.map((id, i) => [id, palette[i % palette.length]]))
+  tint(coloring ? map : null)
+  $('legend').replaceChildren()
+  $('bar').replaceChildren()
+  const n = current.positions.length
+  for (const [id, color] of map) {
+    let count = 0
+    current.workers?.forEach((owner, i) => {
+      if (owner === id) count += Math.min(n - i * current.block, current.block)
+    })
+    const part = document.createElement('i')
+    part.style.background = color
+    part.style.flex = count
+    if (count) $('bar').append(part)
+    const line = document.createElement('div')
+    line.title = id
+    const dot = document.createElement('i'),
+      value = document.createElement('span')
+    dot.style.background = color
+    value.textContent = format(count) + ' stars'
+    line.append(dot, id.slice(0, 8) + (cluster.gravity.includes(id) ? '' : ' (offline)'), value)
+    $('legend').append(line)
+  }
+}
+function controls() {
+  if (!current) return
+  const active = current.target > current.step
+  $('phase').textContent = active ? 'Running' : current.started ? 'Finishing' : 'Paused'
+  $('phase').parentElement.classList.toggle('live', active)
+  $('toggle')
+    .querySelector('use')
+    .setAttribute('href', active ? '#pause' : '#play')
+  $('toggle').querySelector('span').textContent = active ? 'Pause' : 'Run simulation'
+  $('toggle').disabled = busy
+  $('next').disabled = active || busy || !!current.started
+  $('resetBtn').disabled = $('apply').disabled = busy
+  $('apply').hidden = +$('count').value === current.positions.length && +$('block').value === current.block
+}
+function update(f) {
+  const reset = f.session !== current?.session
+  const changed = reset || f.step !== current.step
+  current = f
+  if (reset) {
+    $('count').value = f.positions.length
+    $('block').value = f.block
+    home()
+  }
+  if (changed) {
+    display(f)
+    $('tick').textContent = 'Step ' + format(f.step)
+    $('stars').textContent = format(f.positions.length) + ' stars'
+    $('duration').textContent = f.ms ? format(f.ms) + ' ms' : '—'
+    $('blocks').textContent = f.workers?.length || '—'
+    $('pairs').textContent = format(f.positions.length * (f.positions.length - 1))
+    $('runID').querySelector('span').textContent = f.run?.slice(0, 10) || '—'
+    $('runID').title = f.run ? 'Copy ' + f.run : 'Waiting for first step'
+    distribution()
+  }
+  controls()
+}
+let generation = 0
+async function poll() {
+  const g = generation
+  try {
+    const f = await api('frame')
+    if (g === generation) update(f)
+    $('status').classList.add('online')
+    $('status').querySelector('span').textContent = 'Cluster online'
+  } catch {
+    $('status').classList.remove('online')
+    $('status').querySelector('span').textContent = 'Reconnecting'
+  }
+  setTimeout(poll, current?.target > current?.step || current?.started ? 85 : 850)
+}
+async function command(action) {
+  if (busy || !current) return
+  generation++
+  busy = true
+  controls()
+  try {
+    await api(action, action === 'reset' ? { count: +$('count').value, block: +$('block').value } : {})
+    update(await api('frame'))
+  } catch (e) {
+    notice(e.message)
+  } finally {
+    generation++
+    busy = false
+    controls()
+  }
+}
+
+function replicas(data) {
+  cluster = data
+  $('nodes').textContent = data.gravity.length + data.caller.length + ' instances'
+  for (const role of roles) {
+    const size = data[role].length
+    const controls = $(role)
+    controls.querySelector('span').textContent = size
+    controls.firstChild.disabled = scaling || size <= 1
+    controls.lastChild.disabled = scaling || size >= 8
+  }
+  distribution()
+}
+async function scale(role, delta) {
+  if (scaling || !cluster) return
+  scaling = true
+  replicas(cluster)
+  notice('Scaling ' + role + '…')
+  try {
+    cluster = await api('scale', { role, count: cluster[role].length + delta })
+    notice(role + ' · ' + cluster[role].length + ' running')
+  } catch (e) {
+    notice(e.message)
+  } finally {
+    scaling = false
+    replicas(cluster)
+  }
+}
+async function discover() {
+  try {
+    const data = await api('cluster')
+    if (!scaling && JSON.stringify(data) !== JSON.stringify(cluster)) replicas(data)
+  } catch {
+    notice('Cluster information unavailable')
+  }
+  setTimeout(discover, 3000)
+}
+for (const role of roles) {
+  const group = $(role)
+  for (const delta of [-1, 1]) {
+    const button = document.createElement('button')
+    button.disabled = true
+    button.setAttribute('aria-label', (delta < 0 ? 'Remove ' : 'Add ') + role + ' instance')
+    button.innerHTML = '<svg><use href="#' + (delta < 0 ? 'minus' : 'plus') + '"/></svg>'
+    button.onclick = () => scale(role, delta)
+    group.append(button)
+    if (delta === -1) group.append(document.createElement('span'))
+  }
+}
+$('toggle').onclick = () => command(current.target > current.step ? 'pause' : 'run')
+$('next').onclick = () => command('step')
+$('resetBtn').onclick = $('apply').onclick = () => command('reset')
+$('count').onchange = $('block').onchange = controls
+$('out').onclick = () => magnify(1 / 1.2)
+$('in').onclick = () => magnify(1.2)
+$('home').onclick = home
+$('help').onclick = () => $('guide').showModal()
+$('runID').onclick = async () => {
+  if (!current?.run) return
+  try {
+    await navigator.clipboard.writeText(current.run)
+    notice('Run ID copied')
+  } catch {
+    notice(current.run)
+  }
+}
+for (const id of ['galaxy', 'worker']) {
+  $(id).onclick = () => {
+    coloring = id === 'worker'
+    $('galaxy').setAttribute('aria-pressed', !coloring)
+    $('worker').setAttribute('aria-pressed', coloring)
+    distribution()
+  }
+}
+document.addEventListener('keydown', (e) => {
+  if (e.code === 'Space' && e.target === document.body && !$('guide').open) {
+    e.preventDefault()
+    $('toggle').click()
+  }
+})
+discover()
+poll()

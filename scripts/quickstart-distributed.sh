@@ -2,33 +2,11 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-root=$PWD
 export COMPOSE_PROJECT_NAME=relay-quickstart-$$
-RELAY_KEYS_DIR=$(mktemp -d)
-export RELAY_KEYS_DIR
-cleanup() {
-  local status=$?
-  cd "$root"
-  docker compose -f examples/distributed/compose.yaml --progress quiet down --volumes --rmi local || status=1
-  rm -f "${RELAY_KEYS_DIR:?}"/{caller.key,square.key,sum.key,trusted.json}
-  rmdir "$RELAY_KEYS_DIR"
-  return "$status"
-}
-trap cleanup EXIT
+demo=examples/distributed
+services=caller,square,sum
+source scripts/compose-demo.sh
 
-# Keep the temporary directory private. Compose mounts only the files
-# selected for each non-root service, even when its UID differs from ours.
-if command -v go >/dev/null; then
-  go run ./cmd/relaykeys -services caller,square,sum -out "$RELAY_KEYS_DIR"
-else
-  image=$(awk 'NR == 1 {print $2}' examples/distributed/Dockerfile)
-  docker run --rm --network none --user "$(id -u):$(id -g)" -e GOCACHE=/tmp/cache \
-    -v "$PWD:/src:ro" -v "$RELAY_KEYS_DIR:/out" -w /src "$image" \
-    go run ./cmd/relaykeys -services caller,square,sum -out /out
-fi
-chmod 0444 "$RELAY_KEYS_DIR"/*
-
-cd examples/distributed
 if [[ ${1:-} == --check ]]; then
   export CALLER_A_PORT=0 CALLER_B_PORT=0
 fi

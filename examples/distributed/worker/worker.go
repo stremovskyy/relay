@@ -37,14 +37,21 @@ func Serve(service *relay.Service) error {
 
 // Open connects one service. The caller registers its workflow after opening the node.
 func Open(service *relay.Service) (*relay.Node, func(), error) {
+	node, _, closeConnections, err := Connect(service, 1, 100*time.Millisecond)
+
+	return node, closeConnections, err
+}
+
+// Connect also exposes the service's database for application checkpoints.
+func Connect(service *relay.Service, slots int, poll time.Duration) (*relay.Node, *sql.DB, func(), error) {
 	dsn, err := os.ReadFile("/run/relay/mysql.dsn")
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 
 	db, err := sql.Open("mysql", string(dsn))
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 
 	redis := asynq.RedisClientOpt{Addr: os.Getenv("REDIS_ADDR")}
@@ -54,24 +61,31 @@ func Open(service *relay.Service) (*relay.Node, func(), error) {
 		db.Close()
 	}
 
-	config, err := configure(service.Name, db, redis, client)
+	config, err := configure(service.Name, db, redis, client, slots, poll)
 	if err != nil {
 		closeConnections()
 
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 
 	node, err := relay.NewNode(config).Service(service).Build()
 	if err != nil {
 		closeConnections()
 
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 
-	return node, closeConnections, nil
+	return node, db, closeConnections, nil
 }
 
-func configure(service string, db *sql.DB, redis asynq.RedisClientOpt, client *asynq.Client) (relay.Config, error) {
+func configure(
+	service string,
+	db *sql.DB,
+	redis asynq.RedisClientOpt,
+	client *asynq.Client,
+	slots int,
+	poll time.Duration,
+) (relay.Config, error) {
 	journal, err := sqlstore.New(db, sqlstore.MySQL)
 	if err != nil {
 		return relay.Config{}, err
@@ -85,8 +99,8 @@ func configure(service string, db *sql.DB, redis asynq.RedisClientOpt, client *a
 
 	server := asynq.NewServer(redis, asynq.Config{
 		Queues:            map[string]int{queue: 1},
-		Concurrency:       1,
-		TaskCheckInterval: 100 * time.Millisecond,
+		Concurrency:       slots,
+		TaskCheckInterval: poll,
 		LogLevel:          asynq.WarnLevel,
 	})
 	transport, err := relayasynq.NewWithServer(client, server, relayasynq.Config{
@@ -103,11 +117,12 @@ func configure(service string, db *sql.DB, redis asynq.RedisClientOpt, client *a
 	}
 
 	return relay.Config{
-		Namespace:   namespace,
-		Store:       journal,
-		Transport:   transport,
-		Auth:        auth,
-		Concurrency: 1,
+		Namespace:    namespace,
+		Store:        journal,
+		Transport:    transport,
+		Auth:         auth,
+		Concurrency:  slots,
+		PollInterval: poll,
 	}, nil
 }
 

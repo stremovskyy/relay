@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Genesis · Relay</title>
+    <link rel="icon" href="/orbit.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/style.css" />
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body>
+    <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+      <defs>
+        <symbol id="book" viewBox="0 0 24 24">
+          <path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14" />
+        </symbol>
+        <symbol id="sliders" viewBox="0 0 24 24">
+          <path d="M3 7h4m6 0h8M3 17h9m6 0h3" />
+          <circle cx="10" cy="7" r="3" />
+          <circle cx="15" cy="17" r="3" />
+        </symbol>
+        <symbol id="cluster" viewBox="0 0 24 24">
+          <rect x="9" y="2" width="6" height="6" rx="1.5" />
+          <path d="M12 8v4m-7 4v-4h14v4" />
+          <rect x="2" y="16" width="6" height="6" rx="1.5" />
+          <rect x="16" y="16" width="6" height="6" rx="1.5" />
+        </symbol>
+        <symbol id="chart" viewBox="0 0 24 24"><path d="M2 12h5l3-9 4 18 3-9h5" /></symbol>
+        <symbol id="plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14" /></symbol>
+        <symbol id="minus" viewBox="0 0 24 24"><path d="M5 12h14" /></symbol>
+        <symbol id="play" viewBox="0 0 24 24"><path fill="currentColor" d="M6 4l13 8-13 8z" /></symbol>
+        <symbol id="pause" viewBox="0 0 24 24"><path stroke-width="4" d="M8 5v14M16 5v14" /></symbol>
+        <symbol id="step" viewBox="0 0 24 24"><path d="M5 5l10 7-10 7zM19 5v14" /></symbol>
+        <symbol id="reset" viewBox="0 0 24 24"><path d="M3 5v6h6m-6 0a9 9 0 1 1 2 7" /></symbol>
+        <symbol id="fit" viewBox="0 0 24 24">
+          <path d="M3 9V4h5m8 0h5v5M3 15v5h5m8 0h5v-5" />
+          <circle cx="12" cy="12" r="3" />
+        </symbol>
+        <symbol id="close" viewBox="0 0 24 24"><path d="M5 5l14 14M5 19L19 5" /></symbol>
+        <symbol id="copy" viewBox="0 0 24 24">
+          <rect x="9" y="9" width="11" height="12" rx="2" />
+          <path d="M14 6V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h1" />
+        </symbol>
+      </defs>
+    </svg>
+    <header>
+      <svg class="brand" viewBox="0 0 40 40" aria-hidden="true">
+        <g transform="rotate(-34 20 20)">
+          <circle cx="20" cy="20" r="13" />
+          <ellipse cx="20" cy="20" rx="20" ry="6.3" />
+          <circle cx="20" cy="20" r="3" fill="currentColor" />
+        </g>
+      </svg>
+      <strong>Genesis</strong><span class="divider"></span><span class="subtitle">N-body simulator</span>
+      <span id="status"><i></i><span>Connecting</span></span>
+      <button id="help">
+        <svg><use href="#book" /></svg>Guide
+      </button>
+    </header>
+    <main>
+      <section class="sky" aria-label="Simulation">
+        <canvas
+          id="space"
+          aria-label="Three-dimensional view of two interacting galaxies. Drag to orbit and scroll to zoom."
+        ></canvas>
+        <div class="top">
+          <div>
+            <h1>Galaxy collision</h1>
+            <div class="clock">
+              <span id="phase">Preparing</span><b>·</b><span id="tick">Step 0</span><b>·</b
+              ><span id="stars">— stars</span>
+            </div>
+          </div>
+          <div class="colors" aria-label="Star colors">
+            <span>Color by</span>
+            <div class="switch">
+              <button id="galaxy" aria-pressed="true">Galaxy</button
+              ><button id="worker" aria-pressed="false">Worker</button>
+            </div>
+          </div>
+        </div>
+        <div class="bottom">
+          <p id="notice" role="status"></p>
+          <div class="controls">
+            <button id="resetBtn" title="Reset simulation" aria-label="Reset simulation">
+              <svg><use href="#reset" /></svg>
+            </button>
+            <button class="primary" id="toggle" disabled>
+              <svg><use href="#play" /></svg><span>Run simulation</span>
+            </button>
+            <button id="next" title="Advance one step" aria-label="Advance one step">
+              <svg><use href="#step" /></svg>
+            </button>
+            <span class="divider"></span>
+            <button id="out" aria-label="Zoom out">
+              <svg><use href="#minus" /></svg>
+            </button>
+            <span id="zoom">100%</span>
+            <button id="in" aria-label="Zoom in">
+              <svg><use href="#plus" /></svg>
+            </button>
+            <button id="home" title="Reset camera" aria-label="Reset camera">
+              <svg><use href="#fit" /></svg>
+            </button>
+          </div>
+          <small>Drag to orbit &nbsp; · &nbsp; Scroll to zoom &nbsp; · &nbsp; Space to play or pause</small>
+        </div>
+      </section>
+      <aside>
+        <section>
+          <h2>
+            <svg><use href="#sliders" /></svg>Parameters
+          </h2>
+          <label
+            >Stars<select id="count">
+              <option value="256">256</option>
+              <option value="1000" selected>1,000</option>
+              <option value="2048">2,048</option>
+              <option value="4096">4,096</option>
+            </select></label
+          >
+          <label
+            >Stars per block<select id="block">
+              <option>16</option>
+              <option>32</option>
+              <option>64</option>
+              <option selected>128</option>
+              <option>256</option>
+              <option>512</option>
+            </select></label
+          >
+          <button class="primary" id="apply" hidden>Apply and reset</button>
+        </section>
+        <section>
+          <h2>
+            <svg><use href="#cluster" /></svg>Cluster<span id="nodes"></span>
+          </h2>
+          <div class="row">
+            Caller
+            <div class="stepper" id="caller"></div>
+          </div>
+          <div class="row">
+            Gravity
+            <div class="stepper" id="gravity"></div>
+          </div>
+          <h3>Work distribution</h3>
+          <div id="bar"></div>
+          <div id="legend"></div>
+        </section>
+        <section>
+          <h2>
+            <svg><use href="#chart" /></svg>Last step
+          </h2>
+          <dl>
+            <dt>Duration</dt>
+            <dd id="duration">—</dd>
+            <dt>Blocks</dt>
+            <dd id="blocks">—</dd>
+            <dt>Interactions</dt>
+            <dd id="pairs">—</dd>
+            <dt>Run ID</dt>
+            <dd>
+              <button id="runID" title="Copy full run ID">
+                <span>—</span><svg><use href="#copy" /></svg>
+              </button>
+            </dd>
+          </dl>
+        </section>
+        <footer>Powered by <strong>Relay</strong><span>Redis &nbsp;·&nbsp; MySQL</span></footer>
+      </aside>
+    </main>
+    <dialog id="guide">
+      <form method="dialog">
+        <button aria-label="Close guide">
+          <svg><use href="#close" /></svg>
+        </button>
+      </form>
+      <h2>Exploring Genesis</h2>
+      <p>
+        Each dot represents a body. Two rotating disks orbit massive cores. Drag to change your view. The
+        diffuse light and background stars are decorative.
+      </p>
+      <h3>Watch a step</h3>
+      <p>
+        Each step is one Relay run. Gravity workers compute a block of stars against the same frozen
+        positions. The caller combines every block and commits the next frame to MySQL. A play cycle
+        advances up to 300 steps. Pause lets the current step finish.
+      </p>
+      <h3>Scale while running</h3>
+      <p>
+        Switch to Worker colors to see which container computed each star. Change the replica counts without
+        restarting. More workers can help with large frames, but small blocks cost more to coordinate.
+        Callers share one timeline.
+      </p>
+      <p>
+        Reset starts a new timeline with the same seed. This is an illustrative gravity model in simulation
+        units.
+      </p>
+    </dialog>
+  </body>
+</html>

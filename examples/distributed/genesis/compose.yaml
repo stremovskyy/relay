@@ -1,0 +1,85 @@
+x-build: &build
+  context: ../../..
+  dockerfile: examples/distributed/Dockerfile
+
+x-node: &node
+  environment:
+    REDIS_ADDR: redis:6379
+    RELAY_NAMESPACE: genesis
+  depends_on:
+    mysql:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+
+services:
+  mysql:
+    build:
+      <<: *build
+      target: genesis-db
+    environment:
+      MYSQL_ROOT_HOST: localhost
+      MYSQL_RANDOM_ROOT_PASSWORD: "yes"
+      MYSQL_INITDB_SKIP_TZINFO: "yes"
+    volumes:
+      - data:/var/lib/mysql
+      - caller:/demo/caller
+      - gravity:/demo/gravity
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "--silent"]
+      interval: 1s
+      timeout: 3s
+      retries: 60
+
+  redis:
+    extends:
+      file: ../compose.yaml
+      service: redis
+
+  caller:
+    <<: *node
+    build:
+      <<: *build
+      args:
+        PACKAGE: genesis/caller
+    volumes:
+      - caller:/run/relay:ro
+    secrets:
+      - source: caller-key
+        target: private.key
+      - trusted.json
+    networks: [default, api]
+    ports:
+      - "127.0.0.1::8080"
+
+  gravity:
+    <<: *node
+    build:
+      <<: *build
+      args:
+        PACKAGE: genesis/gravity
+    scale: 2
+    volumes:
+      - gravity:/run/relay:ro
+    secrets:
+      - source: gravity-key
+        target: private.key
+      - trusted.json
+
+volumes:
+  data:
+  caller:
+  gravity:
+
+networks:
+  api:
+  default:
+    internal: true
+
+secrets:
+  caller-key:
+    file: ${RELAY_KEYS_DIR:-.relay-keys}/caller.key
+  gravity-key:
+    file: ${RELAY_KEYS_DIR:-.relay-keys}/gravity.key
+  trusted.json:
+    file: ${RELAY_KEYS_DIR:-.relay-keys}/trusted.json
