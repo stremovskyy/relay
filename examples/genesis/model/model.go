@@ -58,35 +58,6 @@ func Galaxies(count int) []Body {
 	return bodies
 }
 
-// Forces computes accelerations for a disjoint range of targets against the
-// same frozen sources. Each target sums in index order, independent of scheduling.
-func Forces(bodies []Body, start, end int) []Vec {
-	out := make([]Vec, end-start)
-
-	for i := start; i < end; i++ {
-		p := bodies[i].Position
-		var a Vec
-
-		for j := range bodies {
-			if i == j {
-				continue
-			}
-
-			b := &bodies[j]
-			x, y, z := b.Position[0]-p[0], b.Position[1]-p[1], b.Position[2]-p[2]
-			r2 := x*x + y*y + z*z + Softening*Softening
-			scale := b.Mass / (r2 * math.Sqrt(r2))
-			a[0] += x * scale
-			a[1] += y * scale
-			a[2] += z * scale
-		}
-
-		out[i-start] = a
-	}
-
-	return out
-}
-
 // Advance uses leapfrog integration. After the first half kick, velocities
 // are staggered by half a time step relative to positions.
 func Advance(bodies []Body, acceleration []Vec, first bool) {

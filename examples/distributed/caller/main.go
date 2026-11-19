@@ -12,7 +12,7 @@ import (
 
 	"github.com/stremovskyy/relay"
 	"github.com/stremovskyy/relay/examples/distributed/contracts"
-	"github.com/stremovskyy/relay/examples/distributed/worker"
+	"github.com/stremovskyy/relay/examples/infra/worker"
 )
 
 func main() {

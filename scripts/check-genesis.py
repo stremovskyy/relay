@@ -49,20 +49,25 @@ def check():
     for asset in ('/', '/app.js', '/scene.js', '/style.css', '/orbit.svg'):
         assert request(asset)
     initial = request('/api/cluster')
-    assert len(initial['caller']) == 1 and len(initial['gravity']) == 2
+    assert len(initial['caller']) == len(initial['tree']) == 1 and len(initial['gravity']) == 2
     first = wait_for(lambda f: f['step'] == 1)
     assert len(first['positions']) == 1000 and len(first['workers']) == 8
+    assert first['nodes'] > 1 and 0 < first['interactions'] < 1000 * 999
     assert set(first['workers']) <= set(initial['gravity'])
     request('/api/scale', {'role': 'mysql', 'count': 2}, 400)
     request('/api/scale', {'role': 'gravity', 'count': 0}, 400)
     request('/api/scale', {'role': 'caller', 'count': 2}, 403, 'http://invalid.example')
 
-    # Interrupt the caller after acceptance, while no provider can complete the step.
+    # Wait until BuildTree is committed and at least one gravity job is
+    # queued. Restarting Redis now loses a tree that Relay will not replay.
     compose('stop', 'gravity')
     request('/api/step', {}, 204)
-    pending = wait_for(lambda f: f['started'] > 0)
+    queue = 'asynq:{relay.7.genesis.gravity}:pending'
+    pending = wait_for(lambda f: f['started'] > 0 and
+                       int(compose('exec', '-T', 'redis', 'redis-cli', 'LLEN', queue)) > 0)
     compose('kill', '-s', 'SIGKILL', 'caller')
     compose('restart', 'redis')
+    assert compose('exec', '-T', 'redis', 'redis-cli', '--scan', '--pattern', 'genesis:tree:*') == ''
     compose('start', 'caller', 'gravity')
     server.cluster.expires = 0
     recovered = wait_for(lambda f: f['step'] == 2)
@@ -70,7 +75,7 @@ def check():
     assert recovered['positions'] != first['positions']
 
     request('/api/run', {}, 204)
-    for role, count in [('gravity', 3), ('caller', 2), ('gravity', 1), ('caller', 1)]:
+    for role, count in [('tree', 2), ('gravity', 3), ('caller', 2), ('tree', 1), ('gravity', 1), ('caller', 1)]:
         instances = request('/api/scale', {'role': role, 'count': count})
         assert len(instances[role]) == count
         now = request('/api/frame')
@@ -82,6 +87,7 @@ def check():
 
     request('/api/reset', {'count': 1000, 'block': 32}, 204)
     repeated = wait_for(lambda f: f['step'] == 1)
+    assert repeated['interactions'] == first['interactions'] and repeated['nodes'] == first['nodes']
     assert repeated['session'] != first['session']
     assert len(repeated['workers']) == 32 and repeated['positions'] == first['positions']
     request('/api/step', {}, 204)

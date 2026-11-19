@@ -10,7 +10,7 @@ from http.client import HTTPConnection, HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-ROLES = ('caller', 'gravity')
+ROLES = ('caller', 'tree', 'gravity')
 ASSETS = {'/': 'index.html', '/app.js': 'app.js', '/scene.js': 'scene.js',
           '/style.css': 'style.css', '/orbit.svg': 'orbit.svg'}
 
@@ -44,7 +44,7 @@ class Cluster:
 
     def scale(self, role, count):
         if role not in ROLES or type(count) is not int or not 1 <= count <= 8:
-            raise ValueError('expected caller or gravity and 1–8 replicas')
+            raise ValueError('expected caller, tree or gravity and 1–8 replicas')
         with self.scaling:
             compose('scale', '--no-deps', f'{role}={count}')
             self.expires = 0

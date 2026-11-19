@@ -22,10 +22,15 @@ import (
 
 // Serve runs a single service until the process receives a shutdown signal.
 func Serve(service *relay.Service) error {
+	return ServeWith(service, 1, 100*time.Millisecond)
+}
+
+// ServeWith configures worker concurrency and queue polling.
+func ServeWith(service *relay.Service, slots int, poll time.Duration) error {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 
-	node, closeConnections, err := Open(service)
+	node, _, closeConnections, err := Connect(service, slots, poll)
 	if err != nil {
 		return err
 	}

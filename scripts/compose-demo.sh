@@ -19,7 +19,7 @@ trap cleanup EXIT
 if command -v go >/dev/null; then
   go run ./cmd/relaykeys -services "$services" -out "$RELAY_KEYS_DIR"
 else
-  image=$(awk 'NR == 1 {print $2}' examples/distributed/Dockerfile)
+  image=$(awk 'NR == 1 {print $2}' examples/infra/Dockerfile)
   docker run --rm --network none --user "$(id -u):$(id -g)" -e GOCACHE=/tmp/cache \
     -v "$PWD:/src:ro" -v "$RELAY_KEYS_DIR:/out" -w /src "$image" \
     go run ./cmd/relaykeys -services "$services" -out /out

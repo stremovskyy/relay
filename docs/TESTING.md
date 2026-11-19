@@ -12,7 +12,7 @@ Start in the repository root. Use the smallest check that covers your change.
 | `make quickstart` | [Sum of squares](../examples/quickstart/main.go) in one process | Go 1.23+ and Make |
 | `make quickstart-distributed` | [Two HTTP callers, two square workers and a sum worker](../examples/distributed/README.md) with Redis and MySQL | Docker Compose and Make |
 | `make check-distributed` | Caller failover, HTTP idempotency and schema isolation on a disposable stack | Docker Compose, Make and Python 3.9+ |
-| `make genesis` | [Interactive 3D simulation](../examples/distributed/genesis/README.md) with independently scalable callers and gravity workers | Docker Compose, Bash, Make and Python 3.9+ |
+| `make genesis` | [Interactive 3D simulation](../examples/genesis/README.md) with independently scalable callers and gravity workers | Docker Compose, Bash, Make and Python 3.9+ |
 | `make check-genesis` | Restart during a step, change replica counts and compare trajectories | Same as Genesis |
 | `make external` | Integration tests with the race detector, rejecting skipped backend tests | [Four disposable services](#external-modules) |
 

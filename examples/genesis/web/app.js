@@ -8,7 +8,7 @@ let current,
   busy = false,
   scaling = false,
   timer
-const roles = ['caller', 'gravity']
+const roles = ['caller', 'tree', 'gravity']
 
 async function api(action, body) {
   const options = body
@@ -81,7 +81,10 @@ function update(f) {
     $('stars').textContent = format(f.positions.length) + ' stars'
     $('duration').textContent = f.ms ? format(f.ms) + ' ms' : '—'
     $('blocks').textContent = f.workers?.length || '—'
-    $('pairs').textContent = format(f.positions.length * (f.positions.length - 1))
+    $('cells').textContent = f.nodes ? format(f.nodes) : '—'
+    $('terms').textContent = f.interactions ? format(f.interactions) : '—'
+    const pairs = f.positions.length * (f.positions.length - 1)
+    $('terms').title = 'Direct sum: ' + format(pairs) + ' · Barnes–Hut θ = ' + f.theta
     $('runID').querySelector('span').textContent = f.run?.slice(0, 10) || '—'
     $('runID').title = f.run ? 'Copy ' + f.run : 'Waiting for first step'
     distribution()
@@ -121,7 +124,7 @@ async function command(action) {
 
 function replicas(data) {
   cluster = data
-  $('nodes').textContent = data.gravity.length + data.caller.length + ' instances'
+  $('nodes').textContent = roles.reduce((sum, role) => sum + data[role].length, 0) + ' instances'
   for (const role of roles) {
     const size = data[role].length
     const controls = $(role)

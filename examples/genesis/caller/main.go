@@ -14,9 +14,9 @@ import (
 
 	"github.com/redis/go-redis/v9"
 	"github.com/stremovskyy/relay"
-	"github.com/stremovskyy/relay/examples/distributed/genesis"
-	"github.com/stremovskyy/relay/examples/distributed/genesis/model"
-	"github.com/stremovskyy/relay/examples/distributed/worker"
+	"github.com/stremovskyy/relay/examples/genesis"
+	"github.com/stremovskyy/relay/examples/genesis/model"
+	"github.com/stremovskyy/relay/examples/infra/worker"
 )
 
 func main() {
@@ -31,7 +31,8 @@ func serve() error {
 
 	service := relay.NewService("caller")
 	save := relay.NewOperation[[]genesis.Result, int](service, "commit").BindAtomic(commit)
-	step := relay.Pipe[[]genesis.Block, int]("gravity-step").
+	step := relay.Pipe[genesis.Snapshot, int]("gravity-step").
+		Then(genesis.BuildTree).
 		Each(genesis.Compute).
 		Then(save).
 		MustBuild()
@@ -48,6 +49,12 @@ func serve() error {
 		return err
 	}
 
+	restore, err := relay.Register(node, relay.Pipe[genesis.Snapshot, []genesis.Block]("restore-tree").
+		Then(genesis.BuildTree).MustBuild())
+	if err != nil {
+		return err
+	}
+
 	if err = reset(ctx, db, 1000, 128, true); err != nil {
 		return err
 	}
@@ -55,7 +62,7 @@ func serve() error {
 	cache := redis.NewClient(&redis.Options{Addr: os.Getenv("REDIS_ADDR")})
 	defer cache.Close()
 
-	c := controller{db: db, cache: cache, flow: flow.ForTenant("demo")}
+	c := controller{db: db, cache: cache, flow: flow.ForTenant("demo"), restore: restore.ForTenant("demo")}
 	server := &http.Server{
 		Addr:         ":8080",
 		Handler:      c.routes(),
@@ -118,6 +125,7 @@ func (c controller) routes() http.Handler {
 		json.NewEncoder(w).Encode(map[string]any{
 			"session": state.Session, "step": state.Step, "target": state.Target, "started": state.Started,
 			"positions": points, "workers": state.Workers, "caller": state.Caller, "block": state.BlockSize,
+			"nodes": state.Nodes, "interactions": state.Interactions, "theta": model.Theta,
 			"run": state.Run, "ms": state.Millis, "dt": model.DT,
 		})
 	})

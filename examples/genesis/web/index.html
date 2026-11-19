@@ -51,7 +51,7 @@
           <circle cx="20" cy="20" r="3" fill="currentColor" />
         </g>
       </svg>
-      <strong>Genesis</strong><span class="divider"></span><span class="subtitle">N-body simulator</span>
+      <strong>Genesis</strong><span class="divider"></span><span class="subtitle">Barnes–Hut simulator</span>
       <span id="status"><i></i><span>Connecting</span></span>
       <button id="help">
         <svg><use href="#book" /></svg>Guide
@@ -140,6 +140,10 @@
             <div class="stepper" id="caller"></div>
           </div>
           <div class="row">
+            Tree
+            <div class="stepper" id="tree"></div>
+          </div>
+          <div class="row">
             Gravity
             <div class="stepper" id="gravity"></div>
           </div>
@@ -156,8 +160,10 @@
             <dd id="duration">—</dd>
             <dt>Blocks</dt>
             <dd id="blocks">—</dd>
-            <dt>Interactions</dt>
-            <dd id="pairs">—</dd>
+            <dt>Tree nodes</dt>
+            <dd id="cells">—</dd>
+            <dt>Force terms</dt>
+            <dd id="terms">—</dd>
             <dt>Run ID</dt>
             <dd>
               <button id="runID" title="Copy full run ID">
@@ -182,15 +188,19 @@
       </p>
       <h3>Watch a step</h3>
       <p>
-        Each step is one Relay run. Gravity workers compute a block of stars against the same frozen
-        positions. The caller combines every block and commits the next frame to MySQL. A play cycle
+        A tree worker divides space into eight smaller cubes at a time. Gravity workers reuse this
+        octree across all blocks. Each force term represents a nearby star or a distant group treated as
+        one mass. Hover over the count to compare it with direct summation.
+      </p>
+      <p>
+        The caller combines every block and commits the next frame to MySQL. A play cycle
         advances up to 300 steps. Pause lets the current step finish.
       </p>
       <h3>Scale while running</h3>
       <p>
         Switch to Worker colors to see which container computed each star. Change the replica counts without
         restarting. More workers can help with large frames, but small blocks cost more to coordinate.
-        Callers share one timeline.
+        Callers share one timeline. One tree worker builds each frame. Extra replicas can take over later steps.
       </p>
       <p>
         Reset starts a new timeline with the same seed. This is an illustrative gravity model in simulation

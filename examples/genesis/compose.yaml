@@ -1,6 +1,6 @@
 x-build: &build
-  context: ../../..
-  dockerfile: examples/distributed/Dockerfile
+  context: ../..
+  dockerfile: examples/infra/Dockerfile
 
 x-node: &node
   environment:
@@ -16,7 +16,9 @@ services:
   mysql:
     build:
       <<: *build
-      target: genesis-db
+      target: database
+      args:
+        SERVICES: caller tree gravity
     environment:
       MYSQL_ROOT_HOST: localhost
       MYSQL_RANDOM_ROOT_PASSWORD: "yes"
@@ -24,7 +26,9 @@ services:
     volumes:
       - data:/var/lib/mysql
       - caller:/demo/caller
+      - tree:/demo/tree
       - gravity:/demo/gravity
+      - ./schema.sql:/docker-entrypoint-initdb.d/world.sql:ro
     healthcheck:
       test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "--silent"]
       interval: 1s
@@ -33,7 +37,7 @@ services:
 
   redis:
     extends:
-      file: ../compose.yaml
+      file: ../infra/compose.yaml
       service: redis
 
   caller:
@@ -41,7 +45,8 @@ services:
     build:
       <<: *build
       args:
-        PACKAGE: genesis/caller
+        EXAMPLE: genesis
+        PACKAGE: caller
     volumes:
       - caller:/run/relay:ro
     secrets:
@@ -52,12 +57,27 @@ services:
     ports:
       - "127.0.0.1::8080"
 
+  tree:
+    <<: *node
+    build:
+      <<: *build
+      args:
+        EXAMPLE: genesis
+        PACKAGE: tree
+    volumes:
+      - tree:/run/relay:ro
+    secrets:
+      - source: tree-key
+        target: private.key
+      - trusted.json
+
   gravity:
     <<: *node
     build:
       <<: *build
       args:
-        PACKAGE: genesis/gravity
+        EXAMPLE: genesis
+        PACKAGE: gravity
     scale: 2
     volumes:
       - gravity:/run/relay:ro
@@ -69,6 +89,7 @@ services:
 volumes:
   data:
   caller:
+  tree:
   gravity:
 
 networks:
@@ -79,6 +100,8 @@ networks:
 secrets:
   caller-key:
     file: ${RELAY_KEYS_DIR:-.relay-keys}/caller.key
+  tree-key:
+    file: ${RELAY_KEYS_DIR:-.relay-keys}/tree.key
   gravity-key:
     file: ${RELAY_KEYS_DIR:-.relay-keys}/gravity.key
   trusted.json:

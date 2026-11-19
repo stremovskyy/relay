@@ -2,7 +2,7 @@ name: relay-distributed
 
 x-build: &build
   context: ../..
-  dockerfile: examples/distributed/Dockerfile
+  dockerfile: examples/infra/Dockerfile
 
 x-node: &node
   environment:
@@ -19,6 +19,7 @@ x-caller: &caller
   build:
     <<: *build
     args:
+      EXAMPLE: distributed
       PACKAGE: caller
   volumes:
     - caller:/run/relay:ro
@@ -33,6 +34,8 @@ services:
     build:
       <<: *build
       target: database
+      args:
+        SERVICES: caller square sum
     environment:
       MYSQL_ROOT_HOST: localhost
       MYSQL_RANDOM_ROOT_PASSWORD: "yes"
@@ -49,19 +52,16 @@ services:
       retries: 60
 
   redis:
-    image: redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
-    command: ["redis-server", "--save", "", "--appendonly", "no"]
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 1s
-      timeout: 3s
-      retries: 30
+    extends:
+      file: ../infra/compose.yaml
+      service: redis
 
   square:
     <<: *node
     build:
       <<: *build
       args:
+        EXAMPLE: distributed
         PACKAGE: square
     volumes:
       - square:/run/relay:ro
@@ -76,6 +76,7 @@ services:
     build:
       <<: *build
       args:
+        EXAMPLE: distributed
         PACKAGE: sum
     volumes:
       - sum:/run/relay:ro

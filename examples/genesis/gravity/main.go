@@ -4,16 +4,14 @@ import (
 	"context"
 	"log"
 	"os"
-	"os/signal"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/redis/go-redis/v9"
 	"github.com/stremovskyy/relay"
-	"github.com/stremovskyy/relay/examples/distributed/genesis"
-	"github.com/stremovskyy/relay/examples/distributed/genesis/model"
-	"github.com/stremovskyy/relay/examples/distributed/worker"
+	"github.com/stremovskyy/relay/examples/genesis"
+	"github.com/stremovskyy/relay/examples/genesis/model"
+	"github.com/stremovskyy/relay/examples/infra/worker"
 )
 
 func main() {
@@ -35,17 +33,7 @@ func serve() error {
 	service := relay.NewService(genesis.Gravity)
 	genesis.Compute.On(service).Bind(local.compute)
 
-	node, _, closeConnections, err := worker.Connect(service, 2, 12*time.Millisecond)
-	if err != nil {
-		return err
-	}
-
-	defer closeConnections()
-
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-
-	return node.Serve(ctx)
+	return worker.ServeWith(service, 2, 12*time.Millisecond)
 }
 
 type solver struct {
@@ -53,35 +41,36 @@ type solver struct {
 	cache  *redis.Client
 	mu     sync.Mutex
 	digest string
-	bodies []model.Body
+	tree   *model.Tree
 }
 
 // A replica only needs one download for all its blocks of the same frame.
-func (s *solver) snapshot(ctx context.Context, digest string) ([]model.Body, error) {
+func (s *solver) snapshot(ctx context.Context, ref genesis.TreeRef) (*model.Tree, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if s.digest != digest {
-		bodies, err := genesis.Load(ctx, s.cache, digest)
+	if s.tree == nil || s.digest != ref.Digest {
+		tree, err := genesis.LoadTree(ctx, s.cache, ref)
 		if err != nil {
 			return nil, err
 		}
 
-		s.digest, s.bodies = digest, bodies
+		s.digest, s.tree = ref.Digest, tree
 	}
 
-	return s.bodies, nil
+	return s.tree, nil
 }
 
 func (s *solver) compute(call relay.Call, b genesis.Block) (genesis.Result, error) {
-	bodies, err := s.snapshot(call.Context(), b.Digest)
+	tree, err := s.snapshot(call.Context(), b.Tree)
 	if err != nil {
 		return genesis.Result{}, err
 	}
 
-	if b.Start < 0 || b.End <= b.Start || b.End > len(bodies) {
+	if b.Start < 0 || b.End <= b.Start || b.End > len(tree.Points) {
 		return genesis.Result{}, relay.Reject("invalid_block")
 	}
 
-	return genesis.Result{Block: b, Worker: s.name, Acceleration: model.Forces(bodies, b.Start, b.End)}, nil
+	a, terms := tree.Forces(b.Start, b.End, model.Theta)
+	return genesis.NewResult(b, s.name, a, terms)
 }

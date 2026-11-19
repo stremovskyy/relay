@@ -128,7 +128,7 @@ HTTP responses and service setup.
 
 ## Genesis
 
-[Genesis](examples/distributed/genesis/README.md) is an interactive simulation
+[Genesis](examples/genesis/README.md) is an interactive simulation
 of two galaxies. Scale the gravity workers and caller replicas while it
 runs. Each step combines parallel blocks with an atomic MySQL checkpoint.
 

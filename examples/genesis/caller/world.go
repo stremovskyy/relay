@@ -13,8 +13,8 @@ import (
 
 	"github.com/redis/go-redis/v9"
 	"github.com/stremovskyy/relay"
-	"github.com/stremovskyy/relay/examples/distributed/genesis"
-	"github.com/stremovskyy/relay/examples/distributed/genesis/model"
+	"github.com/stremovskyy/relay/examples/genesis"
+	"github.com/stremovskyy/relay/examples/genesis/model"
 )
 
 // The caller replicas share one active world. Each step is a separate
@@ -28,12 +28,13 @@ type world struct {
 }
 
 type frame struct {
-	Bodies    []model.Body
-	BlockSize int
-	Workers   []string
-	Run       string
-	Caller    string
-	Millis    int64
+	Bodies              []model.Body
+	BlockSize           int
+	Workers             []string
+	Run                 string
+	Caller              string
+	Millis              int64
+	Nodes, Interactions int
 }
 
 func reset(ctx context.Context, db *sql.DB, count, block int, initial bool) error {
@@ -74,23 +75,8 @@ func readWorld(row *sql.Row) (world, error) {
 
 const selectWorld = "SELECT session,step,target,started,frame FROM world WHERE slot=1"
 
-func (w world) blocks(digest string) []genesis.Block {
-	var jobs []genesis.Block
-
-	for i := 0; i < len(w.Bodies); i += w.BlockSize {
-		jobs = append(
-			jobs,
-			genesis.Block{
-				Session: w.Session,
-				Step:    w.Step,
-				Digest:  digest,
-				Start:   i,
-				End:     min(i+w.BlockSize, len(w.Bodies)),
-			},
-		)
-	}
-
-	return jobs
+func (w world) snapshot(digest string) genesis.Snapshot {
+	return genesis.Snapshot{Session: w.Session, Step: w.Step, Digest: digest, BlockSize: w.BlockSize}
 }
 
 func (w *world) apply(parts []genesis.Result) error {
@@ -98,27 +84,33 @@ func (w *world) apply(parts []genesis.Result) error {
 		return relay.Reject("empty_frame")
 	}
 
-	jobs := w.blocks(parts[0].Block.Digest)
+	tree := parts[0].Block.Tree
+	if tree.Stars != len(w.Bodies) || tree.Nodes < 1 {
+		return relay.Reject("unexpected_tree")
+	}
+	jobs := w.snapshot(tree.Frame).Blocks(tree)
 
 	if len(jobs) != len(parts) {
 		return relay.Reject("incomplete_frame")
 	}
 
+	acceleration := make([]model.Vec, len(w.Bodies))
+	workers := make([]string, len(parts))
+	terms := 0
 	for i, part := range parts {
 		job := jobs[i]
-
-		if part.Block != job || len(part.Acceleration) != job.End-job.Start {
+		if part.Block != job {
 			return relay.Reject("unexpected_block")
 		}
+		if err := part.Decode(acceleration[job.Start:job.End]); err != nil {
+			return err
+		}
+		workers[i] = part.Worker
+		terms += part.Interactions
 	}
 
-	w.Workers = make([]string, len(parts))
-
-	for i, part := range parts {
-		job := jobs[i]
-		model.Advance(w.Bodies[job.Start:job.End], part.Acceleration, w.Step == 0)
-		w.Workers[i] = part.Worker
-	}
+	model.Advance(w.Bodies, acceleration, w.Step == 0)
+	w.Workers, w.Nodes, w.Interactions = workers, tree.Nodes, terms
 
 	return nil
 }
@@ -167,9 +159,10 @@ func commit(tx relay.Transaction, parts []genesis.Result) (int, error) {
 }
 
 type controller struct {
-	db    *sql.DB
-	cache *redis.Client
-	flow  relay.WorkflowClient[[]genesis.Block, int]
+	db      *sql.DB
+	cache   *redis.Client
+	flow    relay.WorkflowClient[genesis.Snapshot, int]
+	restore relay.WorkflowClient[genesis.Snapshot, []genesis.Block]
 }
 
 var superseded = errors.New("simulation changed")
@@ -187,7 +180,8 @@ func (c controller) advance(ctx context.Context) error {
 
 	// All caller replicas derive the same key and immutable arguments.
 	key := fmt.Sprintf("%s/%d", w.Session, w.Step)
-	run, err := c.flow.WithKey(key).WithInput(w.blocks(digest)).SubmitAtomic(ctx, func(tx relay.Transaction) error {
+	input := w.snapshot(digest)
+	run, err := c.flow.WithKey(key).WithInput(input).SubmitAtomic(ctx, func(tx relay.Transaction) error {
 		db, err := tx.SQL()
 		if err != nil {
 			return err
@@ -216,11 +210,36 @@ func (c controller) advance(ctx context.Context) error {
 		return err
 	}
 
-	// Recreate an evicted Redis input from MySQL on a later pass.
+	if w.Started != 0 {
+		if err := c.restoreTree(ctx, run, input); err != nil {
+			return err
+		}
+	}
+
+	// Reload the checkpoint on timeout so evicted inputs can be republished.
 	wait, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
 
 	_, err = run.Wait(wait)
 
+	return err
+}
+
+// A committed BuildTree will not be replayed by Relay. If Redis lost the
+// tree while blocks are outstanding, repopulate just that cache entry.
+func (c controller) restoreTree(ctx context.Context, run relay.Run[int], input genesis.Snapshot) error {
+	status, err := run.Status(ctx)
+	if err != nil || status.ItemsCompleted == status.ItemsTotal {
+		return err
+	}
+
+	present, err := c.cache.Exists(ctx, genesis.TreeKey(input.Digest)).Result()
+	if err != nil || present != 0 {
+		return err
+	}
+
+	// Coalesce concurrent callers but allow a later eviction of the same tree.
+	key := fmt.Sprintf("%s/%d", run.ID, time.Now().Unix()/4)
+	_, err = c.restore.WithKey(key).WithInput(input).Submit(ctx)
 	return err
 }
