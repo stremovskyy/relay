@@ -26,19 +26,25 @@ func TestAssembleFrame(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+
 		parts[i] = part
 	}
+
 	original := slices.Clone(w.Bodies)
 	last := parts[2]
 	parts[2].Acceleration = last.Acceleration[:1]
+
 	if w.apply(parts) == nil || !slices.Equal(w.Bodies, original) {
 		t.Fatal("partial update on truncated block")
 	}
+
 	parts[2] = last
 	parts[2].Block.Tree.Digest = "different"
+
 	if w.apply(parts) == nil {
 		t.Fatal("accepted mixed trees")
 	}
+
 	parts[2] = last
 
 	if w.apply(parts[:2]) == nil {
@@ -57,7 +63,8 @@ func TestAssembleFrame(t *testing.T) {
 	a, terms := tree.Forces(0, len(want), model.Theta)
 	model.Advance(want, a, true)
 
-	if err := w.apply(parts); err != nil || !slices.Equal(w.Bodies, want) || w.Interactions != terms || w.Nodes != ref.Nodes {
+	if err := w.apply(parts); err != nil || !slices.Equal(w.Bodies, want) || w.Interactions != terms ||
+		w.Nodes != ref.Nodes {
 		t.Fatalf("wrong merged frame: %v", err)
 	}
 }

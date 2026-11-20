@@ -63,7 +63,18 @@ func TestLayerImports(t *testing.T) {
 	)
 	check(
 		"examples/distributed/*/main.go",
+		root+"examples/genesis",
 		root+"store", root+"adapters", root+"security",
 		"github.com/hibiken/asynq", "github.com/redis/go-redis", "github.com/go-sql-driver/mysql",
 	)
+	check("examples/infra/worker/*.go", root+"examples")
+	check(
+		"examples/genesis/*.go",
+		root+"examples/infra",
+		root+"examples/distributed",
+		root+"examples/genesis/snapshots",
+		"github.com/redis/go-redis",
+	)
+	check("examples/genesis/model/*.go", "github.com/stremovskyy/relay", "github.com/redis/go-redis")
+	check("examples/genesis/*/*.go", root+"examples/distributed", root+"adapters", root+"store", root+"security")
 }

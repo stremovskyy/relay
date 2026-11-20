@@ -33,6 +33,9 @@ jobs:
           echo "$output"
           test "$output" = 'Sum of squares of [5 12] = 169'
 
+      - name: Check Genesis physics and frame assembly
+        run: go -C examples/genesis test -mod=readonly -race ./...
+
   distributed:
     runs-on: ubuntu-latest
     timeout-minutes: 10

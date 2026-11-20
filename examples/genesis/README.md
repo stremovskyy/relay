@@ -24,7 +24,7 @@ prepares temporary Ed25519 keys, using Docker if Go is unavailable.
 2. Drag to orbit, scroll to zoom, or double-click to reset the camera.
    Switch **Color by** to **Worker**. The colors show which replica computed
    each block in the last committed step.
-3. Use **+** and **−** under **Cluster** to change the caller or gravity
+3. Use **+** and **−** under **Cluster** to change the caller, tree or gravity
    count independently, from 1 to 8 per service. New workers pick up
    unclaimed work. Removing a busy worker can delay a step until its
    lease expires. An offline replica may still appear in the last step.
@@ -35,68 +35,92 @@ prepares temporary Ed25519 keys, using Docker if Go is unavailable.
 Press Ctrl+C in the terminal to remove this demo's containers, data and keys.
 The journal grows with the number of steps until the demo is removed.
 
-## One step, one workflow
+## One step
 
-The [caller](caller/main.go) owns the plan.
+Only the [caller](caller/main.go) registers the simulation workflow.
 
 ```go
 save := relay.NewOperation[[]genesis.Result, int](service, "commit").BindAtomic(commit)
-step := relay.Pipe[[]genesis.Block, int]("gravity-step").
+step := relay.Pipe[genesis.Snapshot, int]("gravity-step").
+    Then(genesis.BuildTree).
     Each(genesis.Compute).
     Then(save).
     MustBuild()
 ```
 
-- All callers share the `caller` MySQL schema. They use the simulation ID
-  and step number as the idempotency key. `SubmitAtomic` marks the step in
-  progress in the same transaction that accepts its workflow.
-- The [gravity workers](gravity/main.go) share a separate `gravity` schema.
-  They bind a [single operation](contract.go) with no workflow registration.
-  Each worker computes a range of target stars against the same frozen
-  positions. The default 1,000 stars produce eight blocks of at most 128.
-- Redis carries signed Relay messages via Asynq. Each command references
-  a [short-lived binary snapshot](cache.go) by its SHA-256 digest. This
-  avoids embedding all the stars in every command. If Redis loses the
-  snapshot, the caller can republish it from MySQL.
-- Relay collects results in block order. The [final operation](caller/world.go)
-  advances positions and velocities and commits the next frame together
-  with workflow success. Late results from a previous timeline cannot
-  overwrite a reset. The browser interpolates between committed frames.
-- The [local launcher](../../../scripts/genesis.py) serves the dashboard on
-  loopback, forwards controls to the callers and invokes Docker Compose for
-  the two allowed services. No container receives the Docker socket.
-  The demo is for local use. It has no account or tenant authentication.
+1. The caller publishes a frozen frame in Redis. All caller replicas use
+   the same session and step number as the idempotency key. `SubmitAtomic`
+   marks the step in progress when MySQL accepts the workflow.
+2. One [tree worker](tree/main.go) builds an [octree](model/tree.go) and
+   returns a list of blocks. Each block contains a target range and a
+   reference to the same tree. The default 1,000 stars produce eight
+   blocks of up to 128 targets.
+3. Each [gravity worker](gravity/main.go) downloads and verifies the tree
+   once per frame. It computes accelerations for its targets, returning
+   three float64 values per star in a compact byte slice.
+4. Relay collects blocks in order. The [final operation](caller/world.go)
+   checks the ranges, advances the bodies and commits the next frame and
+   workflow result together. A reset invalidates the old session.
 
-## What to measure
+The three services have separate schemas on one MySQL instance. Replicas
+of each service share its journal, signing identity and Redis queue. Redis
+carries signed messages via Asynq and stores short-lived [binary snapshots](snapshots/cache.go).
+Commands carry SHA-256 digests so workers can verify downloaded inputs.
 
-The [model](model/model.go) uses direct summation, softened gravity and
-a leapfrog integrator in dimensionless units. With N bodies each step
-evaluates N × (N − 1) directed interactions, twice per unordered pair.
-The disks have massive cores and approximate circular starting velocities.
-The diffuse light, star halos and distant background are visual effects.
-This is a teaching model for distributed computation.
+If Redis loses the frame, any caller can republish the MySQL checkpoint.
+When the tree operation has already finished and blocks are pending, the
+caller submits a separate `restore-tree` run to rebuild the missing tree.
+The original run keeps its completed blocks. Only the simulation workflow
+can advance the world.
 
-**Duration** uses the MySQL clock from workflow acceptance to the start of
-the final transaction. It includes queueing, delivery, computation and
-retries. It excludes the final commit and browser rendering. Small blocks
-can cost more to coordinate than they save in CPU time. A single collection
-has at most 32 items active at once. Increasing caller replicas improves
-availability, while gravity replicas can share the work within a step.
+The [local launcher](../../scripts/genesis.py) serves the dashboard on
+loopback and calls Docker Compose to scale the three application services.
+No container receives the Docker socket. Use the demo locally. It has no
+account or tenant authentication.
 
-Compare the CPU costs of calculating forces and updating positions separately.
+## Reading the dashboard
+
+- **Tree nodes** counts occupied cells. Each subdivision splits a cube
+  into eight octants. A cell stores its total mass and center of mass.
+- **Force terms** counts individual stars and distant groups used in the
+  last step. A group contributes one term when its width divided by its
+  distance is below θ = 0.7 and it excludes the target. Nearby cells open
+  until the calculation reaches individual stars. Hover over the count
+  for the direct comparison of N × (N − 1) terms.
+- **Duration** measures MySQL time from workflow acceptance to the start
+  of the final transaction. It includes building and transferring the
+  tree, queueing, computation and retries. It excludes the final commit
+  and browser rendering. For small frames the extra operation can take
+  longer than the computation it saves.
+
+Each frame depends on the preceding one. Extra caller and tree replicas
+provide failover. Gravity replicas can share blocks within a single step,
+with up to 32 active blocks. Small blocks increase coordination costs.
+
+The [model](model/model.go) uses softened gravity and leapfrog integration
+in dimensionless units. Barnes–Hut approximates the forces, so trajectories
+can diverge from direct summation over time. The browser interpolates
+committed frames. The background stars and halos are decorative.
+
+## Test accuracy, cost and recovery
+
+From the repository root with Go 1.26+, compare the same initial disks.
+The accuracy test reports the relative RMS acceleration error against
+direct summation and checks exact traversal with θ = 0. The `barnes-hut`
+benchmark includes tree construction. `build` measures that part alone.
 
 ```sh
-go -C examples/distributed test -run '^$' -bench BenchmarkStep -benchmem -cpu 1 ./genesis/model
+go -C examples/genesis test -v -run TestAccuracy ./model
+go -C examples/genesis test -run '^$' -bench BenchmarkStep -benchmem -cpu 1 ./model
 ```
 
-## Test recovery and scaling
+Run the [recovery test](../../scripts/check-genesis.py) with Docker.
 
 ```sh
 make check-genesis
 ```
 
-The [test](../../../scripts/check-genesis.py) stops the workers, kills the
-caller with an accepted step pending and restarts Redis. After recovery it
-scales both services during execution. It then replays the first two steps
-at a different block size and compares every position with the original.
-The test uses a disposable project and an ephemeral HTTP port.
+The test stops gravity workers, waits for a queued block, kills the caller
+and restarts Redis with persistence disabled. It checks recovery, scales
+each service, then replays the first two steps at a different block size
+and compares every position. It uses a disposable project and HTTP port.

@@ -8,8 +8,9 @@ and the integration services.
 
 - Keep the `relay` package independent of concrete transports and stores.
   The memory adapter is part of the root module. Third-party adapters,
-  SQL integration tests and the [distributed example](examples/distributed/README.md)
-  have separate modules.
+  SQL integration tests, the [distributed example](examples/distributed/README.md)
+  and [Genesis](examples/genesis/README.md) have separate modules. Keep
+  shared Docker and worker setup in [examples/infra](examples/infra).
 - Define dependencies in the plan and perform I/O in handlers. The final
   service decides completion and recovery. A failed `AfterSuccess` action
   must leave the main result intact.

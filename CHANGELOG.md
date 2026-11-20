@@ -14,9 +14,10 @@
 
 ### Examples
 
-- `make genesis` runs a 3D galaxy simulation. The local dashboard can
-  scale callers and gravity workers independently. `make check-genesis`
-  tests recovery and verifies that scaling preserves trajectories.
+- `make genesis` runs the [Barnes–Hut simulation](examples/genesis/README.md).
+  Scale the caller, tree and gravity services independently. The dashboard
+  reports tree size and force evaluations. `make check-genesis` tests
+  recovery after Redis loses a tree and checks trajectories after scaling.
 - `make quickstart-distributed` starts two HTTP callers, two square workers
   and a sum worker. Submit a calculation with an idempotency key and read
   its result by run ID from either caller. `make check-distributed` tests
@@ -99,5 +100,5 @@
   [Diagnostic exports](docs/SUPPORT.md#report-a-problem) omit identifiers and payloads.
 - An uninitialized run returns `relay.ErrInvalidRun`, including from `Cancel`.
 - Workers reject mismatched signing and verification keys at startup.
-- `make check-security` checks the Go patch level and scans all eight modules.
+- `make check-security` checks the Go patch level and scans all modules.
   `make check-consumer` builds a separate module against the local sources.

@@ -11,6 +11,7 @@ import (
 	"github.com/stremovskyy/relay"
 	"github.com/stremovskyy/relay/examples/genesis"
 	"github.com/stremovskyy/relay/examples/genesis/model"
+	"github.com/stremovskyy/relay/examples/genesis/snapshots"
 	"github.com/stremovskyy/relay/examples/infra/worker"
 )
 
@@ -50,7 +51,7 @@ func (s *solver) snapshot(ctx context.Context, ref genesis.TreeRef) (*model.Tree
 	defer s.mu.Unlock()
 
 	if s.tree == nil || s.digest != ref.Digest {
-		tree, err := genesis.LoadTree(ctx, s.cache, ref)
+		tree, err := snapshots.LoadTree(ctx, s.cache, ref)
 		if err != nil {
 			return nil, err
 		}
@@ -72,5 +73,6 @@ func (s *solver) compute(call relay.Call, b genesis.Block) (genesis.Result, erro
 	}
 
 	a, terms := tree.Forces(b.Start, b.End, model.Theta)
+
 	return genesis.NewResult(b, s.name, a, terms)
 }

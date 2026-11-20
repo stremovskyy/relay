@@ -6,14 +6,14 @@ Start in the repository root. Use the smallest check that covers your change.
 |---|---|---|
 | `go test -v quickstart_test.go` | One workflow and a retry in memory | Go 1.23+ |
 | `make check-core` | Core tests, race detector, formatting, Quickstart, lint and documentation checks | Go, Bash, Make, Python 3.9+ and a C compiler |
-| `make check` | All of the above plus dependency verification, vet and test compilation in seven nested modules | Go 1.26+ and the pinned dependencies |
+| `make check` | All of the above plus dependency verification, vet and test compilation in all nested modules | Go 1.26+ and the pinned dependencies |
 | `make check-consumer` | Quickstart, retry test and installed generator in a separate module | Run `make check` first |
-| `make check-security` | Toolchain and known vulnerabilities in all eight modules including tests | [Security prerequisites](#security) |
+| `make check-security` | Toolchain and known vulnerabilities in all modules including tests | [Security prerequisites](#security) |
 | `make quickstart` | [Sum of squares](../examples/quickstart/main.go) in one process | Go 1.23+ and Make |
 | `make quickstart-distributed` | [Two HTTP callers, two square workers and a sum worker](../examples/distributed/README.md) with Redis and MySQL | Docker Compose and Make |
 | `make check-distributed` | Caller failover, HTTP idempotency and schema isolation on a disposable stack | Docker Compose, Make and Python 3.9+ |
-| `make genesis` | [Interactive 3D simulation](../examples/genesis/README.md) with independently scalable callers and gravity workers | Docker Compose, Bash, Make and Python 3.9+ |
-| `make check-genesis` | Restart during a step, change replica counts and compare trajectories | Same as Genesis |
+| `make genesis` | [Interactive 3D simulation](../examples/genesis/README.md) with independently scalable caller, tree and gravity services | Docker Compose, Bash, Make and Python 3.9+ |
+| `make check-genesis` | Lose a cached octree mid-step, recover, rescale all three services and compare trajectories | Same as Genesis |
 | `make external` | Integration tests with the race detector, rejecting skipped backend tests | [Four disposable services](#external-modules) |
 
 ## Core

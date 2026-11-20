@@ -9,6 +9,7 @@ import (
 	"github.com/stremovskyy/relay"
 	"github.com/stremovskyy/relay/examples/genesis"
 	"github.com/stremovskyy/relay/examples/genesis/model"
+	"github.com/stremovskyy/relay/examples/genesis/snapshots"
 	"github.com/stremovskyy/relay/examples/infra/worker"
 )
 
@@ -27,18 +28,20 @@ func serve() error {
 		if s.BlockSize < 1 {
 			return nil, relay.Reject("invalid_block_size")
 		}
+
 		ctx := call.Context()
-		bodies, err := genesis.Load(ctx, cache, s.Digest)
+		bodies, err := snapshots.Load(ctx, cache, s.Digest)
 		if err != nil {
 			return nil, err
 		}
 
-		ref, err := genesis.PublishTree(ctx, cache, s.Digest, model.Build(bodies))
+		ref, err := snapshots.PublishTree(ctx, cache, s.Digest, model.Build(bodies))
 		if err != nil {
 			return nil, err
 		}
 
 		return s.Blocks(ref), nil
 	})
+
 	return worker.ServeWith(service, 1, 12*time.Millisecond)
 }

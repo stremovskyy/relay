@@ -123,9 +123,11 @@ func TestAccuracy(t *testing.T) {
 		bodies := Galaxies(n)
 		tree := Build(bodies)
 		want := direct(bodies, 0, n)
+
 		for _, theta := range []float64{0, Theta} {
 			got, terms := tree.Forces(0, n, theta)
 			var diff, norm float64
+
 			for i, a := range got {
 				for k, v := range a {
 					d := v - want[i][k]
@@ -133,6 +135,7 @@ func TestAccuracy(t *testing.T) {
 					norm += want[i][k] * want[i][k]
 				}
 			}
+
 			rms := math.Sqrt(diff / norm)
 			t.Logf("N=%d theta=%g nodes=%d terms=%d relative RMS=%.7g", n, theta, len(tree.Cells), terms, rms)
 			if theta == 0 {
@@ -141,6 +144,33 @@ func TestAccuracy(t *testing.T) {
 				}
 			} else if !(rms < 0.01) || terms >= n*(n-1)/2 {
 				t.Fatal("inaccurate or ineffective approximation")
+			}
+		}
+	}
+}
+
+func TestCoincidentCluster(t *testing.T) {
+	// Even at an extreme opening angle, a target's own branch must open.
+	bodies := make([]Body, 12)
+
+	for i := range bodies {
+		bodies[i].Mass = 1
+	}
+
+	bodies[0] = Body{Position: Vec{4, 0, 0}, Mass: 11}
+	tree := Build(bodies)
+	root := tree.Cells[0]
+
+	if root.Mass != 22 || root.Center != (Vec{2, 0, 0}) || len(tree.Cells) > 34 {
+		t.Fatalf("invalid cluster: %+v (%d nodes)", root, len(tree.Cells))
+	}
+
+	got, _ := tree.Forces(0, len(bodies), 100)
+
+	for i, a := range direct(bodies, 0, len(bodies)) {
+		for k, x := range a {
+			if !(math.Abs(x-got[i][k]) < 1e-14) {
+				t.Fatalf("target %d: got %v, want %v", i, got[i], a)
 			}
 		}
 	}

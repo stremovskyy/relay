@@ -27,17 +27,21 @@ type Tree struct {
 	Rank   []uint32
 }
 
+// Build constructs one octree from a frozen frame of positive-mass stars.
 func Build(bodies []Body) *Tree {
 	n := len(bodies)
 	tree := &Tree{Cells: make([]Cell, 0, n), Points: make([]Point, n), Rank: make([]uint32, n)}
+
 	if n == 0 {
 		return tree
 	}
 
 	low, high := bodies[0].Position, bodies[0].Position
 	order := make([]int, n)
+
 	for i, b := range bodies {
 		order[i] = i
+
 		for k, x := range b.Position {
 			low[k] = min(low[k], x)
 			high[k] = max(high[k], x)
@@ -46,16 +50,20 @@ func Build(bodies []Body) *Tree {
 
 	var center Vec
 	var width float64
+
 	for k := range 3 {
 		center[k] = (low[k] + high[k]) / 2
 		width = max(width, high[k]-low[k])
 	}
+
 	b := builder{tree: tree, bodies: bodies, order: order, scratch: make([]int, n)}
 	b.split(0, n, center, width, 0)
+
 	for rank, i := range order {
 		tree.Points[rank] = Point{bodies[i].Position, bodies[i].Mass}
 		tree.Rank[i] = uint32(rank)
 	}
+
 	return tree
 }
 
@@ -67,25 +75,30 @@ type builder struct {
 
 func octant(p, center Vec) int {
 	child := 0
+
 	for k, x := range p {
 		if x >= center[k] {
 			child |= 1 << k
 		}
 	}
+
 	return child
 }
 
 func (b *builder) split(first, end int, center Vec, width float64, depth int) {
 	cell := Cell{Width: width, First: uint32(first), End: uint32(end)}
 	var counts [8]int
+
 	for _, i := range b.order[first:end] {
 		body := &b.bodies[i]
 		counts[octant(body.Position, center)]++
 		cell.Mass += body.Mass
+
 		for k, x := range body.Position {
 			cell.Center[k] += x * body.Mass
 		}
 	}
+
 	for k := range 3 {
 		cell.Center[k] /= cell.Mass
 	}
@@ -97,20 +110,26 @@ func (b *builder) split(first, end int, center Vec, width float64, depth int) {
 	// Coincident stars may never separate. Keep them together in a leaf.
 	if end-first > 4 && width > 0 && depth < 32 {
 		var offsets [8]int
+
 		for j := 1; j < 8; j++ {
 			offsets[j] = offsets[j-1] + counts[j-1]
 		}
+
 		for _, i := range b.order[first:end] {
 			child := octant(b.bodies[i].Position, center)
 			b.scratch[offsets[child]] = i
 			offsets[child]++
 		}
+
 		copy(b.order[first:end], b.scratch[:end-first])
+
 		for j, count := range counts {
 			if count == 0 {
 				continue
 			}
+
 			child := center
+
 			for k := range 3 {
 				if j&(1<<k) == 0 {
 					child[k] -= width / 4
@@ -118,6 +137,7 @@ func (b *builder) split(first, end int, center Vec, width float64, depth int) {
 					child[k] += width / 4
 				}
 			}
+
 			b.split(first, first+count, child, width/2, depth+1)
 			first += count
 		}
@@ -131,10 +151,12 @@ func (b *builder) split(first, end int, center Vec, width float64, depth int) {
 func (t *Tree) Forces(start, end int, theta float64) ([]Vec, int) {
 	out := make([]Vec, end-start)
 	terms := 0
+
 	for i := start; i < end; i++ {
 		rank := t.Rank[i]
 		p := t.Points[rank].Position
 		var a Vec
+
 		for j := uint32(0); j < uint32(len(t.Cells)); {
 			c := &t.Cells[j]
 			x, y, z := c.Center[0]-p[0], c.Center[1]-p[1], c.Center[2]-p[2]
@@ -148,21 +170,27 @@ func (t *Tree) Forces(start, end int, theta float64) ([]Vec, int) {
 			}
 
 			j++
+
 			if j < c.Next {
+				// The next entry is the first child. Otherwise this is a leaf.
 				continue
-			} // Open the cell.
+			}
+
 			for k := c.First; k < c.End; k++ {
 				if k == rank {
 					continue
 				}
+
 				q := &t.Points[k]
 				dx, dy, dz := q.Position[0]-p[0], q.Position[1]-p[1], q.Position[2]-p[2]
 				a.add(dx, dy, dz, dx*dx+dy*dy+dz*dz, q.Mass)
 				terms++
 			}
 		}
+
 		out[i-start] = a
 	}
+
 	return out, terms
 }
 

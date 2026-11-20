@@ -103,5 +103,5 @@ Each service has its own schema, user, queue and signing identity.
 Replicas of the same service share those resources. The
 [launcher](../../scripts/quickstart-distributed.sh) generates temporary
 Ed25519 keys before Compose starts. Each instance mounts its service's
-private key and the public keyring read-only. [MySQL](init.sh) provisions
+private key and the public keyring read-only. [MySQL](../infra/init.sh) provisions
 only schemas, tables and database credentials.

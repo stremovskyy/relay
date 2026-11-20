@@ -128,9 +128,10 @@ HTTP responses and service setup.
 
 ## Genesis
 
-[Genesis](examples/genesis/README.md) is an interactive simulation
-of two galaxies. Scale the gravity workers and caller replicas while it
-runs. Each step combines parallel blocks with an atomic MySQL checkpoint.
+[Genesis](examples/genesis/README.md) simulates two galaxies in 3D.
+A tree worker builds a Barnes–Hut octree, gravity workers process blocks
+of stars in parallel and the caller commits the next frame to MySQL.
+Scale each service independently while the simulation runs.
 
 ```sh
 make genesis

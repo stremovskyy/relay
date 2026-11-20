@@ -15,6 +15,7 @@ import (
 	"github.com/stremovskyy/relay"
 	"github.com/stremovskyy/relay/examples/genesis"
 	"github.com/stremovskyy/relay/examples/genesis/model"
+	"github.com/stremovskyy/relay/examples/genesis/snapshots"
 )
 
 // The caller replicas share one active world. Each step is a separate
@@ -85,9 +86,11 @@ func (w *world) apply(parts []genesis.Result) error {
 	}
 
 	tree := parts[0].Block.Tree
+
 	if tree.Stars != len(w.Bodies) || tree.Nodes < 1 {
 		return relay.Reject("unexpected_tree")
 	}
+
 	jobs := w.snapshot(tree.Frame).Blocks(tree)
 
 	if len(jobs) != len(parts) {
@@ -97,14 +100,18 @@ func (w *world) apply(parts []genesis.Result) error {
 	acceleration := make([]model.Vec, len(w.Bodies))
 	workers := make([]string, len(parts))
 	terms := 0
+
 	for i, part := range parts {
 		job := jobs[i]
+
 		if part.Block != job {
 			return relay.Reject("unexpected_block")
 		}
+
 		if err := part.Decode(acceleration[job.Start:job.End]); err != nil {
 			return err
 		}
+
 		workers[i] = part.Worker
 		terms += part.Interactions
 	}
@@ -173,7 +180,7 @@ func (c controller) advance(ctx context.Context) error {
 		return err
 	}
 
-	digest, err := genesis.Publish(ctx, c.cache, w.Bodies)
+	digest, err := snapshots.Publish(ctx, c.cache, w.Bodies)
 	if err != nil {
 		return err
 	}
@@ -229,17 +236,20 @@ func (c controller) advance(ctx context.Context) error {
 // tree while blocks are outstanding, repopulate just that cache entry.
 func (c controller) restoreTree(ctx context.Context, run relay.Run[int], input genesis.Snapshot) error {
 	status, err := run.Status(ctx)
+
 	if err != nil || status.ItemsCompleted == status.ItemsTotal {
 		return err
 	}
 
-	present, err := c.cache.Exists(ctx, genesis.TreeKey(input.Digest)).Result()
-	if err != nil || present != 0 {
+	present, err := snapshots.HasTree(ctx, c.cache, input.Digest)
+
+	if err != nil || present {
 		return err
 	}
 
 	// Coalesce concurrent callers but allow a later eviction of the same tree.
 	key := fmt.Sprintf("%s/%d", run.ID, time.Now().Unix()/4)
 	_, err = c.restore.WithKey(key).WithInput(input).Submit(ctx)
+
 	return err
 }

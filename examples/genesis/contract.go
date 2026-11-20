@@ -39,13 +39,19 @@ type Block struct {
 
 // Blocks partitions targets only. Every block sees the entire source tree.
 func (s Snapshot) Blocks(tree TreeRef) []Block {
+	if s.BlockSize < 1 {
+		return nil
+	}
+
 	var jobs []Block
+
 	for start := 0; start < tree.Stars; start += s.BlockSize {
 		jobs = append(jobs, Block{
 			Session: s.Session, Step: s.Step, Tree: tree,
 			Start: start, End: min(start+s.BlockSize, tree.Stars),
 		})
 	}
+
 	return jobs
 }
 
@@ -60,6 +66,7 @@ type Result struct {
 // Relay's JSON codec encodes the byte slice as a single base64 string.
 func NewResult(b Block, worker string, a []model.Vec, terms int) (Result, error) {
 	raw, err := binary.Append(nil, binary.LittleEndian, a)
+
 	return Result{Block: b, Worker: worker, Acceleration: raw, Interactions: terms}, err
 }
 
@@ -67,6 +74,8 @@ func (r Result) Decode(dst []model.Vec) error {
 	if len(r.Acceleration) != binary.Size(dst) {
 		return relay.Reject("invalid_accelerations")
 	}
+
 	_, err := binary.Decode(r.Acceleration, binary.LittleEndian, dst)
+
 	return err
 }
