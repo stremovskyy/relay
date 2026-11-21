@@ -273,3 +273,173 @@ func TestProviderVerifiesOperationAndCallerChecksReply(t *testing.T) {
 		t.Fatal(s, err)
 	}
 }
+
+// Independent providers share the loaded window and its durable replies.
+func TestRemoteEachSharesClaimsAndRetainsSentResults(t *testing.T) {
+	ctx := context.Background()
+	provider := NewService("provider")
+	op := NewOperation[int, int](provider, "double").ReadOnly().BindFunc(func(i int) int { return 2 * i })
+	c := newCluster(t, nil, NewService("caller"), provider)
+	caller, first := c.nodes[0], c.nodes[1]
+	second, err := NewNode(first.cfg).Service(provider).Build()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	flow := Pipe[[]int, []int]("share").Each(op).MustBuild()
+	run, err := registered(t, caller, flow).ForTenant("t").WithInput([]int{1, 2, 3, 4}).Submit(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	c.pump(t, 1)
+	key := first.key(run.Tenant, run.ID)
+	claim := func(n *Node) []attempt {
+		t.Helper()
+		var tasks []attempt
+		err := n.update(ctx, key, nil, func(s *runState, tx store.Transaction) error {
+			now := tx.Now().UnixMilli()
+			claimed, err := n.claimTasks(s, now, 2)
+			tasks = reserveItems(s, now, 2, claimed)
+
+			return err
+		})
+
+		if err != nil || len(tasks) != 2 {
+			t.Fatalf("provider claimed %d items for two slots: %v", len(tasks), err)
+		}
+
+		return tasks
+	}
+	complete := func(n *Node, group []attempt) {
+		t.Helper()
+		var results []*taskResult
+
+		for _, a := range group {
+			results = append(results, n.execute(ctx, key, a))
+		}
+
+		if _, err := n.complete(ctx, key, results, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	left, right := claim(first), claim(second)
+	complete(second, right)
+
+	// The slow half keeps its lease. Flush partial progress at the deadline.
+	c.clock.Advance(reportDelay)
+	var sent []message
+	err = second.update(ctx, key, nil, func(s *runState, tx store.Transaction) error {
+		sent = second.claimMessages(s, tx.Now().UnixMilli())
+
+		return nil
+	})
+
+	if err != nil || len(sent) != 1 || len(sent[0].Outcome.Children) != 4 {
+		t.Fatalf("missing coalesced progress: %v %v", sent, err)
+	}
+
+	wire, err := second.pack(sent[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate losing the first delivery. Its immutable retry must coexist
+	// with the new successes, including after the provider restarts.
+	complete(first, left)
+	row, err := first.cfg.Store.Get(ctx, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	state, err := second.decodeState(row)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	pending := state.Outbox[sent[0].ID]
+
+	if pending == nil || len(state.Outbox) != 2 {
+		t.Fatal("lost the in-flight report")
+	}
+
+	retry, err := second.pack(pending.Message)
+
+	if err != nil || !bytes.Equal(wire, retry) {
+		t.Fatal("changed the in-flight report")
+	}
+
+	c.clock.Advance(time.Second)
+	c.nodes[1] = second
+	c.pump(t, 8)
+	view, err := run.Snapshot(ctx)
+
+	if err != nil || view.State != Succeeded || string(view.Result) != "[2,4,6,8]" {
+		t.Fatalf("lost ordered results: %+v %v", view, err)
+	}
+
+	for _, st := range view.Steps {
+		if st.Attempt > 1 {
+			t.Fatal("delivery retried a handler")
+		}
+	}
+}
+
+func TestPublishOnlyAfterCommit(t *testing.T) {
+	ctx := context.Background()
+	c := newCluster(t, nil, NewService("provider"))
+	n := c.nodes[0]
+	key := n.key("tenant", digest([]byte("run")))
+	// Drive delivery deterministically without a background scheduler.
+	n.worker.Store(&worker{})
+	create := func(now int64) *runState { return newState(key.Run, key.Tenant, "caller", now) }
+	failed := errors.New("rollback")
+
+	if err := n.updateAndPublish(ctx, key, create, func(s *runState, tx store.Transaction) error {
+		n.enqueue(s, "caller", "report", tx.Now().UnixMilli(), nil)
+
+		return failed
+	}); !errors.Is(err, failed) || c.bus.Pending() != 0 {
+		t.Fatal("published rolled-back state", err)
+	}
+
+	var lost []byte
+	c.bus.Filter(func(p memory.Packet) (int, error) {
+		row, err := n.cfg.Store.Get(ctx, key)
+
+		if err != nil || row.Revision != 1 {
+			t.Fatal("publish preceded durable claim")
+		}
+
+		lost = p.Body
+
+		return 0, errors.New("broker offline")
+	})
+
+	if err := n.updateAndPublish(ctx, key, create, func(s *runState, tx store.Transaction) error {
+		n.enqueue(s, "caller", "report", tx.Now().UnixMilli(), nil)
+
+		return nil
+	}); err != nil || len(lost) == 0 {
+		t.Fatal("committed result should not fail on delivery", err)
+	}
+
+	c.bus.Filter(nil)
+	c.clock.Advance(time.Second)
+
+	if err := n.Tick(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	deliveries, err := c.bus.Drain(ctx, "caller", func(_ context.Context, body []byte) error {
+		if !bytes.Equal(body, lost) {
+			t.Fatal("outbox retry changed the committed message")
+		}
+
+		return nil
+	}, 2)
+
+	if err != nil || deliveries != 1 {
+		t.Fatalf("retry count %d: %v", deliveries, err)
+	}
+}

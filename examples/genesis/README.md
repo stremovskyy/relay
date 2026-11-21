@@ -94,8 +94,15 @@ account or tenant authentication.
   longer than the computation it saves.
 
 Each frame depends on the preceding one. Extra caller and tree replicas
-provide failover. Gravity replicas can share blocks within a single step,
-with up to 32 active blocks. Small blocks increase coordination costs.
+provide failover. Each gravity replica takes one block at a time from the
+shared journal. The dashboard shows the blocks and stars each replica
+processed in the last committed step. A replica can claim another block
+as it finishes. The split can vary with timing and the last block can be
+shorter. At 1,000 stars per frame and 128 per block, there are only eight
+blocks to share. At 256 stars there are two. Reduce the block size to
+expose more parallel work, up to 32 active blocks. Smaller blocks cost
+more to coordinate. Each participating replica downloads the tree once
+per frame, so scaling out can increase Redis traffic.
 
 The [model](model/model.go) uses softened gravity and leapfrog integration
 in dimensionless units. Barnes–Hut approximates the forces, so trajectories

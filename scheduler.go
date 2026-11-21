@@ -200,7 +200,7 @@ func (n *Node) process(ctx context.Context, key store.Key, slots int, released c
 
 	slotsUsed := min(slots, len(tasks))
 	release(slots - slotsUsed)
-	if len(tasks) == 1 {
+	if len(tasks) == 1 && (released == nil || !n.canRefillOne(tasks[0])) {
 		defer release(1)
 
 		r := n.execute(ctx, key, tasks[0])
@@ -239,7 +239,9 @@ const reservationWaves = 4
 // its next claim deferred until lease expiry. A crash or a slow sibling
 // cannot charge the retry budget of work that has not been dispatched.
 func reserveItems(s *runState, now int64, slots int, tasks []attempt) []attempt {
-	if slots < 1 || slots >= eachWindow || len(tasks) != slots || s.Stopping || len(s.Outbox) != 0 {
+	// A remote window is one delivery shared by all provider replicas.
+	// Claim only the slots we can start now. Prefetch is for local Each.
+	if s.Control == nil || slots < 1 || slots >= eachWindow || len(tasks) != slots || s.Stopping || len(s.Outbox) != 0 {
 		return tasks
 	}
 
@@ -280,6 +282,12 @@ func reserveItems(s *runState, now int64, slots int, tasks []attempt) []attempt 
 	return tasks
 }
 
+// A provider can claim a fresh sibling as its previous result commits.
+// Tenant slots need a separate admission and atomic handlers commit themselves.
+func (n *Node) canRefillOne(a attempt) bool {
+	return n.cfg.TenantConcurrency == 0 && a.task.Parent != "" && a.binding.spec.ReadOnly && !a.binding.spec.Atomic
+}
+
 func (n *Node) runTasks(
 	ctx context.Context,
 	key store.Key,
@@ -307,7 +315,8 @@ func (n *Node) runTasks(
 			// Never extend a speculative dispatch past the heartbeat boundary.
 			budget := time.Until(claimStart.Add(n.cfg.Lease / 3))
 			group, unused, running := collectResults(ctx, done, active, queued, launch, budget)
-			refill := round < maxGroups && len(group)+len(unused) == len(tasks) && slots > 1
+			refill := round < maxGroups && len(group)+len(unused) == len(tasks) &&
+				(slots > 1 || n.canRefillOne(tasks[0]))
 			claimStart = time.Now()
 			var err error
 			next, err = n.commitGroup(ctx, key, group, refill, slots, unused)

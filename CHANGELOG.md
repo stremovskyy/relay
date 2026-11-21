@@ -4,6 +4,10 @@
 
 ### Distributed execution
 
+- Remote `Each` providers claim only available handler slots. Read-only
+  operations combine unsent progress and can claim sibling work as they
+  commit. Caller journals omit redundant copies of completed results.
+
 - Only the caller registers the workflow. It resolves inputs, schedules
   operations, assembles ordered `Each` results and handles cancellation and
   compensation. A provider binds its operations once and can serve new

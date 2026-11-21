@@ -439,18 +439,18 @@ func (n *Node) decodeState(row store.Record) (*runState, error) {
 				return bad()
 			}
 
-			if caller && t.Phase == success {
-				o, ok := s.Outcomes[id]
+			offset = t.Pages.Progress.Done
+		}
 
-				if !ok || len(t.Output) == 0 || o.Phase != success {
-					return bad()
-				}
+		if caller && t.Phase == success && (id == s.Manifest.Result || t.Pages != nil || len(t.Children) > 0) {
+			o, ok := s.Outcomes[id]
 
-				o.Output = t.Output
-				s.Outcomes[id] = o
+			if !ok || len(t.Output) == 0 || o.Phase != success {
+				return bad()
 			}
 
-			offset = t.Pages.Progress.Done
+			o.Output = t.Output
+			s.Outcomes[id] = o
 		}
 
 		for i, child := range t.Children {
@@ -472,19 +472,19 @@ func (n *Node) decodeState(row store.Record) (*runState, error) {
 		}
 	}
 
-	// Rebuild only after validating every link. Recovery uses the same
-	// per-item inputs and outputs as an uninterrupted execution.
+	// Rebuild projections after validating every child link. Reversible
+	// tasks retain the individual inputs and outputs needed for recovery.
 	if c := s.Control; c != nil {
 		for id, o := range c.Global {
 			if o.Items != nil && !o.Items.valid(n.progressLimit()) {
 				return bad()
 			}
 
-			if t := s.Tasks[id]; t != nil && (len(t.Children) > 0 || t.Pages != nil) {
+			if t := s.Tasks[id]; t != nil && (id == s.Manifest.Result || len(t.Children) > 0 || t.Pages != nil) {
 				local := controlOutcome(s, t)
 				o.Children, o.Items = local.Children, local.Items
 
-				if t.Pages != nil && id == s.Manifest.Result && t.Phase == success {
+				if id == s.Manifest.Result && t.Phase == success {
 					o.Output = t.Output
 
 					if s.Snapshot.State == Succeeded {

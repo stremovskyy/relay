@@ -13,37 +13,47 @@ import (
 // records from JSON objects without relying on compressor internals.
 const (
 	compressAt            = 4 << 10
-	maxJournalBuffer      = 128 << 10
+	maxJournalBuffer      = 512 << 10
 	zlibState        byte = 1
 )
 
 func (n *Node) encodeState(s *runState) ([]byte, error) {
-	// The transaction is finished with s. Discard only projections
-	// recoverable from local tasks, never reports or queued messages.
+	// Encoding is the last use of this state. Keep one canonical copy of
+	// collection and workflow results, independent of the outbox.
 	if c := s.Control; c != nil {
 		s.Snapshot.Steps = nil
 
-		for id, o := range c.Global {
-			if t := s.Tasks[id]; t != nil && (len(t.Children) > 0 || t.Pages != nil) {
-				o.Items = nil
-				o.Children = nil
+		for _, spec := range s.Manifest.Nodes {
+			id := spec.ID
+			t := s.Tasks[id]
 
-				if t.Pages != nil && id == s.Manifest.Result && t.Phase == success {
+			if t.Phase == success && !spec.Operation.Reversible {
+				t.Input = nil
+
+				for _, child := range t.Children {
+					s.Tasks[child].Output = nil
+				}
+			}
+
+			if id != s.Manifest.Result && t.Pages == nil && len(t.Children) == 0 {
+				continue
+			}
+
+			if o, ok := c.Global[id]; ok {
+				o.Items, o.Children = nil, nil
+
+				if id == s.Manifest.Result && t.Phase == success {
 					o.Output = nil
 					s.Snapshot.Result = nil
 				}
 
 				c.Global[id] = o
 			}
-		}
-	}
 
-	// A completed local collection already owns its result in Tasks.
-	// Drop duplicate copies in projections, keeping outbound messages intact.
-	for id, o := range s.Outcomes {
-		if t := s.Tasks[id]; t != nil && t.Pages != nil && t.Phase == success {
-			o.Output = nil
-			s.Outcomes[id] = o
+			if o, ok := s.Outcomes[id]; ok && t.Phase == success {
+				o.Output = nil
+				s.Outcomes[id] = o
+			}
 		}
 	}
 

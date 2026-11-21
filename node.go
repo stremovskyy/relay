@@ -263,6 +263,54 @@ func (n *Node) update(
 	init func(int64) *runState,
 	fn func(*runState, store.Transaction) error,
 ) error {
+	return n.transact(ctx, key, init, fn, nil)
+}
+
+// Claim due deliveries in the same commit that produced them. Only a
+// running worker publishes here. Tick and submission remain independent.
+func (n *Node) updateAndPublish(
+	ctx context.Context,
+	key store.Key,
+	init func(int64) *runState,
+	fn func(*runState, store.Transaction) error,
+) error {
+	if n.worker.Load() == nil {
+		return n.update(ctx, key, init, fn)
+	}
+
+	var batch []message
+
+	if err := n.transact(ctx, key, init, fn, &batch); err != nil {
+		return err
+	}
+
+	// The operation has committed. A delivery error leaves a fenced retry
+	// in the journal and must not cause the handler to run again.
+	if len(batch) > 0 {
+		if err := n.publish(ctx, batch); err != nil {
+			n.cfg.Logger.ErrorContext(
+				ctx,
+				"relay delivery failed",
+				"service",
+				n.cfg.Service,
+				"run",
+				key.Run,
+				"error",
+				err,
+			)
+		}
+	}
+
+	return nil
+}
+
+func (n *Node) transact(
+	ctx context.Context,
+	key store.Key,
+	init func(int64) *runState,
+	fn func(*runState, store.Transaction) error,
+	batch *[]message,
+) error {
 	var due bool
 	var result Snapshot
 	err := n.cfg.Store.Update(ctx, key, func(tx store.Transaction) error {
@@ -283,6 +331,7 @@ func (n *Node) update(
 		}
 
 		s.tx = tx
+		sequence := s.MessageSequence
 
 		if err := fn(s, tx); err != nil {
 			return err
@@ -293,6 +342,11 @@ func (n *Node) update(
 		}
 
 		s.UpdatedAt = tx.Now().UnixMilli()
+
+		if batch != nil && s.MessageSequence != sequence {
+			*batch = n.claimMessages(s, s.UpdatedAt)
+		}
+
 		// Capture the result before encoding removes duplicate projections.
 		result = s.Snapshot
 		result.Steps = nil

@@ -259,7 +259,14 @@ func (n *Node) commitGroup(
 	finishCtx, cancel := detached(ctx)
 	defer cancel()
 
-	err := n.update(finishCtx, key, nil, func(s *runState, tx store.Transaction) error {
+	update := n.updateAndPublish
+
+	if refill {
+		// A slow transport must not hold up a newly leased sibling.
+		update = n.update
+	}
+
+	err := update(finishCtx, key, nil, func(s *runState, tx store.Transaction) error {
 		now := tx.Now().UnixMilli()
 		changed := false
 
@@ -307,15 +314,25 @@ func (n *Node) commitGroup(
 			return errUnchanged
 		}
 
-		// Only claim siblings of the same local collection. New graph
-		// dependencies, deliveries and recovery go through the normal scan.
-		if refill && !s.Stopping && s.Control != nil && s.Origin == n.cfg.Service && len(s.Outbox) == 0 &&
-			ctx.Err() == nil {
+		// Refill only this collection. Providers stay within the window
+		// admitted by the caller. A due delivery takes priority over a refill.
+		if refill && !s.Stopping && ctx.Err() == nil && n.cfg.TenantConcurrency == 0 {
 			collection := s.Tasks[parent]
+
+			if s.Control == nil && (!collection.Operation.ReadOnly || collection.Operation.Atomic) {
+				return nil
+			}
+
+			for _, out := range s.Outbox {
+				if out.NextAt <= now {
+					return nil
+				}
+			}
 
 			// Seal a fully successful window before selecting the next
 			// children. Never claim a new graph dependency here.
-			if p := collection.Pages; p != nil && p.Failure == nil && len(results) == len(collection.Children) &&
+			if p := collection.Pages; s.Control != nil && p != nil && p.Failure == nil &&
+				len(results) == len(collection.Children) &&
 				p.Progress.Done+len(results) < p.Progress.Total {
 				if _, err := n.advanceEach(s, collection, now); err != nil {
 					return err

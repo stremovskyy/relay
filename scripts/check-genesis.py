@@ -75,11 +75,16 @@ def check():
     assert recovered['positions'] != first['positions']
 
     request('/api/run', {}, 204)
-    for role, count in [('tree', 2), ('gravity', 3), ('caller', 2), ('tree', 1), ('gravity', 1), ('caller', 1)]:
+    for role, count in [('tree', 2), ('gravity', 6), ('gravity', 8), ('caller', 2), ('tree', 1), ('gravity', 1), ('caller', 1)]:
         instances = request('/api/scale', {'role': role, 'count': count})
         assert len(instances[role]) == count
         now = request('/api/frame')
         following = wait_for(lambda f: f['step'] > now['step'])
+        if role == 'gravity' and count > 1:
+            # A provider must leave siblings available to other replicas.
+            shared = wait_for(lambda f: f['step'] > following['step'] and
+                              len(set(f['workers'])) > 1)
+            assert len(shared['workers']) == 8 and set(shared['workers']) <= set(instances[role])
         assert following['session'] == first['session']
         print(f"{role} × {count}, reached step {following['step']}", flush=True)
     request('/api/pause', {}, 204)

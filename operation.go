@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // An invocation carries resolved arguments for one operation. A batch is a
@@ -107,30 +108,88 @@ func (n *Node) acceptInvocation(s *runState, m message, now int64) error {
 	return nil
 }
 
-// Providers retain business inputs and effects for retries and compensation.
-// They return results to the caller, never to downstream services.
-func (n *Node) report(s *runState, t *taskState, now int64) {
-	kind := "report"
+// A short coalescing interval lets fast read-only results supersede
+// progress. A slow handler still has a durable, scheduled progress report.
+const reportDelay = 25 * time.Millisecond
 
-	if t.Undo {
-		kind = "undo-result"
+// Take only unsent progress for this command. A claimed delivery may be
+// in flight and must retain its exact message ID and payload until ACK.
+func (s *runState) pendingReport(command string) *outbound {
+	for id, out := range s.Outbox {
+		m := out.Message
+
+		if out.Attempts == 0 && m.Kind == "report" && m.Reply == command && m.Outcome != nil {
+			delete(s.Outbox, id)
+
+			return out
+		}
 	}
 
+	return nil
+}
+
+func (n *Node) report(s *runState, t *taskState, now int64) {
+	kind := "report"
+	due := now
+	if t.Undo {
+		kind = "undo-result"
+	} else if t.Operation != nil && t.Operation.ReadOnly {
+		s.pendingReport(t.Command)
+
+		if t.Phase == executing {
+			due += reportDelay.Milliseconds()
+		}
+	}
+	n.enqueueReport(s, t, kind, taskOutcome(t), due)
+}
+
+func (n *Node) enqueueReport(s *runState, t *taskState, kind string, o outcome, due int64) {
+	n.enqueue(s, s.Origin, kind, due, func(m *message) {
+		m.Reply = s.Tasks[t.Node].Command
+		m.Outcome = &o
+	})
+}
+
+func (n *Node) reportWindow(s *runState, t *taskState, now int64, complete bool) {
+	due := now
 	o := taskOutcome(t)
+
+	// checkResultSize reserves a quarter of the envelope for metadata.
+	// With smaller limits keep the original per-transaction batches.
+	if t.Operation.ReadOnly && n.cfg.MaxMessageBytes >= 256<<10 {
+		if !complete && t.Problem == nil && !s.Stopping {
+			due += reportDelay.Milliseconds()
+		}
+
+		if prev := s.pendingReport(t.Command); prev != nil {
+			due = min(due, prev.NextAt)
+
+			for _, old := range prev.Message.Outcome.Children {
+				if c := s.Tasks[old.Step]; c != nil && !c.reportPending {
+					o.Children = append(o.Children, old)
+				}
+			}
+		}
+	}
 
 	for _, id := range t.Children {
 		child := s.Tasks[id]
 
-		if child.reportPending {
-			o.Children = append(o.Children, taskOutcome(child))
-			child.reportPending = false
+		if !child.reportPending {
+			continue
+		}
+
+		child.reportPending = false
+		o.Children = append(o.Children, taskOutcome(child))
+
+		// The outbox owns this result until ACK. Paged histories and
+		// compensation still require the provider's original values.
+		if t.Pages == nil && !t.Operation.Reversible && child.Phase == success {
+			child.Output = nil
 		}
 	}
 
-	n.enqueue(s, s.Origin, kind, now, func(m *message) {
-		m.Reply = s.Tasks[t.Node].Command
-		m.Outcome = &o
-	})
+	n.enqueueReport(s, t, "report", o, due)
 }
 
 // Publish one consistent view per changed window and transaction. Keep
@@ -149,7 +208,7 @@ func (n *Node) advanceOperations(s *runState, now int64) error {
 
 		t.childrenChanged = false
 		complete, failed := s.windowResult(t)
-		n.report(s, t, now)
+		n.reportWindow(s, t, now, complete)
 
 		if !complete {
 			continue

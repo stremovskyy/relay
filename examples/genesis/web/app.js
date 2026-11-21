@@ -34,9 +34,13 @@ function distribution() {
   $('bar').replaceChildren()
   const n = current.positions.length
   for (const [id, color] of map) {
-    let count = 0
+    let count = 0,
+      blocks = 0
     current.workers?.forEach((owner, i) => {
-      if (owner === id) count += Math.min(n - i * current.block, current.block)
+      if (owner === id) {
+        blocks++
+        count += Math.min(n - i * current.block, current.block)
+      }
     })
     const part = document.createElement('i')
     part.style.background = color
@@ -47,7 +51,7 @@ function distribution() {
     const dot = document.createElement('i'),
       value = document.createElement('span')
     dot.style.background = color
-    value.textContent = format(count) + ' stars'
+    value.textContent = blocks + (blocks === 1 ? ' block · ' : ' blocks · ') + format(count) + ' stars'
     line.append(dot, id.slice(0, 8) + (cluster.gravity.includes(id) ? '' : ' (offline)'), value)
     $('legend').append(line)
   }

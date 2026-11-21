@@ -65,7 +65,7 @@ handler still commits its own business rows and result together.
 
 With [shared tenant limits](OPERATIONS.md#shared-tenant-limits), the claim
 transaction also leases a tenant slot and admits one handler per run per pass.
-Without those limits, a fresh `ReadOnly` collection can reserve up to four times
+Without those limits, a fresh local `ReadOnly` collection can reserve up to four times
 the available handler slots within the current 32-item window. Only free
 slots start handlers. The claim transaction assigns a separate fencing
 token to each reserved item and defers its next claim until lease expiry.
@@ -83,7 +83,11 @@ Managed actions still acquire the journal lock and verify the token before
 recording intent. Mutable and atomic operations use ordinary slot claims.
 
 After a successful local group, the same transaction can seal the completed
-window and reserve the next siblings. Handlers start after that commit.
+window and reserve the next siblings. A remote provider claims only enough
+items to fill its available slots. Other replicas can claim the remaining
+items immediately. A provider completing read-only calls can claim more
+siblings in that transaction, within the window admitted by the caller.
+Handlers start after the claim commits.
 A worker yields after at most four consecutive successful groups. Partial
 completions, pending deliveries and cancellation return to the normal scan.
 
@@ -117,16 +121,26 @@ remaining windows run. Cancellation stops admission, skips unstarted items
 and waits for started work to settle. The provider reads the original values
 from its journal for compensation. For a remote `Each`, the caller sends
 one window of arguments at a time. The provider reports changed items
-together after each transaction. The caller seals completed windows and
-assembles the result in input order.
+together. For read-only operations it can combine unsent progress for
+the same command for up to 25 ms before it becomes due. The final result
+is due immediately. With message limits below 256 KiB, collections keep
+per-transaction reports to leave room for metadata. After a delivery
+attempt the message is immutable, including on retries after a lost ACK.
+The caller seals completed windows and assembles results in input order.
+
+A running worker may claim outgoing messages in the transaction that
+accepts a delivery or commits results. Publication starts only after
+commit. On failure the regular scheduler retries the durable outbox.
 
 A window of ordinary first-attempt successes stores the parent, the starting
 index and parallel arrays of inputs and outputs. A retry, effect, signal,
 deadline or failure keeps the detailed task records for the whole window.
 Assembly checks the index, item count and total result length as it copies
-JSON into a single output array. The local paged task holds one copy of the
-aggregate in the run record. Readers reconstruct local projections from it.
-Queued commands and replies retain their own payloads.
+JSON into a single output array. The caller stores collection and final
+results once per task and reconstructs projections on read. After success
+it can discard duplicate per-item outputs and handler inputs for irreversible
+steps. Reversible operations keep the values needed for compensation.
+Queued commands and replies retain their own payloads until acknowledgement.
 Once a direct array dependency has been paged and its consumers have
 bound their inputs, the caller can discard the binding copy.
 

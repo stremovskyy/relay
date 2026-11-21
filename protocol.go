@@ -160,7 +160,7 @@ func (n *Node) Receive(ctx context.Context, body []byte) error {
 		}
 	}
 
-	err = n.update(ctx, key, init, func(s *runState, tx store.Transaction) error {
+	err = n.updateAndPublish(ctx, key, init, func(s *runState, tx store.Transaction) error {
 		if s.Origin != m.Origin {
 			return ErrConflict
 		}

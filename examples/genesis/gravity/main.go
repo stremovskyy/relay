@@ -34,7 +34,8 @@ func serve() error {
 	service := relay.NewService(genesis.Gravity)
 	genesis.Compute.On(service).Bind(local.compute)
 
-	return worker.ServeWith(service, 2, 12*time.Millisecond)
+	// Each replica claims one block at a time from the shared journal.
+	return worker.ServeWith(service, 1, 3*time.Millisecond)
 }
 
 type solver struct {

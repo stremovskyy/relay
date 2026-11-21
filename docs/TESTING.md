@@ -167,6 +167,25 @@ Record tools, commands, skipped cases and infrastructure versions in release
 evidence. Keep workstation logs and credentials out of source packages.
 See the [release process](RELEASING.md).
 
+## Remote result exchange
+
+With the [external services](#external-modules) available, run the same
+two-service workflow on the memory, file, SQLite, PostgreSQL and MySQL
+journals. Use disposable databases.
+
+```sh
+go -C integration/sql test -tags relay_sqlite_test -run '^$' -bench BenchmarkRemoteEach -benchtime=2x -count=3 -benchmem -cpu 1
+```
+
+The provider returns 3 KiB of binary data per item in windows of 8 and 32.
+`Tick` drives the workflow over the in-memory transport, one handler per
+pass. The benchmark counts committed record updates, the sum of encoded
+record bytes written, and the count and size of Relay envelopes including
+ACKs. It excludes database framing, broker overhead and signing. The
+coalescing interval uses the store clock, so results vary by backend.
+Use [Genesis](../examples/genesis/README.md) to measure live replica
+scheduling with Redis and MySQL.
+
 ## Clean checkout
 
 The [Quickstart workflow](../.github/workflows/examples.yml) runs
