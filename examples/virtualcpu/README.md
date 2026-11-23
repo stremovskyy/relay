@@ -1,0 +1,170 @@
+# Virtual CPU
+
+The [Quickstart](../quickstart/main.go) squares 5 and 12 and adds the results.
+Here the largest computation any worker knows how to perform is one bit.
+
+Start a private Docker Compose project from the repository root with Bash
+and Docker Compose v2 (including `up --wait`).
+
+```sh
+./examples/virtualcpu/run.sh
+```
+
+Open [Virtual CPU](http://127.0.0.1:8091) and press **Run program**.
+Use `CPU_PORT=9091 ./examples/virtualcpu/run.sh` if the port is busy.
+The dashboard starts at level 9 with [squares.asm](programs/squares.asm).
+
+```asm
+LDI R1 5
+LDI R2 12
+MUL R3 R1 R1
+MUL R4 R2 R2
+ADD R0 R3 R4
+HALT
+```
+
+Select a row in **Execution trace** to inspect registers after that instruction.
+R3 becomes 25, R4 becomes 144, and the answer in R0 is **169** (`10101001`).
+The program uses all ten services, with 3,567 one-bit calls in 334 Relay workflows.
+Change 5 and 12 to 3 and 4 and run again to get 25. **Load file** reads text
+from your computer into the editor. **Reset** restores the selected example.
+
+Press Ctrl+C in the launching terminal to remove the containers, data and
+local application image. No external database, broker or other example is needed.
+
+## Follow a bit
+
+A [half adder](arithmetic.go) draws two wires, one for the sum and one
+for the carry.
+
+```go
+func (c *circuit) half(a, b wire) (wire, wire) {
+    return c.binary("XOR", a, b), c.binary("AND", a, b)
+}
+```
+
+1. The [controller](circuit.go) builds each instruction as a graph of wire
+   addresses. At one depth, all inputs have already arrived. Gates with the
+   same operation share a workflow of up to 256 items. Different groups can
+   run concurrently.
+2. The [contract](gates.go) is a read-only `Each` over three Boolean pins.
+   Each item computes one bit. Relay can batch items and retry transport
+   deliveries. The call count measures completed logical items, independent
+   of Redis message count or delivery attempts.
+3. Redis carries signed envelopes through Asynq. Each of the ten gate
+   containers binds exactly one operation. AND, OR, XOR, NOT, NAND, NOR
+   and XNOR implement the Boolean operations. MUX, SHIFT and REG share
+   the same two-input selector with different wiring.
+
+   | Service | A | B | Select = 1 |
+   |---|---|---|---|
+   | MUX | First input | Second input | Choose B |
+   | SHIFT | Previous lower bit | Previous higher bit | Shift right |
+   | REG | Previous value | New data | Latch new data |
+
+4. Results return in input order with the worker hostname. A clock edge
+   applies the completed circuit. The controller fetches and decodes
+   instructions, selects memory addresses, stores state and formats output.
+   The workers compute the data path, flags, branch decisions, next program
+   counter and register writes. Both the program and data memory are virtual.
+5. Select a gate to see a sample from its latest batch. **Run ↗** opens
+   the saved Relay status for that workflow. All services share a PostgreSQL
+   database, with journals scoped by service. Redis has a queue per service.
+
+## Thirteen runnable levels
+
+| Level | Circuit | Input and result |
+|---|---|---|
+| 1 | Half adder | `1 1` gives sum 0 and carry 1 |
+| 2 | Full adder | `1 1 1` includes carry-in, giving sum 1 and carry 1 |
+| 3 | 8-bit ripple adder | `25 144` gives 169 |
+| 4 | 64-bit parallel prefix adder | `18446744073709551615 1` gives 0 and carry 1 |
+| 5 | Multiplier | `13 13` gives a 16-bit product of 169 |
+| 6 | Restoring divider | `169 13` gives quotient 13 and remainder 0 |
+| 7 | ALU | `ADD 25 144` gives 169 with flags |
+| 8 | [Floating point unit](float.go) | `MUL 0x4a80 0x4a80` gives binary16 169. ADD and MUL round to nearest, ties to even, with subnormals, infinities and canonical NaN |
+| 9 | [8-bit CPU](cpu.go) | [Load, multiply, add and halt](programs/squares.asm) |
+| 10 | [RISC-V CPU](riscv.go) | [Execute a hex program](programs/squares.hex) and return x10 |
+| 11 | Multicore CPU | [Two independent programs](programs/dual.asm) have separate registers and PCs. Both cores issue into one circuit per cycle. The last adder joins their R0 values modulo 256 |
+| 12 | Teaching GPU | [Four SIMD lanes](programs/vector.asm) share a PC. VEC loads a vector and REDUCE broadcasts the byte sum into R0 |
+| 13 | Virtual computer | [Byte CPU with RAM and I/O](programs/computer.asm) saves the first square at address 42, reads it back and writes the result to OUT |
+
+### Byte programs
+
+Use one instruction per line, registers R0–R7 and unsigned decimal or
+`0x` hexadecimal bytes. Commas are optional. A `#` starts a comment.
+Results wrap at 8 bits. Jumps target zero-based instruction indices.
+
+| Form | Meaning |
+|---|---|
+| `LDI R1 5` | Load a constant |
+| `ADD R0 R1 R2` | Write R1 + R2 into R0. Also SUB, MUL, DIV, MOD, AND, OR, XOR, NAND, NOR and XNOR |
+| `NOT R0 R1` | Complement R1. SHL and SHR shift by one bit with zero fill |
+| `JMP 2`, `JZ R1 2`, `JNZ R1 2` | Jump always, on zero or on nonzero. Levels 9, 11 and 13 |
+| `HALT` | End this program and return R0 by default |
+| `---` | Separate the two programs at level 11 |
+| `VEC R1 1 2 8 10`, `REDUCE R1` | Set four lane values or sum them at level 12 |
+| `INPUT 5 12`, `IN R1`, `OUT R0` | At level 13 supply input before the first instruction, read a byte or append a byte to output. The final output byte takes precedence over R0 |
+| `ST 42 R1`, `LD R1 42` | Store or load one of 256 RAM bytes at level 13 |
+
+The trace shows Z for zero, N for the high bit, V for signed overflow on
+ADD/SUB and C for carry, no borrow, high product or shifted-out bit.
+Division by zero sets DIV0, returns quotient 255 and keeps the dividend
+as remainder.
+
+### RISC-V programs
+
+Level 10 reads one 32-bit instruction per line as eight hex digits.
+The decoder follows the [RV32I integer instruction layouts](https://docs.riscv.org/reference/isa/v20260120/unpriv/rv32.html)
+and the [MUL encoding](https://github.com/riscv/riscv-opcodes/blob/master/extensions/rv_m).
+It implements integer register and immediate operations, LUI, AUIPC,
+branches, JAL, JALR, MUL and naturally aligned byte, halfword and word
+loads and stores. Instruction ROM starts at PC 0. Data RAM is a separate
+1 KiB little-endian space. x0 stays zero. The clock already serializes
+memory accesses for FENCE. ECALL and EBREAK finish with x10 (a0).
+The example has no OS, privileged mode, ELF loader or other M instructions.
+
+## Replay and limits
+
+**Stop** disconnects the controller from the current request. Already
+accepted Relay work can finish. **Resume** reconstructs the machine from
+the same program and request ID. Each batch has a stable key derived from
+that input, the clock number and its first wire. Replaying completed gates
+reads their saved results. The counters include replayed items. Editing
+the source or starting another completed run creates a new execution.
+
+A JSON request is limited to 16 KiB, 128 nonempty lines, 128 cycles,
+150,000 gates and five minutes. The local dashboard has no login. The
+stack shares an ephemeral HMAC secret and database credentials within its
+private network. Only the controller publishes a loopback port. The
+journal grows until the stack is removed.
+
+To run a program without the browser, send JSON to the controller. The
+response is newline-delimited JSON with layer, step and done or error events.
+
+```sh
+curl -NsS http://127.0.0.1:8091/api/run -H 'Content-Type: application/json' \
+  -d '{"Level":9,"ID":"squares","Program":"LDI R1 5\nLDI R2 12\nMUL R3 R1 R1\nMUL R4 R2 R2\nADD R0 R3 R4\nHALT"}' \
+  | tail -1
+```
+
+Reuse the same ID, source and level for replay within this stack. Omit ID for
+a fresh run. `GET /api/levels` returns the example programs and
+`GET /api/runs/{id}` returns the journal status for a batch's Run ID.
+
+## Verify
+
+From the repository root, run the Go tests with Go 1.26+ and the distributed
+check with Docker Compose and Python 3.9+.
+
+```sh
+go -C examples/virtualcpu test -race ./...
+./examples/virtualcpu/run.sh --check
+```
+
+The [Go tests](machine_test.go) evaluate the wiring locally. The
+[distributed check](check.py) starts a new project on an ephemeral port,
+stops XOR, observes a pending Redis command and restarts the worker.
+It compares the reported workers to container IDs and every level 9 batch
+to Relay's journal, repeats the program with the same keys, changes the
+operands and executes all other levels.

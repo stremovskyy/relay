@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Virtual CPU · Relay</title>
+  <link rel="icon" href="/chip.svg">
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header><div class="wrap">
+    <img src="/chip.svg" width="34" height="34" alt="">
+    <h1>Virtual CPU</h1><span class="brand">Relay</span>
+    <span class="spacer"></span>
+    <span class="broker">Redis / Asynq</span>
+    <button id="guide">Guide <span>?</span></button>
+  </div></header>
+  <main class="wrap">
+    <div class="toolbar">
+      <div class="levels">
+        <button id="prev" aria-label="Previous level">‹</button>
+        <select id="level" aria-label="Level"></select>
+        <button id="next" aria-label="Next level">›</button>
+      </div>
+      <div id="status" role="status">Loading</div>
+      <button id="run" disabled>▶ &nbsp;Run program</button>
+    </div>
+    <div id="error" role="alert" hidden></div>
+    <div class="workbench">
+      <section class="source">
+        <div class="heading">
+          <h2>Program</h2><span class="spacer"></span>
+          <input id="file" hidden type="file" accept=".txt,.asm,.hex,.cpu">
+          <button id="load">Load file</button>
+          <button id="reset">Reset</button>
+        </div>
+        <div class="editor">
+          <pre id="numbers" aria-hidden="true"></pre>
+          <textarea id="code" spellcheck="false" autocapitalize="off" aria-label="Program source" wrap="off"></textarea>
+        </div>
+        <p id="hint"></p>
+      </section>
+      <section class="board">
+        <div class="heading">
+          <h2>Gate array</h2><span class="spacer"></span>
+          <span id="activity">Select a gate to inspect its signals</span>
+        </div>
+        <div id="gates"></div>
+        <div class="probe">
+          <strong id="probeName"></strong>
+          <span id="sample"></span>
+          <span class="spacer"></span>
+          <span id="worker"></span>
+          <a id="journal" hidden target="_blank" rel="noopener">Run ↗</a>
+        </div>
+      </section>
+    </div>
+    <section class="readout">
+      <div><h2>Output</h2><output id="output">—</output></div>
+      <div id="bits" aria-label="Output bits"></div>
+      <div><h2>Gate calls</h2><b id="calls">0</b></div>
+      <div><h2>Workflows</h2><b id="runs">0</b></div>
+      <div><h2>Workers</h2><b id="workers">0</b></div>
+      <div><h2>Elapsed</h2><b id="time">0.00 s</b></div>
+    </section>
+    <section class="trace">
+      <div class="heading">
+        <h2>Execution trace</h2>
+        <span id="current">Run to inspect each instruction</span>
+      </div>
+      <div class="history">
+        <div id="steps" aria-label="Completed instructions"></div>
+        <div id="registers" aria-label="Values after selected instruction"></div>
+      </div>
+    </section>
+  </main>
+  <dialog id="help">
+    <form method="dialog"><button aria-label="Close guide">×</button></form>
+    <h3>From one bit to a computer</h3>
+    <p>Pick one of 13 levels, edit the example or load a text file. Press <b>Run program</b> or Ctrl / ⌘ + Enter. Stop and resume to reopen the saved Relay workflows.</p>
+    <p>The controller groups independent gates by circuit depth. Redis delivers signed messages to separate services. Each Relay item computes one bit. Select a gate to see the first bit of its latest batch and open its journal status. Select a trace row to inspect the values at that step.</p>
+    <h3>8-bit instruction set</h3>
+    <p>Use R0–R7, decimal or 0x hex bytes. Commas are optional. Comments start with #. Branch targets count instructions from zero.</p>
+    <pre>LDI R1 5       Load a byte
+ADD R0 R1 R2   R0 ← R1 + R2
+NOT R0 R1      R0 ← ~R1
+JZ R1 5        Jump if R1 is zero
+JNZ R1 5       Jump if R1 is nonzero
+JMP 0          Jump unconditionally
+HALT           Return R0</pre>
+    <p>Binary operations include ADD, SUB, MUL, DIV, MOD, AND, OR, XOR, NAND, NOR and XNOR. NOT, SHL and SHR take one source. Byte results wrap. C is carry or no borrow, Z zero, N sign, V signed overflow on ADD/SUB and DIV0 division by zero.</p>
+    <p>Level 10 accepts RV32I hex words plus MUL. EBREAK and ECALL end the program. Level 11 runs two separate programs. Level 12 adds VEC and REDUCE with no jumps. Level 13 adds INPUT, IN, OUT, LD and ST. See the example README for exact limits.</p>
+  </dialog>
+</body>
+</html>

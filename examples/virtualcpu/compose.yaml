@@ -1,0 +1,55 @@
+x-node: &node
+  image: ${COMPOSE_PROJECT_NAME}-cpu
+  pull_policy: never
+  environment:
+    DATABASE_URL: postgres://cpu:${DB_PASSWORD:?use run.sh}@postgres/cpu?sslmode=disable
+    RELAY_SECRET: ${RELAY_SECRET:?use run.sh}
+  depends_on:
+    postgres: {condition: service_healthy}
+    redis: {condition: service_healthy}
+
+services:
+  postgres:
+    image: postgres:17.12@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
+    environment:
+      POSTGRES_USER: cpu
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+    volumes:
+      - ../../store/sqlstore/schema/postgres.sql:/docker-entrypoint-initdb.d/journal.sql:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "cpu"]
+      interval: 1s
+      timeout: 3s
+      retries: 45
+  redis:
+    image: redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 1s
+      timeout: 3s
+      retries: 30
+
+  cpu:
+    <<: *node
+    build:
+      context: ../..
+      dockerfile: examples/virtualcpu/Dockerfile
+    command: [cpu]
+    networks: [default, web]
+    ports: ["127.0.0.1:${CPU_PORT:-8091}:8080"]
+  and:   {<<: *node, command: [and]}
+  or:    {<<: *node, command: [or]}
+  xor:   {<<: *node, command: [xor]}
+  not:   {<<: *node, command: [not]}
+  nand:  {<<: *node, command: [nand]}
+  nor:   {<<: *node, command: [nor]}
+  xnor:  {<<: *node, command: [xnor]}
+  mux:   {<<: *node, command: [mux]}
+  shift: {<<: *node, command: [shift]}
+  reg:   {<<: *node, command: [reg]}
+
+networks:
+  default:
+    internal: true
+  web:
