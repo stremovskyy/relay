@@ -86,10 +86,11 @@ func build(ctx context.Context, source []byte) (Image, error) {
 	if err := os.WriteFile(filepath.Join(dir, "memory.ld"), []byte(layout), 0600); err != nil {
 		return Image{}, err
 	}
-	if _, err = tool(ctx, dir, "as", source, "-march=rv32im", "-mabi=ilp32", "-mno-relax", "-o", "program.o", "-"); err != nil {
+	if _, err = tool(ctx, dir, "as", append(source, '\n'), "-march=rv32im", "-mabi=ilp32", "-mno-relax", "-o", "program.o", "-"); err != nil {
 		return Image{}, err
 	}
-	if _, err = tool(ctx, dir, "ld", nil, "-m", "elf32lriscv", "--no-relax", "--orphan-handling=error", "-T", "memory.ld", "-o", "program.elf", "program.o"); err != nil {
+	if _, err = tool(ctx, dir, "ld", nil, "-m", "elf32lriscv", "--no-relax",
+		"--orphan-handling=error", "-T", "memory.ld", "-o", "program.elf", "program.o"); err != nil {
 		return Image{}, err
 	}
 	f, err := elf.Open(filepath.Join(dir, "program.elf"))

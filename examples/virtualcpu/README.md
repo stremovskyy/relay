@@ -13,6 +13,8 @@ and Docker Compose v2 (including `up --wait`).
 Open [Virtual CPU](http://127.0.0.1:8091) and press **Run program**.
 Use `CPU_PORT=9091 ./examples/virtualcpu/run.sh` if the port is busy.
 The dashboard starts at level 9 with [squares.asm](programs/squares.asm).
+For standard [RISC-V assembly](#risc-v-programs), choose level 10 or load a
+`.s` file directly. The Docker build installs the assembler inside the demo.
 
 ```asm
 LDI R1 5
@@ -30,7 +32,7 @@ Change 5 and 12 to 3 and 4 and run again to get 25. **Load file** reads text
 from your computer into the editor. **Reset** restores the selected example.
 
 Press Ctrl+C in the launching terminal to remove the containers, data and
-local application image. No external database, broker or other example is needed.
+local application images. No external database, broker or other example is needed.
 
 ## Follow a bit
 
@@ -84,7 +86,7 @@ func (c *circuit) half(a, b wire) (wire, wire) {
 | 7 | ALU | `ADD 25 144` gives 169 with flags |
 | 8 | [Floating point unit](float.go) | `MUL 0x4a80 0x4a80` gives binary16 169. ADD and MUL round to nearest, ties to even, with subnormals, infinities and canonical NaN |
 | 9 | [8-bit CPU](cpu.go) | [Load, multiply, add and halt](programs/squares.asm) |
-| 10 | [RISC-V CPU](riscv.go) | [Execute a hex program](programs/squares.hex) and return x10 |
+| 10 | [RISC-V CPU](riscv.go) | [Assemble a program](programs/squares.s) or [load machine words](programs/squares.hex) and return a0 |
 | 11 | Multicore CPU | [Two independent programs](programs/dual.asm) have separate registers and PCs. Both cores issue into one circuit per cycle. The last adder joins their R0 values modulo 256 |
 | 12 | Teaching GPU | [Four SIMD lanes](programs/vector.asm) share a PC. VEC loads a vector and REDUCE broadcasts the byte sum into R0 |
 | 13 | Virtual computer | [Byte CPU with RAM and I/O](programs/computer.asm) saves the first square at address 42, reads it back and writes the result to OUT |
@@ -114,15 +116,50 @@ as remainder.
 
 ### RISC-V programs
 
-Level 10 reads one 32-bit instruction per line as eight hex digits.
-The decoder follows the [RV32I integer instruction layouts](https://docs.riscv.org/reference/isa/v20260120/unpriv/rv32.html)
-and the [MUL encoding](https://github.com/riscv/riscv-opcodes/blob/master/extensions/rv_m).
-It implements integer register and immediate operations, LUI, AUIPC,
-branches, JAL, JALR, MUL and naturally aligned byte, halfword and word
-loads and stores. Instruction ROM starts at PC 0. Data RAM is a separate
-1 KiB little-endian space. x0 stays zero. The clock already serializes
-memory accesses for FENCE. ECALL and EBREAK finish with x10 (a0).
-The example has no OS, privileged mode, ELF loader or other M instructions.
+Use **Load file** with [squares.s](programs/squares.s), or paste the
+following into level 10 and press **Run program**. The trace pairs each
+PC with its machine word and disassembled instruction. For example, the
+first `li` becomes `addi t0,zero,5`.
+
+```asm
+.text
+.globl _start
+_start:
+    li  t0, 5
+    li  t1, 12
+    mul t2, t0, t0
+    mul t3, t1, t1
+    add a0, t2, t3
+    ebreak
+```
+
+Try [sum.s](programs/sum.s) for a loop over an array in RAM. The
+[assembler](assembler/server.go) runs GNU as and ld in a separate container
+on a private network with the controller. It receives no database or broker
+credentials and has a read-only root filesystem and temporary work directory.
+It returns instructions, initialized data, the entry address and a listing.
+The virtual processor executes the program through the same Relay gates as
+the hex loader. Assembly and linking errors appear before any gate calls.
+
+- Write a single source file in [GNU RISC-V syntax](https://sourceware.org/binutils/docs/as/RISC_002dV_002dOptions.html)
+  for RV32IM and the ILP32 ABI. Use labels, macros, pseudoinstructions
+  such as `li`, `la`, `call` and `ret`, and normal integer registers.
+  Both `.s` and `.S` go straight to the assembler without a C preprocessor.
+  Select level 10 first when loading a RISC-V `.asm` file.
+- The [linker script](assembler/memory.ld) puts up to 128 machine words
+  in ROM at address 0. Export `.globl _start` to choose an entry point.
+  Without an exported entry point the first instruction runs.
+  RAM is 1 KiB, little-endian and naturally aligned. Static data
+  (`.data`, `.rodata`, `.bss`) starts at 0x200. The stack starts at
+  0x400 and grows down. Leave space for both in the upper 512 bytes.
+- The decoder implements [RV32I integer operations](https://docs.riscv.org/reference/isa/v20260120/unpriv/rv32.html)
+  and the [M extension](https://docs.riscv.org/reference/isa/unpriv/m-st-ext.html).
+  FENCE is satisfied by the sequential clock. End with `ebreak` or `ecall`
+  to display the unsigned value of `a0` (x10). The machine has no OS,
+  system calls, privileged mode, compressed instructions or floating-point
+  instructions. The standalone FPU exercise is at level 8.
+- Raw hex still accepts one 32-bit instruction per line as eight hex digits.
+  Hex programs start at PC 0 with zeroed registers and RAM.
 
 ## Replay and limits
 
@@ -135,8 +172,8 @@ the source or starting another completed run creates a new execution.
 
 A JSON request is limited to 16 KiB, 128 nonempty lines, 128 cycles,
 150,000 gates and five minutes. The local dashboard has no login. The
-stack shares an ephemeral HMAC secret and database credentials within its
-private network. Only the controller publishes a loopback port. The
+controller and gate workers share an ephemeral HMAC secret and database
+credentials within their private network. Only the controller publishes a loopback port. The
 journal grows until the stack is removed.
 
 To run a program without the browser, send JSON to the controller. The
@@ -167,4 +204,5 @@ The [Go tests](machine_test.go) evaluate the wiring locally. The
 stops XOR, observes a pending Redis command and restarts the worker.
 It compares the reported workers to container IDs and every level 9 batch
 to Relay's journal, repeats the program with the same keys, changes the
-operands and executes all other levels.
+operands and executes all other levels. It also checks RISC-V calls,
+backward branches, initial data, hex compatibility and diagnostics.

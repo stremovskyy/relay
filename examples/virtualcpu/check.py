@@ -4,6 +4,7 @@ import json
 import subprocess
 import sys
 import time
+from pathlib import Path
 from urllib.request import urlopen
 
 host = sys.argv[1]
@@ -91,4 +92,27 @@ for level, result in enumerate(['0', '1', '169', '0', '169', '13', '169', '169',
                                 '169', '169', '169', '169', '169'], 1):
     if level != 9:
         execute(level, levels[level-1]['Program'], result)
-print('Passed all 13 levels, queue recovery, journal counts and replay.')
+# Text programs pass through GNU as and ld. Check the entry address when
+# a subroutine precedes _start and verify both paths through a backward branch.
+_, _, trace = execute(10, '''
+.globl _start
+inc:
+    addi a0, a0, 1
+    ret
+_start:
+    li a0, 41
+    call inc
+    ebreak
+''', '42')
+assert trace[0]['PC'] == '12' and trace[0]['x10'] == '41'
+_, _, trace = execute(10, Path('programs/sum.s').read_text(), '169')
+assert [row['x7'] for row in trace if row['PC'] == '20'] == ['25', '144']
+execute(10, '02a00513\n00100073', '42')
+
+for bad in ('invalid_op a0, x0', 'call MissingLabel', '.text\n.space 516',
+            '.data\n.space 516\n.text\nebreak'):
+    body = json.dumps(dict(Level=10, Program=bad)).encode()
+    with urlopen(host + '/api/run', body, timeout=10) as response:
+        error = json.load(response)
+        assert error['Type'] == 'error' and error['Count'] == 0 and 'assembly failed' in error['Result'], error
+print('Passed all 13 levels, queue recovery, journal counts, replay and RV32IM assembly.')

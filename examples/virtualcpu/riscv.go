@@ -145,7 +145,13 @@ func (m *machine) runRV(img assembler.Image, regs [32]uint32, ram [1024]byte) (s
 			if img.Listing[pc] == "" {
 				label += "  " + trap
 			}
-			return result, m.step(label, map[string]string{"x10": result})
+			values := map[string]string{"PC": fmt.Sprint(pc), "x10": result}
+			for i, v := range regs {
+				if v != 0 {
+					values[fmt.Sprintf("x%d", i)] = fmt.Sprint(v)
+				}
+			}
+			return result, m.step(label, values)
 		}
 		c := newCircuit()
 		op, rd, f3, f7 := ins&127, (ins>>7)&31, (ins>>12)&7, ins>>25
@@ -266,7 +272,7 @@ func (m *machine) runRV(img assembler.Image, regs [32]uint32, ram [1024]byte) (s
 		}
 		values["PC"] = fmt.Sprint(pc)
 		for i, v := range regs {
-			if v != 0 || i == int(rd) {
+			if v != 0 || data != nil && i == int(rd) {
 				values[fmt.Sprintf("x%d", i)] = fmt.Sprint(v)
 			}
 		}

@@ -13,5 +13,4 @@ SECTIONS {
   } > RAM
   /DISCARD/ : { *(.riscv.attributes .comment .note.GNU-stack) }
 }
-PROVIDE(_start = 0);
 ENTRY(_start)
