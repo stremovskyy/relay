@@ -10,11 +10,11 @@ if [[ ${1:-} == --check ]]; then export CPU_PORT=0; fi
 
 cleanup() {
   docker compose --progress quiet down --volumes
-  docker image rm "$COMPOSE_PROJECT_NAME-cpu" >/dev/null 2>&1 || true
+  docker image rm "$COMPOSE_PROJECT_NAME-cpu" "$COMPOSE_PROJECT_NAME-assembler" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
 trap 'exit 0' INT TERM
-docker compose --progress quiet build cpu
+docker compose --progress quiet build cpu assembler
 docker compose --progress quiet up --no-build --detach --wait
 address=$(docker compose port cpu 8080)
 if [[ ${1:-} == --check ]]; then

@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+
+	"github.com/stremovskyy/relay/examples/virtualcpu/assembler"
 )
 
 func rvWord(n uint32) word { return constant(32, uint64(n)) }
@@ -22,8 +24,8 @@ func (c *circuit) rvALU(a, b word, f3, f7 uint32, immediate bool) word {
 		f7 = 0
 	}
 	switch {
-	case f7 == 1 && f3 == 0 && !immediate:
-		return c.multiply(a, b, 32)
+	case f7 == 1 && !immediate:
+		return c.rvMultiplyDivide(a, b, f3)
 	case f7 == 32 && f3 == 0 && !immediate:
 		diff, _ := c.sub(a, b)
 		return diff
@@ -51,35 +53,99 @@ func (c *circuit) rvALU(a, b word, f3, f7 uint32, immediate bool) word {
 	}
 }
 
-// RV32 integer machine words, separate instruction ROM and 1 KiB data RAM.
-// Decode just rewires immediate fields. ALU, branch, address calculation
-// and write-back all use the same workers as the byte machine.
-func (m *machine) riscv(code [][]string) (string, error) {
-	rom := make([]uint32, len(code))
-	for i, line := range code {
-		s := strings.TrimPrefix(line[0], "0X")
-		u, err := strconv.ParseUint(s, 16, 32)
-		if err != nil || len(line) != 1 || len(s) != 8 {
-			return "", fmt.Errorf("expected 8 hex digits at PC %d", 4*i)
+// Two's complement controlled by a wire. Signed division uses absolute
+// values and restores the signs of quotient and remainder separately.
+func (c *circuit) negateIf(w word, sign wire) word {
+	negative, _ := c.sub(rvWord(0), w)
+	return c.bus("MUX", w, negative, sign)
+}
+
+func (c *circuit) rvMultiplyDivide(a, b word, op uint32) word {
+	switch op {
+	case 0: // MUL
+		return c.multiply(a, b, 32)
+	case 1, 2, 3: // MULH, MULHSU, MULHU
+		high := c.multiply(a, b, 64)[32:]
+		// Sign-extending one input subtracts the other from the high half.
+		if op != 3 {
+			high, _ = c.sub(high, c.bus("MUX", rvWord(0), b, a[31]))
 		}
-		rom[i] = uint32(u)
+		if op == 1 {
+			high, _ = c.sub(high, c.bus("MUX", rvWord(0), a, b[31]))
+		}
+		return high
+	default: // DIV, DIVU, REM, REMU
+		left, right := a, b
+		signed := op == 4 || op == 6
+		if signed {
+			left, right = c.negateIf(a, a[31]), c.negateIf(b, b[31])
+		}
+		q, r, zero := c.divide(left, right)
+		if op >= 6 {
+			if signed {
+				return c.negateIf(r, a[31])
+			}
+			return r
+		}
+		if signed {
+			sign := c.binary("AND", c.binary("XOR", a[31], b[31]), c.not(zero))
+			return c.negateIf(q, sign)
+		}
+		return q
 	}
-	var pc uint32
+}
+
+// Preserve raw ROM input. Assembly is case sensitive and needs the original
+// whitespace, comments and labels, so send the untouched source to GNU as.
+func (m *machine) riscv(source string, code [][]string) (string, error) {
+	var img assembler.Image
 	var regs [32]uint32
 	var ram [1024]byte
+	first := code[0][0]
+	_, hexErr := strconv.ParseUint(first, 16, 32)
+	if strings.HasPrefix(first, "0X") || (hexErr == nil && len(code[0]) == 1) {
+		for i, line := range code {
+			s := strings.TrimPrefix(line[0], "0X")
+			u, err := strconv.ParseUint(s, 16, 32)
+			if err != nil || len(line) != 1 || len(s) != 8 {
+				return "", fmt.Errorf("expected 8 hex digits at PC %d", 4*i)
+			}
+			img.Code = append(img.Code, uint32(u))
+		}
+	} else {
+		var err error
+		img, err = assembler.Assemble(m.ctx, source)
+		if err != nil {
+			return "", err
+		}
+		copy(ram[512:], img.Data)
+		regs[2] = uint32(len(ram)) // initial stack pointer
+	}
+	return m.runRV(img, regs, ram)
+}
+
+// Fetch and decode use the same data path for assembled and hex programs.
+func (m *machine) runRV(img assembler.Image, regs [32]uint32, ram [1024]byte) (string, error) {
+	rom, pc := img.Code, img.Entry
 	for cycle := 0; cycle < 128; cycle++ {
 		if pc%4 != 0 || pc/4 >= uint32(len(rom)) {
 			return "", fmt.Errorf("invalid instruction address %d", pc)
 		}
 		ins := rom[pc/4]
 		label := fmt.Sprintf("%04x  %08x", pc, ins)
+		if asm := img.Listing[pc]; asm != "" {
+			label += "  " + asm
+		}
 		if ins == 0x00100073 || ins == 0x00000073 {
 			trap := "EBREAK"
 			if ins == 0x73 {
 				trap = "ECALL"
 			}
 			result := fmt.Sprint(regs[10])
-			return result, m.step(label+"  "+trap, map[string]string{"x10": result})
+			if img.Listing[pc] == "" {
+				label += "  " + trap
+			}
+			return result, m.step(label, map[string]string{"x10": result})
 		}
 		c := newCircuit()
 		op, rd, f3, f7 := ins&127, (ins>>7)&31, (ins>>12)&7, ins>>25

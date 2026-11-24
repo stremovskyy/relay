@@ -214,7 +214,7 @@ async function run() {
     if ($('status').dataset.mode !== 'done') throw new Error('Stream ended before completion');
     resumeID = null;
   } catch (err) {
-    resumeID = ID;
+    resumeID = !active.signal.aborted && frames.length === 0 && workflows === 0 ? null : ID;
     if (active.signal.aborted) status('Stopped');
     else showError(err.message);
   } finally {
@@ -241,7 +241,9 @@ try {
     if (!file) return;
     $('file').value = '';
     if (file.size > 16384) { showError('Choose a text file under 16 KiB'); return; }
-    $('code').value = await file.text();
+    const text = await file.text();
+    if (/\.(s|hex)$/i.test(file.name)) choose(10);
+    $('code').value = text;
     edit();
   };
   $('code').oninput = edit;

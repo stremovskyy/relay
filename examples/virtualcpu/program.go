@@ -12,7 +12,7 @@ type lesson struct{ Name, Hint, Program string }
 //go:embed programs/squares.asm
 var squares string
 
-//go:embed programs/squares.hex
+//go:embed programs/squares.s
 var rvSquares string
 
 //go:embed programs/dual.asm
@@ -34,7 +34,7 @@ var levels = []lesson{
 	{"ALU", "ADD SUB MUL DIV MOD AND OR XOR NAND NOR XNOR take two bytes. NOT SHL SHR take one.", "ADD 25 144"},
 	{"Floating point unit", "ADD or MUL on two binary16 hex patterns. 0x4a80 is 13. Round to nearest, ties to even.", "MUL 0x4a80 0x4a80"},
 	{"8-bit CPU", "Eight byte registers. Load two numbers, square each and add. HALT returns R0.", strings.TrimSpace(squares)},
-	{"RISC-V CPU", "One RV32 machine word in hex per line. EBREAK returns x10 (a0).", strings.TrimSpace(rvSquares)},
+	{"RISC-V CPU", "GNU RISC-V assembly (RV32IM) or hex. Use EBREAK or ECALL to return a0.", strings.TrimSpace(rvSquares)},
 	{"Multicore CPU", "Separate two independent programs with ---. The final adder joins both R0 values.", strings.TrimSpace(dual)},
 	{"GPU", "Four SIMD lanes share one instruction stream. VEC loads four bytes. REDUCE sums a vector into R0.", strings.TrimSpace(vector)},
 	{"Virtual computer", "INPUT supplies bytes. IN reads one, ST and LD access RAM, OUT writes the result.", strings.TrimSpace(computer)},
@@ -86,7 +86,7 @@ func (m *machine) execute(level int, source string) error {
 	case 9, 11, 12, 13:
 		result, err = m.cpu(level, code)
 	case 10:
-		result, err = m.riscv(code)
+		result, err = m.riscv(source, code)
 	default:
 		if len(code) != 1 {
 			return fmt.Errorf("expected a single line")

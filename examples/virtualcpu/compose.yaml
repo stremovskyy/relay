@@ -30,13 +30,29 @@ services:
       timeout: 3s
       retries: 30
 
+  assembler:
+    image: ${COMPOSE_PROJECT_NAME}-assembler
+    pull_policy: never
+    build:
+      context: ../..
+      dockerfile: examples/virtualcpu/Dockerfile
+      target: assembler
+    networks: [assembly]
+    read_only: true
+    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=8m,mode=1777"]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 32
+    mem_limit: 192m
+    cpus: 1
+
   cpu:
     <<: *node
     build:
       context: ../..
       dockerfile: examples/virtualcpu/Dockerfile
     command: [cpu]
-    networks: [default, web]
+    networks: [default, web, assembly]
     ports: ["127.0.0.1:${CPU_PORT:-8091}:8080"]
   and:   {<<: *node, command: [and]}
   or:    {<<: *node, command: [or]}
@@ -53,3 +69,5 @@ networks:
   default:
     internal: true
   web:
+  assembly:
+    internal: true

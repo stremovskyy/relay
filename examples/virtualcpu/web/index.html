@@ -31,7 +31,7 @@
       <section class="source">
         <div class="heading">
           <h2>Program</h2><span class="spacer"></span>
-          <input id="file" hidden type="file" accept=".txt,.asm,.hex,.cpu">
+          <input id="file" hidden type="file" accept=".txt,.asm,.s,.S,.hex,.cpu">
           <button id="load">Load file</button>
           <button id="reset">Reset</button>
         </div>
@@ -90,7 +90,7 @@ JNZ R1 5       Jump if R1 is nonzero
 JMP 0          Jump unconditionally
 HALT           Return R0</pre>
     <p>Binary operations include ADD, SUB, MUL, DIV, MOD, AND, OR, XOR, NAND, NOR and XNOR. NOT, SHL and SHR take one source. Byte results wrap. C is carry or no borrow, Z zero, N sign, V signed overflow on ADD/SUB and DIV0 division by zero.</p>
-    <p>Level 10 accepts RV32I hex words plus MUL. EBREAK and ECALL end the program. Level 11 runs two separate programs. Level 12 adds VEC and REDUCE with no jumps. Level 13 adds INPUT, IN, OUT, LD and ST. See the example README for exact limits.</p>
+    <p>Level 10 accepts GNU RISC-V assembly (.s, .asm) or RV32IM hex words. Use .text for code and .data for values. EBREAK or ECALL returns a0. The processor supports 128 instructions and 1 KiB of RAM. Level 11 runs two separate programs. Level 12 adds VEC and REDUCE with no jumps. Level 13 adds INPUT, IN, OUT, LD and ST. See the example README for exact limits.</p>
   </dialog>
 </body>
 </html>

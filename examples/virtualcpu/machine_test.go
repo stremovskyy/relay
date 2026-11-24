@@ -6,6 +6,7 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 )
@@ -60,7 +61,16 @@ func run(t *testing.T, level int, source string) (event, []event) {
 func TestPrograms(t *testing.T) {
 	for i, l := range levels {
 		t.Run(l.Name, func(t *testing.T) {
-			end, trace := run(t, i+1, l.Program)
+			source := l.Program
+			if i+1 == 10 {
+				// The Docker check exercises GNU as. Local tests use raw words.
+				hex, err := os.ReadFile("programs/squares.hex")
+				if err != nil {
+					t.Fatal(err)
+				}
+				source = string(hex)
+			}
+			end, trace := run(t, i+1, source)
 			want := []string{"0", "1", "169", "0", "169", "13", "169", "169", "169", "169", "169", "169", "169"}[i]
 			if end.Result != want {
 				t.Fatalf("got %s want %s", end.Result, want)
@@ -202,6 +212,32 @@ func TestHTTP(t *testing.T) {
 		handler.ServeHTTP(w, r)
 		if w.Code != tc.want || tc.want == 200 && !strings.Contains(w.Body.String(), `"Count":2`) {
 			t.Errorf("%d %s", w.Code, w.Body.String())
+		}
+	}
+}
+
+func TestRV32M(t *testing.T) {
+	for _, pair := range [][2]uint32{
+		{0, 0}, {0x80000000, 0xffffffff}, {0xffffffff, 0}, {17, 5},
+		{0xffffffef, 5}, {0xffffffef, 0xfffffffb}, {0x12345678, 0x98765432},
+	} {
+		x, y := pair[0], pair[1]
+		sx, sy := int64(int32(x)), int64(int32(y))
+		want := [8]uint32{
+			x * y, uint32(sx * sy >> 32), uint32(sx * int64(y) >> 32), uint32(uint64(x) * uint64(y) >> 32),
+			0xffffffff, 0xffffffff, x, x,
+		}
+		if y != 0 {
+			want[4], want[5] = uint32(sx/sy), x/y
+			want[6], want[7] = uint32(sx%sy), x%y
+		}
+		for op, expected := range want {
+			c := newCircuit()
+			out := c.rvALU(rvWord(x), rvWord(y), uint32(op), 1, false)
+			settle(c)
+			if v := c.value(out); v != uint64(expected) {
+				t.Fatalf("RV32M funct3 %d, inputs %08x %08x: got %08x want %08x", op, x, y, v, expected)
+			}
 		}
 	}
 }

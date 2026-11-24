@@ -14,15 +14,19 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/stremovskyy/relay"
 	relayasynq "github.com/stremovskyy/relay/adapters/asynq"
+	"github.com/stremovskyy/relay/examples/virtualcpu/assembler"
 	"github.com/stremovskyy/relay/security"
 	"github.com/stremovskyy/relay/store/sqlstore"
 )
 
 func main() {
 	if len(os.Args) != 2 {
-		log.Fatal("expected cpu or one gate name")
+		log.Fatal("expected assembler, cpu or one gate name")
 	}
 	role := os.Args[1]
+	if role == "assembler" {
+		log.Fatal(assembler.Serve())
+	}
 	if role != "cpu" && gates[strings.ToUpper(role)] == nil {
 		log.Fatal("unknown gate")
 	}
