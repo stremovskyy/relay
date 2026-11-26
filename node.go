@@ -267,7 +267,7 @@ func (n *Node) update(
 }
 
 // Claim due deliveries in the same commit that produced them. Only a
-// running worker publishes here. Tick and submission remain independent.
+// running worker publishes here. Tick still runs one bounded pass.
 func (n *Node) updateAndPublish(
 	ctx context.Context,
 	key store.Key,
@@ -284,8 +284,14 @@ func (n *Node) updateAndPublish(
 		return err
 	}
 
-	// The operation has committed. A delivery error leaves a fenced retry
-	// in the journal and must not cause the handler to run again.
+	n.publishCommitted(ctx, batch)
+
+	return nil
+}
+
+// Delivery errors leave a fenced retry in the journal. They cannot
+// roll back the commit or cause a handler to run again.
+func (n *Node) publishCommitted(ctx context.Context, batch []message) {
 	if len(batch) > 0 {
 		if err := n.publish(ctx, batch); err != nil {
 			n.cfg.Logger.ErrorContext(
@@ -294,14 +300,12 @@ func (n *Node) updateAndPublish(
 				"service",
 				n.cfg.Service,
 				"run",
-				key.Run,
+				batch[0].Run,
 				"error",
 				err,
 			)
 		}
 	}
-
-	return nil
 }
 
 func (n *Node) transact(
@@ -343,7 +347,7 @@ func (n *Node) transact(
 
 		s.UpdatedAt = tx.Now().UnixMilli()
 
-		if batch != nil && s.MessageSequence != sequence {
+		if batch != nil && !s.refilled && s.MessageSequence != sequence {
 			*batch = n.claimMessages(s, s.UpdatedAt)
 		}
 

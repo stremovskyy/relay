@@ -68,7 +68,7 @@ func benchmarkSizes(b *testing.B, sizes []int) {
 	}
 }
 
-func openJournal(b *testing.B, backend string) store.Store {
+func openJournal(b testing.TB, backend string) store.Store {
 	b.Helper()
 	driver, dsn := backend, ""
 

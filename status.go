@@ -36,7 +36,7 @@ func (r Run[O]) Status(ctx context.Context) (RunStatus, error) {
 // Status reads the local projection. Read workflow status on the caller.
 // Use InspectPage on an operation provider for its execution details.
 func (n *Node) Status(ctx context.Context, tenant, id string) (RunStatus, error) {
-	if tenant == "" || len(id) != 64 {
+	if tenant == "" || !digestPattern.MatchString(id) {
 		return RunStatus{}, store.ErrNotFound
 	}
 
@@ -84,6 +84,10 @@ func (n *Node) recordStatus(ctx context.Context, row store.Record) (RunStatus, e
 
 	s, err := n.decodeState(row)
 	if err != nil {
+		return RunStatus{}, err
+	}
+
+	if _, err = n.joinParts(ctx, s, row.Revision); err != nil {
 		return RunStatus{}, err
 	}
 

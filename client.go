@@ -151,7 +151,7 @@ func (s Submission[I, O]) submit(ctx context.Context, prepare func(Transaction) 
 	identity, _ := json.Marshal([]string{n.cfg.Namespace, n.cfg.Service, c.tenant, m.Name, c.key})
 	id := digest(identity)
 	inputHash := digest(raw)
-	err = n.update(ctx, n.key(c.tenant, id), func(now int64) *runState {
+	err = n.submit(ctx, n.key(c.tenant, id), func(now int64) *runState {
 		s := newState(id, c.tenant, n.cfg.Service, now)
 		s.Manifest = &m
 		s.Control = &controlState{Global: map[string]outcome{}}
@@ -222,7 +222,7 @@ func (r Run[O]) Snapshot(ctx context.Context) (Snapshot, error) {
 }
 
 func (n *Node) readRun(ctx context.Context, tenant, id string) (*runState, uint64, error) {
-	if tenant == "" || len(id) != 64 {
+	if tenant == "" || !digestPattern.MatchString(id) {
 		return nil, 0, store.ErrNotFound
 	}
 
@@ -232,8 +232,13 @@ func (n *Node) readRun(ctx context.Context, tenant, id string) (*runState, uint6
 	}
 
 	s, err := n.decodeState(row)
+	if err != nil {
+		return nil, 0, err
+	}
 
-	return s, row.Revision, err
+	rev, err := n.joinParts(ctx, s, row.Revision)
+
+	return s, rev, err
 }
 
 // Snapshot reads the latest local projection and expands all projected collection items.
@@ -426,13 +431,13 @@ func (r Run[O]) Cancel(ctx context.Context) error {
 // keys, unresolved effects, saved results and compensation history.
 // The application must authorize the operator before calling Resume.
 func (n *Node) Resume(ctx context.Context, tenant, id, step string) error {
-	return n.update(ctx, n.key(tenant, id), nil, func(s *runState, tx store.Transaction) error {
+	return n.updateItem(ctx, tenant, id, step, func(s *runState, tx store.Transaction) error {
 		t := s.Tasks[step]
 		if t == nil {
 			return store.ErrNotFound
 		}
 
-		if s.delegated(t) {
+		if s.delegated(t) && !t.assemblyPaused() {
 			return store.ErrNotFound
 		}
 
@@ -444,7 +449,9 @@ func (n *Node) Resume(ctx context.Context, tenant, id, step string) error {
 			return ErrTooLate
 		}
 
-		if s.Control != nil && !t.Started && !t.Undo && t.Parent == "" {
+		if t.assemblyPaused() {
+			t.Phase = grouping
+		} else if s.Control != nil && !t.Started && !t.Undo && t.Parent == "" {
 			// Input binding and fanout limits can park a plan node before
 			// execution. Let advance recheck them before any handler runs.
 			t.Phase = waiting

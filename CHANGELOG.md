@@ -4,9 +4,11 @@
 
 ### Distributed execution
 
-- Remote `Each` providers claim only available handler slots. Read-only
-  operations combine unsent progress and can claim sibling work as they
-  commit. Caller journals omit redundant copies of completed results.
+- Remote read-only `Each` windows can use up to four independent provider
+  records. Workers batch fast results, retain per-item leases and let
+  the caller assemble results in input order. Caller journals omit redundant
+  copies of completed results. Upgrade callers and providers together
+  before starting new runs with partitioned providers.
 
 - Only the caller registers the workflow. It resolves inputs, schedules
   operations, assembles ordered `Each` results and handles cancellation and

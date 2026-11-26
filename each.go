@@ -130,12 +130,14 @@ func (t *taskState) validPages(count uint64, limit int) bool {
 		last = r.First + uint64(next-r.Index-1)
 	}
 
-	if t.Phase == grouping {
+	if t.Phase == grouping || t.assemblyPaused() {
+		start, end := t.bounds(min(eachWindow, g.Total-g.Done))
+
 		return g.Done%eachWindow == 0 && g.Done < g.Total &&
-			(len(t.Children) == min(eachWindow, g.Total-g.Done) || (t.Operation != nil && len(t.Children) == 0))
+			(len(t.Children) == end-start || (t.Operation != nil && len(t.Children) == 0))
 	}
 
-	return t.Phase.terminal() && len(t.Children) == 0 && (t.Phase != success || g.Done == g.Total)
+	return t.Phase.terminal() && len(t.Children) == 0 && (t.Phase != success || g.Done+t.part*t.width() >= g.Total)
 }
 
 func (n *Node) openEach(s *runState, t *taskState, source Expr, now int64) error {
@@ -368,6 +370,8 @@ func (p *archivedPage) UnmarshalJSON(data []byte) error {
 
 func (n *Node) sealItems(s *runState, t *taskState) error {
 	p := t.Pages
+	next := min(p.Progress.Total, p.Progress.Done+eachWindow)
+	p.Progress.Done += t.part * t.width()
 	tasks := make([]*taskState, 0, len(t.Children))
 
 	for _, id := range t.Children {
@@ -393,6 +397,7 @@ func (n *Node) sealItems(s *runState, t *taskState) error {
 	}
 
 	window := archivedWindow(t.ID, p.Progress.Done-len(tasks), tasks)
+	p.Progress.Done = next
 	data, err := marshalState(window, n.cfg.MaxStateBytes, "relay: result page exceeds state limit")
 	if err != nil {
 		return err
@@ -422,7 +427,9 @@ func (n *Node) readHistory(read func(uint64) ([]byte, error), t *taskState, inde
 	}
 
 	offset := index * eachWindow
-	count := min(eachWindow, p.Progress.Done-offset)
+	start, end := t.bounds(min(eachWindow, p.Progress.Done-offset))
+	offset += start
+	count := end - start
 
 	if page.Parent != "" {
 		if page.Parent != t.ID || page.Offset != offset || len(page.Inputs) != count || len(page.Outputs) != count {
@@ -497,6 +504,12 @@ func (s *runState) windowResult(t *taskState) (bool, *Failure) {
 	return complete, failed
 }
 
+// The caller alone sees the sum of results from independent partitions.
+func (t *taskState) assemblyPaused() bool {
+	return t.Phase == attention && t.Command != "" && t.Operation == nil && t.Problem != nil &&
+		t.Problem.Code == "fanout_result_limit"
+}
+
 func (n *Node) advanceEach(s *runState, t *taskState, now int64) (bool, error) {
 	p := t.Pages
 	complete, failed := s.windowResult(t)
@@ -509,6 +522,26 @@ func (n *Node) advanceEach(s *runState, t *taskState, now int64) (bool, error) {
 		}
 
 		return false, nil
+	}
+
+	if t.Command != "" && failed == nil {
+		count := len(t.Children)
+
+		if p != nil {
+			count = p.Progress.Total
+		}
+
+		if t.ResultBytes+count+1 > n.cfg.MaxMessageBytes-n.cfg.MaxMessageBytes/4 {
+			if s.Stopping {
+				n.finish(s, t, skipped, nil, &Failure{Kind: Rejected, Code: "cancelled_before_start"}, now)
+
+				return true, nil
+			}
+
+			n.parkTask(s, t, "fanout_result_limit", now)
+
+			return true, nil
+		}
 	}
 
 	if p != nil {
@@ -641,6 +674,10 @@ func (n *Node) findItem(s *runState, id string) (*taskState, error) {
 
 	p := t.Pages
 
+	if t.width() != 0 && i%eachWindow/t.width() != t.part {
+		return nil, store.ErrNotFound
+	}
+
 	if i < p.Progress.Done {
 		var page archivedPage
 
@@ -648,7 +685,7 @@ func (n *Node) findItem(s *runState, id string) (*taskState, error) {
 			return nil, err
 		}
 
-		return page.taskAt(t, i%eachWindow), nil
+		return page.taskAt(t, i%eachWindow-t.part*t.width()), nil
 	}
 
 	child := newTask(id, parent, t.After)

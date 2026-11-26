@@ -190,6 +190,14 @@ func (n *Node) inspectRange(ctx context.Context, s *runState, offset, count int,
 			}
 
 			switch {
+			case t.parts != nil:
+				child, err := n.inspectPart(ctx, s, t, i, offset, &page)
+				if err != nil {
+					return err
+				}
+
+				visit(itemID(t.ID, i), child)
+
 			case i < done:
 				if i == offset || i%eachWindow == 0 {
 					if err := n.readHistory(read, t, i/eachWindow, &page); err != nil {

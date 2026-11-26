@@ -103,7 +103,19 @@ func (n *Node) acceptInvocation(s *runState, m message, now int64) error {
 		t.Pages = &eachPages{Progress: itemProgress{Total: call.Total}}
 	}
 
-	s.openItems(t, call.Offset, call.Batch, now)
+	if call.Offset == 0 && (s.Part != 0 || n.splitWindow(op, len(call.Batch))) {
+		t.SplitTotal = call.Total
+		t.part = s.Part
+		s.Parts = max(s.Parts, t.partCount(len(call.Batch)))
+	}
+
+	start, end := t.bounds(len(call.Batch))
+
+	if start == end {
+		return ErrUnauthorized
+	}
+
+	s.openItems(t, call.Offset+start, call.Batch[start:end], now)
 
 	return nil
 }
@@ -221,7 +233,7 @@ func (n *Node) advanceOperations(s *runState, now int64) error {
 
 			t.Pages.Failure = failed
 
-			if t.Pages.Progress.Done < t.Pages.Progress.Total {
+			if t.Pages.Progress.Done+t.part*t.width() < t.Pages.Progress.Total {
 				continue
 			}
 		}
@@ -306,6 +318,18 @@ func (n *Node) acceptReport(s *runState, m message, now int64) error {
 		if err := n.applyReport(s, task, child, now); err != nil {
 			return err
 		}
+	}
+
+	// A single part cannot acknowledge its siblings. Until all have
+	// reported, the original delivery can repair an interrupted admission.
+	if s.Outbox[m.Reply] != nil {
+		for _, id := range root.Children {
+			if s.Tasks[id].Revision == 0 {
+				return nil
+			}
+		}
+
+		delete(s.Outbox, m.Reply)
 	}
 
 	return nil

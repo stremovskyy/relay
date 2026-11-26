@@ -87,8 +87,11 @@ type signalState struct {
 	ReceivedAt int64           `json:"received_at,omitempty"`
 }
 type taskState struct {
-	reportPending   bool // provider child changed in this transaction
-	childrenChanged bool // transient, consumed by advance before commit
+	reportPending   bool         // provider child changed in this transaction
+	childrenChanged bool         // transient, consumed by advance before commit
+	parts           []*taskState // inspection only
+	part            int          // derived from the record containing this collection
+	SplitTotal      int          `json:"split_total,omitempty"`
 	// Command correlates the active remote operation or item window with its reports.
 	Command       string                  `json:"command,omitempty"`
 	Operation     *OperationSpec          `json:"operation,omitempty"`
@@ -152,9 +155,12 @@ type outbound struct {
 	Attempts int     `json:"attempts"`
 }
 type runState struct {
+	refilled  bool // start a newly leased sibling before waiting on transport
 	tx        store.Transaction
 	InputPage uint64 `json:"input_page,omitempty"`
 
+	Part            int                   `json:"part,omitempty"`
+	Parts           int                   `json:"parts,omitempty"`
 	Trace           map[string]string     `json:"trace,omitempty"`
 	Schema          int                   `json:"schema"`
 	ID              string                `json:"id"`
@@ -348,13 +354,18 @@ func (n *Node) decodeState(row store.Record) (*runState, error) {
 
 	bad := func() (*runState, error) { return nil, ErrCorruptState }
 
-	if s == nil || s.Schema != 3 || s.ID != row.Key.Run || s.Tenant != row.Key.Tenant ||
+	if s == nil || s.Schema != 3 || s.Part < 0 || s.Part >= maxParts || s.Parts < 0 || s.Parts > maxParts ||
+		partID(s.ID, s.Part) != row.Key.Run || s.Tenant != row.Key.Tenant ||
 		!s.Snapshot.State.valid() || s.Tasks == nil || s.Outcomes == nil || s.Inbox == nil || s.Outbox == nil ||
 		!routing.ValidIdentifier(s.Origin) || s.InputPage > row.PageCount {
 		return bad()
 	}
 
 	caller := s.Origin == row.Key.Service
+
+	if (s.Part != 0 || s.Parts != 0) && caller {
+		return bad()
+	}
 
 	if caller != (s.Control != nil) || caller != (s.Manifest != nil) {
 		return bad()
@@ -432,14 +443,23 @@ func (n *Node) decodeState(row store.Record) (*runState, error) {
 			}
 		}
 
-		offset := 0
+		if t.SplitTotal != 0 {
+			t.part = s.Part
+
+			if !t.validPartition(s.Parts, n.progressLimit()) || caller {
+				return bad()
+			}
+		} else if s.Part != 0 && t.Parent == "" {
+			return bad()
+		}
+		offset := t.part * t.width()
 
 		if t.Pages != nil {
 			if !t.validPages(row.PageCount, n.progressLimit()) {
 				return bad()
 			}
 
-			offset = t.Pages.Progress.Done
+			offset += t.Pages.Progress.Done
 		}
 
 		if caller && t.Phase == success && (id == s.Manifest.Result || t.Pages != nil || len(t.Children) > 0) {

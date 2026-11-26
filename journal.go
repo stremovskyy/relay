@@ -100,7 +100,7 @@ func marshalState(value any, limit int, limitMessage string) ([]byte, error) {
 	// Keep status reads bounded even for large, highly compressible results.
 	var header []byte
 
-	if s, ok := value.(*runState); ok && len(raw) >= statusReadLimit {
+	if s, ok := value.(*runState); ok && s.Parts == 0 && len(raw) >= statusReadLimit {
 		var err error
 		header, err = s.statusHeader()
 		if err != nil {

@@ -73,8 +73,8 @@ The item stays ready until its first durable action or result records
 the attempt. If the worker disappears first, another worker can reclaim
 it with a new token and the original retry budget.
 
-The worker dispatches reserved siblings as fast results arrive during
-the first millisecond. A slower wave returns unused reservations with
+After the first result arrives, the worker dispatches reserved siblings
+for up to two milliseconds, bounded by the next heartbeat. A slower wave returns unused reservations with
 its results and can claim the next wave in the same transaction. A stall
 before the first result releases reservations in a separate update after
 100 ms or at the first heartbeat boundary, whichever comes first.
@@ -82,19 +82,27 @@ Cancellation can skip undispatched items.
 Managed actions still acquire the journal lock and verify the token before
 recording intent. Mutable and atomic operations use ordinary slot claims.
 
-After a successful local group, the same transaction can seal the completed
-window and reserve the next siblings. A remote provider claims only enough
-items to fill its available slots. Other replicas can claim the remaining
-items immediately. A provider completing read-only calls can claim more
-siblings in that transaction, within the window admitted by the caller.
-Handlers start after the claim commits.
-A worker yields after at most four consecutive successful groups. Partial
-completions, pending deliveries and cancellation return to the normal scan.
+After a successful local group the same transaction can seal the completed
+window and reserve the next siblings. For remote read-only calls the
+provider makes a single placement decision on first acceptance. A window
+of at least eight items that exceeds twice the configured slot count can
+span two to four independently scheduled records. The first record
+retains the original run key. The others use internal keys scoped to the
+same namespace, provider and tenant. The caller, handler and diagnostics
+keep the public run ID and original item indices.
+
+A replica can reserve fast siblings only within its record. Its first
+reservation is limited to the available slots or one eighth of the
+window, whichever is larger. A worker yields after four consecutive
+successful groups. A whole window that fits in two waves on a larger
+worker can stay in one record. Atomic handlers, mutable operations and
+shared tenant admission keep a single transaction boundary for claims.
+A worker can resume a partition even if its concurrency has changed.
 
 Local commits with immediately due work wake the scheduler. Periodic scans
 cover writes from other processes, future retries and expired leases. The
 journal supplies all work after restart. `Tick` performs one bounded pass
-with at most one handler per due run.
+with at most one handler per due record.
 
 After a crash, a handler starts again at its first line. Keep inputs,
 result types and operation names stable across attempts. [Effect](EFFECTS.md)
@@ -128,8 +136,18 @@ per-transaction reports to leave room for metadata. After a delivery
 attempt the message is immutable, including on retries after a lost ACK.
 The caller seals completed windows and assembles results in input order.
 
+Each partition checks the original command hash and retains its own
+inbox, item leases, pages and outbox. Delivery retries can fill in a
+missing partition after a crash. A running provider can acknowledge a
+read-only window through its reports. The caller keeps the command until
+all items have reported or the provider explicitly acknowledges complete
+admission. Duplicate deliveries still receive an explicit acknowledgment.
+A stop covers every partition, including records still being created.
+
 A running worker may claim outgoing messages in the transaction that
-accepts a delivery or commits results. Publication starts only after
+accepts a submission, receives a delivery or commits results. Submission
+reserves a bounded queue slot first and leaves delivery to the scheduler
+if no slot is free. Publication starts only after
 commit. On failure the regular scheduler retries the durable outbox.
 
 A window of ordinary first-attempt successes stores the parent, the starting
@@ -183,10 +201,17 @@ wait unsubscribes that caller and leaves the run active.
 
 ## Storage model
 
-Each service serializes updates on the run record. SQL uses `relay_state`
+The caller serializes workflow decisions on its run record. Each provider
+serializes updates within a record. Independent partitions can commit in
+parallel on a row-locking database. SQLite and the file and memory stores
+still serialize writes. SQL uses `relay_state`
 for the record and `relay_pages` for immutable pages keyed by the same
 namespace, service, tenant and run, plus a one-based page number. Pages
-have no scheduler entries. Their count commits with the run revision.
+have no scheduler entries. Provider partition keys start with `~`.
+`ListRuns` excludes those internal records. Provider inspection combines
+the revisions of the participating records and reads only the history
+pages needed for the requested range. It does not take a cross-record
+lock. The caller remains authoritative for the workflow result. Their count commits with the run revision.
 The file store creates new pages exclusively and syncs both the files
 and their directory before atomically publishing the record. An interrupted
 write can leave unpublished files beyond the committed count. They remain

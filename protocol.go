@@ -17,6 +17,7 @@ import (
 const protocolVersion = 2
 
 type message struct {
+	Part      int               `json:"part,omitempty"`
 	Trace     map[string]string `json:"trace,omitempty"`
 	Protocol  int               `json:"protocol"`
 	ID        string            `json:"id"`
@@ -56,6 +57,11 @@ func (n *Node) enqueue(s *runState, target, kind string, now int64, fill func(*m
 
 	if fill != nil {
 		fill(&m)
+	}
+
+	if s.Part != 0 {
+		m.Part = s.Part
+		m.ID += ":" + strconv.Itoa(s.Part)
 	}
 
 	s.Outbox[m.ID] = &outbound{Message: m, NextAt: now}
@@ -123,7 +129,9 @@ func (n *Node) unpack(body []byte) (message, error) {
 		return m, ErrUnauthorized
 	}
 
-	if !digestPattern.MatchString(m.Run) || m.Source == m.Target ||
+	if m.Part < 0 || m.Part >= maxParts || (m.Part != 0 && m.Kind != "report" && m.Kind != "ack") ||
+		!digestPattern.MatchString(m.Run) ||
+		m.Source == m.Target ||
 		(m.Source != m.Origin && m.Target != m.Origin) ||
 		(m.Kind != "ack" && !strings.HasPrefix(m.ID, m.Source+":")) {
 		return m, ErrUnauthorized
@@ -144,9 +152,77 @@ func (n *Node) Receive(ctx context.Context, body []byte) error {
 		return err
 	}
 
-	key := n.key(m.Tenant, m.Run)
 	raw, _ := json.Marshal(m)
 	hash := digest(raw)
+	part := 0
+
+	if m.Kind == "ack" {
+		part = m.Part
+	}
+
+	receipt, err := n.receivePart(ctx, m, hash, part, false)
+
+	if m.Kind == "ack" && errors.Is(err, store.ErrNotFound) {
+		return nil
+	}
+
+	if err != nil {
+		return err
+	}
+
+	if m.Kind == "ack" {
+		return nil
+	}
+
+	if receipt.parts > 1 {
+		if err := n.acceptParts(ctx, m, hash, receipt.parts, receipt.stopped); err != nil {
+			return err
+		}
+	}
+
+	// Read-only batches usually reply before the first redelivery. The
+	// caller can retire the invocation once all items have reported.
+	// A duplicate still gets an explicit ACK even if handlers are slow.
+	if !receipt.duplicate && n.worker.Load() != nil && m.Kind == "invoke" && m.Invoke != nil &&
+		len(m.Invoke.Batch) > 0 &&
+		m.Invoke.Operation.ReadOnly {
+		return nil
+	}
+
+	ack := message{
+		Part:      m.Part,
+		Protocol:  protocolVersion,
+		ID:        "ack/" + m.ID,
+		Kind:      "ack",
+		Namespace: n.cfg.Namespace,
+		Source:    n.cfg.Service,
+		Target:    m.Source,
+		Tenant:    m.Tenant,
+		Run:       m.Run,
+		Origin:    m.Origin,
+		Ack:       m.ID,
+	}
+	wire, err := n.pack(ack)
+	if err != nil {
+		return err
+	}
+
+	// ACK itself has no outbox: retrying the original elicits it again.
+	if err = n.cfg.Transport.Publish(ctx, ack.Target, wire); err != nil {
+		return err
+	}
+
+	return nil
+}
+
+type receipt struct {
+	parts              int
+	stopped, duplicate bool
+}
+
+func (n *Node) receivePart(ctx context.Context, m message, hash string, part int, stopped bool) (receipt, error) {
+	key := n.key(m.Tenant, partID(m.Run, part))
+	var result receipt
 	var init func(int64) *runState
 
 	// A stop may overtake its invocation. Persist it as a fence. Replies,
@@ -155,13 +231,15 @@ func (n *Node) Receive(ctx context.Context, body []byte) error {
 		init = func(now int64) *runState {
 			s := newState(m.Run, m.Tenant, m.Origin, now)
 			s.Trace = traceHeaders(m.Trace)
+			s.Part = part
+			s.Stopping = stopped
 
 			return s
 		}
 	}
 
-	err = n.updateAndPublish(ctx, key, init, func(s *runState, tx store.Transaction) error {
-		if s.Origin != m.Origin {
+	err := n.updateAndPublish(ctx, key, init, func(s *runState, tx store.Transaction) error {
+		if s.ID != m.Run || s.Part != part || s.Origin != m.Origin {
 			return ErrConflict
 		}
 
@@ -188,53 +266,25 @@ func (n *Node) Receive(ctx context.Context, body []byte) error {
 				return ErrConflict
 			}
 
+			result.duplicate = true
+		} else {
+			if err := n.accept(s, m, tx.Now().UnixMilli()); err != nil {
+				return err
+			}
+
+			s.Inbox[m.ID] = hash
+		}
+		result.parts = s.parts(m)
+		result.stopped = s.Stopping
+
+		if result.duplicate {
 			return errUnchanged
 		}
-
-		if err := n.accept(s, m, tx.Now().UnixMilli()); err != nil {
-			return err
-		}
-
-		s.Inbox[m.ID] = hash
 
 		return nil
 	})
 
-	if m.Kind == "ack" && errors.Is(err, store.ErrNotFound) {
-		return nil
-	}
-
-	if err != nil {
-		return err
-	}
-
-	if m.Kind == "ack" {
-		return nil
-	}
-
-	ack := message{
-		Protocol:  protocolVersion,
-		ID:        "ack/" + m.ID,
-		Kind:      "ack",
-		Namespace: n.cfg.Namespace,
-		Source:    n.cfg.Service,
-		Target:    m.Source,
-		Tenant:    m.Tenant,
-		Run:       m.Run,
-		Origin:    m.Origin,
-		Ack:       m.ID,
-	}
-	wire, err := n.pack(ack)
-	if err != nil {
-		return err
-	}
-
-	// ACK itself has no outbox: retrying the original elicits it again.
-	if err = n.cfg.Transport.Publish(ctx, ack.Target, wire); err != nil {
-		return err
-	}
-
-	return nil
+	return result, err
 }
 
 func setOutcome(dest map[string]outcome, o outcome) {

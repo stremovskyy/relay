@@ -35,7 +35,7 @@ func (n *Node) Signal(ctx context.Context, tenant, id, step, name, key string, v
 		return errors.New("relay: signal exceeds value limit")
 	}
 
-	return n.update(ctx, n.key(tenant, id), nil, func(s *runState, tx store.Transaction) error {
+	return n.updateItem(ctx, tenant, id, step, func(s *runState, tx store.Transaction) error {
 		t, err := n.findItem(s, step)
 		if err != nil {
 			return err

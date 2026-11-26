@@ -186,6 +186,22 @@ coalescing interval uses the store clock, so results vary by backend.
 Use [Genesis](../examples/genesis/README.md) to measure live replica
 scheduling with Redis and MySQL.
 
+### Concurrent providers
+
+With disposable PostgreSQL and MySQL databases configured, run the
+same two-provider test on all five journals.
+
+```sh
+go -C integration/sql test -race -tags relay_sqlite_test -count=3 -run '^TestDistributedEach$' -v .
+```
+
+The test submits 67 items across three windows. It checks input order,
+handler counts and the provider view after acknowledgment. It counts
+successful store updates across the caller and every provider partition.
+The count excludes read queries and transactions that roll back. File
+and SQLite tests use temporary storage. Without the external database
+DSNs, the corresponding server cases are skipped.
+
 ## Clean checkout
 
 The [Quickstart workflow](../.github/workflows/examples.yml) runs

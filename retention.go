@@ -30,7 +30,7 @@ func (q RunQuery) validCursor() bool {
 		return true
 	}
 
-	return q.After.Tenant != "" && digestPattern.MatchString(q.After.ID) &&
+	return q.After.Tenant != "" && (digestPattern.MatchString(q.After.ID) || isPart(q.After.ID)) &&
 		(q.Tenant == "" || q.Tenant == q.After.Tenant)
 }
 
@@ -78,6 +78,10 @@ func (n *Node) ListRuns(ctx context.Context, q RunQuery) (RunPage, error) {
 	}
 
 	for _, row := range rows {
+		if isPart(row.Key.Run) {
+			continue
+		}
+
 		status, err := n.recordStatus(ctx, row)
 		if err != nil {
 			return RunPage{}, err

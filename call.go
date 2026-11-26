@@ -44,6 +44,10 @@ func (c Call) RunID() string {
 		return ""
 	}
 
+	if c.scope.info.Run != "" {
+		return c.scope.info.Run
+	}
+
 	return c.scope.key.Run
 }
 
@@ -84,7 +88,7 @@ func (c Call) OperationKey(name string) string {
 		return ""
 	}
 
-	raw, _ := json.Marshal([]string{c.scope.key.Namespace, c.scope.key.Tenant, c.scope.key.Run, c.scope.task, name})
+	raw, _ := json.Marshal([]string{c.scope.key.Namespace, c.scope.key.Tenant, c.RunID(), c.scope.task, name})
 
 	return "relay_" + digest(raw)
 }

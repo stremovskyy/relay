@@ -12,6 +12,7 @@ import (
 type attempt struct {
 	task              *taskState
 	binding           *Binding
+	run               string
 	workflow, version string
 	trace             map[string]string
 	timeout           time.Duration
@@ -98,7 +99,7 @@ func (n *Node) claimFrom(s *runState, now int64, limit int, ids []string) ([]att
 
 		tasks = append(
 			tasks,
-			attempt{t, binding, s.Snapshot.Workflow, s.Snapshot.Version, s.Trace, op.AttemptTimeout},
+			attempt{t, binding, s.ID, s.Snapshot.Workflow, s.Snapshot.Version, s.Trace, op.AttemptTimeout},
 		)
 	}
 
@@ -239,9 +240,12 @@ const reservationWaves = 4
 // its next claim deferred until lease expiry. A crash or a slow sibling
 // cannot charge the retry budget of work that has not been dispatched.
 func reserveItems(s *runState, now int64, slots int, tasks []attempt) []attempt {
-	// A remote window is one delivery shared by all provider replicas.
-	// Claim only the slots we can start now. Prefetch is for local Each.
-	if s.Control == nil || slots < 1 || slots >= eachWindow || len(tasks) != slots || s.Stopping || len(s.Outbox) != 0 {
+	return reserveSiblings(s, now, slots, tasks, false)
+}
+
+func reserveSiblings(s *runState, now int64, slots int, tasks []attempt, refill bool) []attempt {
+	if slots < 1 || slots >= eachWindow || len(tasks) != slots || s.Stopping ||
+		(s.Control != nil && len(s.Outbox) != 0) {
 		return tasks
 	}
 
@@ -252,19 +256,47 @@ func reserveItems(s *runState, now int64, slots int, tasks []attempt) []attempt 
 		return tasks
 	}
 
-	children := s.Tasks[parent].Children
+	collection := s.Tasks[parent]
+	children := collection.Children
 
+	// Keep small batches available to peers. On a split window, only
+	// reserve siblings in this part, never work owned by another part.
 	if len(children) <= slots {
 		return tasks
 	}
 
-	for i, a := range tasks {
-		if a.task.ID != children[i] || a.task.Attempt != 1 {
+	start := 0
+	limit := reservationWaves * slots
+
+	if s.Control == nil {
+		if collection.SplitTotal != 0 {
+			// Leave at least eight independently claimable groups across a full window.
+			limit = max(slots, min(collection.SplitTotal, eachWindow)/8)
+
+			if refill {
+				// After the first wave, peers have had a chance to claim their own blocks.
+				limit = reservationWaves * slots
+			}
+
+			for start < len(children) && children[start] != first.task.ID {
+				start++
+			}
+		} else if len(children) < eachWindow {
 			return tasks
 		}
 	}
 
-	for _, id := range children[slots:min(len(children), reservationWaves*slots)] {
+	if start+slots >= len(children) || limit <= slots {
+		return tasks
+	}
+
+	for i, a := range tasks {
+		if a.task.ID != children[start+i] || a.task.Attempt != 1 {
+			return tasks
+		}
+	}
+
+	for _, id := range children[start+slots : min(len(children), start+limit)] {
 		t := s.Tasks[id]
 
 		if t.Phase != ready || t.Token != 0 || t.NextAt > now {
@@ -359,7 +391,7 @@ func collectResults(
 	// A slow first wave can still commit and claim the next wave together.
 	// Wait for its first result before starting the short coalescing timer.
 	// If all slots stall, let another worker take the untouched siblings.
-	until := time.Now().Add(min(time.Millisecond, budget))
+	deadline := time.Now().Add(budget)
 	var first *taskResult
 	if len(queued) == 0 {
 		first = <-done
@@ -372,6 +404,14 @@ func collectResults(
 		case <-timer.C:
 			return nil, queued, active
 		}
+	}
+
+	// Loading the first item may take longer than processing its siblings.
+	// Bound further speculative dispatch by both wall time and the lease.
+	until := time.Now().Add(2 * time.Millisecond)
+
+	if deadline.Before(until) {
+		until = deadline
 	}
 
 	dispatch := len(queued) != 0 && time.Now().Before(until)

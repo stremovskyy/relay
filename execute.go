@@ -103,10 +103,15 @@ func (n *Node) beginCall(parent context.Context, key store.Key, a attempt) (Call
 	t := a.task
 	setDefault(&a.timeout, n.cfg.AttemptTimeout)
 	ctx, cancel := attemptContext(parent, a.timeout, n.cfg.DrainTimeout)
+
+	if a.run == "" {
+		a.run = key.Run
+	}
+
 	info := AttemptInfo{
 		Namespace:    n.cfg.Namespace,
 		Service:      n.cfg.Service,
-		Run:          key.Run,
+		Run:          a.run,
 		Tenant:       key.Tenant,
 		Step:         t.ID,
 		Attempt:      t.Attempt,
@@ -259,14 +264,7 @@ func (n *Node) commitGroup(
 	finishCtx, cancel := detached(ctx)
 	defer cancel()
 
-	update := n.updateAndPublish
-
-	if refill {
-		// A slow transport must not hold up a newly leased sibling.
-		update = n.update
-	}
-
-	err := update(finishCtx, key, nil, func(s *runState, tx store.Transaction) error {
+	err := n.updateAndPublish(finishCtx, key, nil, func(s *runState, tx store.Transaction) error {
 		now := tx.Now().UnixMilli()
 		changed := false
 
@@ -341,9 +339,10 @@ func (n *Node) commitGroup(
 
 			var err error
 			next, err = n.claimFrom(s, now, slots, collection.Children)
+			s.refilled = len(next) > 0
 
-			if err == nil && len(results) > slots {
-				next = reserveItems(s, now, slots, next)
+			if err == nil && (len(results) > slots || collection.SplitTotal != 0 && len(unused) == 0) {
+				next = reserveSiblings(s, now, slots, next, true)
 			}
 
 			return err

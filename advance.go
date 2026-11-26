@@ -203,7 +203,7 @@ func (n *Node) advanceTask(s *runState, t *taskState, now int64) (bool, error) {
 		return false, errors.New("relay: persisted task has no plan node")
 	}
 
-	if t.Phase == grouping {
+	if t.Phase == grouping || s.Stopping && t.assemblyPaused() {
 		if spec.Operation.Service != n.cfg.Service && t.Command == "" && len(t.Children) > 0 && !s.Stopping {
 			n.dispatch(s, t, spec.Operation, now)
 

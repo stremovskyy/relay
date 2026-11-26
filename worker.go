@@ -12,9 +12,11 @@ import (
 // A worker belongs to one start, including its cancellation and final error.
 // Closing done publishes err to all callers waiting for that start to finish.
 type worker struct {
-	cancel context.CancelFunc
-	done   chan struct{}
-	err    error
+	pending    chan struct{}
+	deliveries chan []message
+	cancel     context.CancelFunc
+	done       chan struct{}
+	err        error
 }
 
 func (w *worker) wait() error {
@@ -75,7 +77,10 @@ func (n *Node) start(parent context.Context) (*worker, error) {
 	}
 
 	ctx, cancel := context.WithCancel(parent)
-	w := &worker{cancel: cancel, done: make(chan struct{})}
+	w := &worker{
+		cancel: cancel, done: make(chan struct{}),
+		pending: make(chan struct{}, n.cfg.Concurrency), deliveries: make(chan []message, n.cfg.Concurrency),
+	}
 
 	if !n.worker.CompareAndSwap(previous, w) {
 		cancel()
@@ -106,7 +111,7 @@ func (n *Node) start(parent context.Context) (*worker, error) {
 	}()
 
 	go func() {
-		n.schedule(ctx, keys)
+		n.schedule(ctx, keys, w)
 		w.err = <-transportDone
 		close(w.done)
 	}()
@@ -129,7 +134,43 @@ func (n *Node) prepareWorker(ctx context.Context) ([]store.Key, error) {
 	return keys, ctx.Err()
 }
 
-func (n *Node) schedule(ctx context.Context, keys []store.Key) {
+// A running worker can claim an initial outbox in the submission
+// transaction. Reserve queue capacity first so Submit never waits for
+// transport. If the queue is busy the normal scheduler owns the delivery.
+func (n *Node) submit(
+	ctx context.Context,
+	key store.Key,
+	init func(int64) *runState,
+	fn func(*runState, store.Transaction) error,
+) error {
+	w := n.worker.Load()
+	if w == nil {
+		return n.update(ctx, key, init, fn)
+	}
+
+	select {
+	case <-w.done:
+		return n.update(ctx, key, init, fn)
+	default:
+	}
+
+	select {
+	case w.pending <- struct{}{}:
+		var batch []message
+		err := n.transact(ctx, key, init, fn, &batch)
+		if err != nil || len(batch) == 0 {
+			<-w.pending
+		} else {
+			w.deliveries <- batch
+		}
+
+		return err
+	default:
+		return n.update(ctx, key, init, fn)
+	}
+}
+
+func (n *Node) schedule(ctx context.Context, keys []store.Key, w *worker) {
 	// Each reservation covers both the claim and its handlers. A worker
 	// returns unused slots immediately and completed slots after commit.
 	free := n.cfg.Concurrency
@@ -175,12 +216,24 @@ func (n *Node) schedule(ctx context.Context, keys []store.Key) {
 		}
 
 		var wake <-chan struct{}
+		var deliveries <-chan []message
 
 		if free > 0 {
 			wake = n.wake
+			deliveries = w.deliveries
 		}
 
 		select {
+		case batch := <-deliveries:
+			<-w.pending
+			free--
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+
+				n.publishCommitted(ctx, batch)
+				released <- 1
+			}()
 		case slots := <-released:
 			free += slots
 		case <-wake:
