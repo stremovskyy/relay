@@ -13,12 +13,12 @@ import (
 
 // Test oracle for wiring. Only tests bypass transport. check.py sends the
 // same programs to separate processes using Redis and inspects the journals.
-func evaluate(_ context.Context, kind, key string, in []pins) ([]signal, string, error) {
+func evaluate(_ context.Context, kind, key string, in []pins) ([]signal, string, bool, error) {
 	out := make([]signal, len(in))
 	for i, p := range in {
 		out[i] = signal{gates[kind](p), kind}
 	}
-	return out, key, nil
+	return out, key, false, nil
 }
 
 func run(t *testing.T, level int, source string) (event, []event) {
@@ -72,6 +72,9 @@ func TestPrograms(t *testing.T) {
 			}
 			end, trace := run(t, i+1, source)
 			want := []string{"0", "1", "169", "0", "169", "13", "169", "169", "169", "169", "169", "169", "169"}[i]
+			if l.Preview.Expected != want || l.Preview.Gates != end.Count || l.Preview.Goal == "" {
+				t.Fatalf("invalid preview %#v for %s across %d gates", l.Preview, want, end.Count)
+			}
 			if end.Result != want {
 				t.Fatalf("got %s want %s", end.Result, want)
 			}
@@ -195,7 +198,7 @@ func TestInvalidPrograms(t *testing.T) {
 }
 
 func TestHTTP(t *testing.T) {
-	handler := routes(nil, evaluate)
+	handler := routes(nil, evaluate, nil)
 	for _, tc := range []struct {
 		body, origin string
 		want         int

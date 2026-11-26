@@ -34,6 +34,59 @@ from your computer into the editor. **Reset** restores the selected example.
 Press Ctrl+C in the launching terminal to remove the containers, data and
 local application images. No external database, broker or other example is needed.
 
+## Scale a gate and compare speed
+
+1. Leave the level 9 program unchanged and select **AND**. This service
+   produces 1,852 of the 3,567 bits, making it a useful starting point.
+   Every gate tile shows the reporting replica count next to ×.
+2. In **Scale & compare**, choose two replicas and **3 · Median**.
+   **Compare speed** runs the program three times at the current size,
+   resizes just AND and repeats the same three trials with fresh Relay keys.
+   **1 · Quick** runs once at each size.
+3. Compare the program times, median bars, throughput ratio and mean
+   round trip per selected workflow. The controller measures execution
+   including assembly, Relay waits and streaming the layers. The round
+   trip covers submission through receipt of the batch result. Workflows
+   can overlap, so their durations do not add up to wall time.
+4. Look for both AND instance IDs in **Backend instances**. The comparison
+   counts distinct replicas that returned bits across each series. The
+   table shows the last trial alongside cumulative instance reports.
+5. Set the target back to one and press **Apply only** to restore the
+   original configuration. You can independently set any of the ten gate
+   services to 1–4 Docker containers. Changes persist for the current stack
+   and affect every browser tab, including after a stopped comparison.
+
+The comparison checks the output and amount of work, rejects reopened
+workflows and checks worker identities between trials. Keep other tabs idle
+for reproducible measurements. A larger pool can be slower. Replicas share
+a Redis queue and a PostgreSQL journal, and the next layer still waits for
+the slowest workflow. A single-bit circuit gives extra replicas little to do.
+
+The [controller](scale.go) accepts resize requests between programs. The
+[launcher](run.sh) reads requests from the private Redis instance, validates
+the service and count again and runs Compose only for that service in this
+project. The containers have no Docker socket. The controller waits for
+Compose and the requested number of reporting workers before returning.
+
+## Read the counters
+
+- **This program** counts completed layers from this request. Each Relay
+  workflow groups up to 256 items, each returning one bit and a worker ID.
+  **New** counts accepted keys. **Reopened** counts keys already in the
+  journal, including work that might still be in flight after a stop.
+- **All programs** uses [reports](metrics.go) from the controller and every
+  gate process. Relay's Observer counts handler attempts, including retries.
+  The transport counts successful Redis publications and the bytes of signed
+  envelopes before Asynq framing. These include commands, results and
+  acknowledgements. The Redis telemetry writes themselves are excluded.
+- Workers report twice per second. Green indicates a report within four
+  seconds. Stale rows preserve the last counters of removed containers.
+  Reports are best effort and a hard crash can lose the last interval.
+  Removing the stack clears all reports and the workflow journals.
+- **Execution trace** shows the number of workflows and bits added by
+  each instruction. HALT on the byte CPU needs no new gates. Select a
+  row to see how the registers changed.
+
 ## Follow a bit
 
 A [half adder](arithmetic.go) draws two wires, one for the sum and one
@@ -69,8 +122,9 @@ func (c *circuit) half(a, b wire) (wire, wire) {
    instructions, selects memory addresses, stores state and formats output.
    The workers compute the data path, flags, branch decisions, next program
    counter and register writes. Both the program and data memory are virtual.
-5. Select a gate to see a sample from its latest batch. **Run ↗** opens
-   the saved Relay status for that workflow. All services share a PostgreSQL
+5. Select a gate to see a sample from its latest batch. **Inspect workflow**
+   lists the batches for that service. Choose an instruction and layer to
+   read its status from Relay. The run ID links to the raw journal status. All services share a PostgreSQL
    database, with journals scoped by service. Redis has a queue per service.
 
 ## Thirteen runnable levels
@@ -167,8 +221,9 @@ the hex loader. Assembly and linking errors appear before any gate calls.
 accepted Relay work can finish. **Resume** reconstructs the machine from
 the same program and request ID. Each batch has a stable key derived from
 that input, the clock number and its first wire. Replaying completed gates
-reads their saved results. The counters include replayed items. Editing
-the source or starting another completed run creates a new execution.
+reads their saved results. After completion, **Replay** reuses the same
+keys. The default example should show 334 reopened workflows, 3,567 bit
+results and no new handler attempts. **Run program** starts a fresh execution.
 
 A JSON request is limited to 16 KiB, 128 nonempty lines, 128 cycles,
 150,000 gates and five minutes. The local dashboard has no login. The
@@ -188,6 +243,9 @@ curl -NsS http://127.0.0.1:8091/api/run -H 'Content-Type: application/json' \
 Reuse the same ID, source and level for replay within this stack. Omit ID for
 a fresh run. `GET /api/levels` returns the example programs and
 `GET /api/runs/{id}` returns the journal status for a batch's Run ID.
+`GET /api/cluster` lists worker reports. To resize one gate, send
+`POST /api/scale` with `{"Gate":"XOR","Replicas":2}`. A successful resize
+returns 204. A running program or another resize returns 409.
 
 ## Verify
 
@@ -203,6 +261,7 @@ The [Go tests](machine_test.go) evaluate the wiring locally. The
 [distributed check](check.py) starts a new project on an ephemeral port,
 stops XOR, observes a pending Redis command and restarts the worker.
 It compares the reported workers to container IDs and every level 9 batch
-to Relay's journal, repeats the program with the same keys, changes the
-operands and executes all other levels. It also checks RISC-V calls,
+to Relay's journal. It verifies replay without new handler attempts,
+scales AND up and down, checks the reported work, changes the operands
+and verifies the output and work estimates at every level. It also checks RISC-V calls,
 backward branches, initial data, hex compatibility and diagnostics.

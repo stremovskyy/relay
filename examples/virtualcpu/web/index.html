@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Virtual CPU · Relay</title>
+  <title>Relay · Virtual CPU</title>
   <link rel="icon" href="/chip.svg">
   <link rel="stylesheet" href="/style.css">
   <script type="module" src="/app.js"></script>
@@ -11,12 +11,14 @@
 <body>
   <header><div class="wrap">
     <img src="/chip.svg" width="34" height="34" alt="">
-    <h1>Virtual CPU</h1><span class="brand">Relay</span>
+    <h1><strong>Relay</strong> <span>/</span> Virtual CPU</h1>
     <span class="spacer"></span>
-    <span class="broker">Redis / Asynq</span>
+    <a class="scaleLink" href="#scaling">Scale &amp; compare ↓</a>
+    <a id="online" href="#instances">Checking workers…</a>
     <button id="guide">Guide <span>?</span></button>
   </div></header>
   <main class="wrap">
+    <p class="intro">Run a program across ten gate services. <b>Relay</b> groups independent gates into workflows and sends them through <b>Redis</b>. Each worker computes one bit per item.</p>
     <div class="toolbar">
       <div class="levels">
         <button id="prev" aria-label="Previous level">‹</button>
@@ -24,62 +26,149 @@
         <button id="next" aria-label="Next level">›</button>
       </div>
       <div id="status" role="status">Loading</div>
+      <button id="replay" hidden title="Reuse the same workflow keys and read saved results">↻ Replay</button>
       <button id="run" disabled>▶ &nbsp;Run program</button>
     </div>
     <div id="error" role="alert" hidden></div>
+    <section class="summary" aria-label="Current program">
+      <div class="mission">
+        <div>
+          <h2 id="goal"></h2>
+          <p id="action"></p>
+        </div>
+        <div class="answer">
+          <div><h2>Expected</h2><b id="expected">—</b></div>
+          <div><h2>Output</h2><output id="output">—</output></div>
+          <div id="bits" aria-label="Output bits"></div>
+        </div>
+      </div>
+      <div class="track"><div id="progress"></div></div>
+      <div class="readout">
+        <div><h2>CPU steps</h2><b id="stepCount">0</b><small id="current">Waiting for input</small></div>
+        <div><h2>Relay workflows</h2><b id="runs">0</b><small id="keys">0 new · 0 reopened</small></div>
+        <div><h2>Bit results</h2><b id="calls">0</b><small>Each returns 1 bit per item</small></div>
+        <div><h2>Gate workers</h2><b id="workers">0</b><small><a href="#instances">Work by instance ↓</a></small></div>
+        <div><h2>Elapsed</h2><b id="time">0.00 s</b><small id="rate">Wall time</small></div>
+      </div>
+    </section>
     <div class="workbench">
       <section class="source">
         <div class="heading">
-          <h2>Program</h2><span class="spacer"></span>
+          <h2 id="sourceTitle">Program</h2><span class="spacer"></span>
           <input id="file" hidden type="file" accept=".txt,.asm,.s,.S,.hex,.cpu">
-          <button id="load">Load file</button>
-          <button id="reset">Reset</button>
+          <button id="load" title="Open a text file. A .s or .hex file selects RISC-V.">Load file</button>
+          <button id="reset" title="Restore the selected example">Reset</button>
         </div>
         <div class="editor">
           <pre id="numbers" aria-hidden="true"></pre>
-          <textarea id="code" spellcheck="false" autocapitalize="off" aria-label="Program source" wrap="off"></textarea>
+          <textarea id="code" spellcheck="false" autocapitalize="off" aria-label="Program source" aria-describedby="hint" wrap="off"></textarea>
         </div>
         <p id="hint"></p>
       </section>
       <section class="board">
         <div class="heading">
-          <h2>Gate array</h2><span class="spacer"></span>
-          <span id="activity">Select a gate to inspect its signals</span>
+          <h2>Relay gate services</h2><span class="spacer"></span>
+          <span id="activity"></span>
         </div>
         <div id="gates"></div>
         <div class="probe">
-          <strong id="probeName"></strong>
-          <span id="sample"></span>
-          <span class="spacer"></span>
-          <span id="worker"></span>
-          <a id="journal" hidden target="_blank" rel="noopener">Run ↗</a>
+          <div><strong id="probeName"></strong> <span id="meaning"></span></div>
+          <div class="signal">
+            <span id="sample"></span>
+            <span id="worker"></span>
+            <button id="journal" hidden>Inspect workflow ↗</button>
+          </div>
         </div>
       </section>
     </div>
-    <section class="readout">
-      <div><h2>Output</h2><output id="output">—</output></div>
-      <div id="bits" aria-label="Output bits"></div>
-      <div><h2>Gate calls</h2><b id="calls">0</b></div>
-      <div><h2>Workflows</h2><b id="runs">0</b></div>
-      <div><h2>Workers</h2><b id="workers">0</b></div>
-      <div><h2>Elapsed</h2><b id="time">0.00 s</b></div>
+
+    <section id="scaling">
+      <div class="heading">
+        <h2>Scale &amp; compare</h2><span class="spacer"></span>
+        <span id="capacity"></span>
+      </div>
+      <div class="controls">
+        <label>Gate service<select id="service"></select></label>
+        <label>Target replicas<select id="replicas">
+          <option>1</option><option selected>2</option><option>3</option><option>4</option>
+        </select></label>
+        <button id="apply" disabled>Apply only</button>
+        <span class="spacer"></span>
+        <label>Runs per size<select id="trials">
+          <option value="1">1 · Quick</option><option value="3" selected>3 · Median</option>
+        </select></label>
+        <button id="compare" disabled>Compare speed</button>
+      </div>
+      <p class="note" id="scaleHint"></p>
+      <div id="experiment" hidden>
+        <div id="comparison"></div>
+        <p id="verdict" role="status"></p>
+      </div>
+    </section>
+    <section id="instances">
+      <div class="heading">
+        <h2>Backend instances</h2><span class="spacer"></span>
+        <span id="heartbeat">Waiting for reports</span>
+      </div>
+      <div class="totals">
+        <div><h2>Handler attempts</h2><b id="attempts">—</b></div>
+        <div><h2>Of which retries</h2><b id="retries">—</b></div>
+        <div><h2>Redis publishes</h2><b id="published">—</b></div>
+        <div><h2>Envelope data</h2><b id="bytes">—</b></div>
+      </div>
+      <p class="note">These totals cover <b>all programs</b> since the stack started. Relay counts handler starts, including retries. Redis carries signed commands, replies and acknowledgements via Asynq.</p>
+      <div class="swipe">Scroll sideways to see all counters →</div>
+      <div class="scroll" tabindex="0" aria-label="Instance breakdown">
+        <table>
+          <thead>
+            <tr><th colspan="2">Relay node</th><th colspan="2">This program</th><th colspan="4">All programs · last reported</th></tr>
+            <tr><th>Service</th><th>Instance ID</th><th>Bit results</th><th>Share</th><th>Attempts</th><th>Retries</th><th>Publishes</th><th>Data</th></tr>
+          </thead>
+          <tbody id="nodes"></tbody>
+        </table>
+      </div>
+      <p class="note">Bit results include saved work. Each worker returns its container ID with every bit. The CPU coordinates workflows. A dot shows whether the instance reported in the last 4 seconds.</p>
     </section>
     <section class="trace">
       <div class="heading">
         <h2>Execution trace</h2>
-        <span id="current">Run to inspect each instruction</span>
+        <span class="spacer"></span><span id="stepHint">Select a step to inspect its values</span>
       </div>
       <div class="history">
-        <div id="steps" aria-label="Completed instructions"></div>
-        <div id="registers" aria-label="Values after selected instruction"></div>
+        <div>
+          <div class="columns"><span>Instruction / input</span><span>Workflows</span><span>Bits</span></div>
+          <div id="steps" aria-label="Completed steps"></div>
+        </div>
+        <div>
+          <p class="note" id="valuesHint">Values appear after the first completed step. Green marks changes.</p>
+          <div id="registers" aria-label="Values after selected step"></div>
+        </div>
       </div>
     </section>
   </main>
+  <dialog id="workflow">
+    <form method="dialog"><button aria-label="Close workflow">×</button></form>
+    <h3 id="flowName"></h3>
+    <label>Choose a workflow<select id="flowList"></select></label>
+    <p id="flowSample"></p>
+    <h2>PostgreSQL journal</h2>
+    <p id="flowStatus" role="status"></p>
+    <h2>Relay run ID</h2>
+    <p><a id="raw" target="_blank" rel="noopener"></a></p>
+    <p>Each item produces one bit. Relay waits for every workflow in this layer before passing those bits to the next layer.</p>
+  </dialog>
   <dialog id="help">
     <form method="dialog"><button aria-label="Close guide">×</button></form>
     <h3>From one bit to a computer</h3>
     <p>Pick one of 13 levels, edit the example or load a text file. Press <b>Run program</b> or Ctrl / ⌘ + Enter. Stop and resume to reopen the saved Relay workflows.</p>
-    <p>The controller groups independent gates by circuit depth. Redis delivers signed messages to separate services. Each Relay item computes one bit. Select a gate to see the first bit of its latest batch and open its journal status. Select a trace row to inspect the values at that step.</p>
+    <p>The controller groups independent gates by circuit depth. Redis delivers signed messages to separate services. Each Relay item computes one bit. Select a gate to see the first bit of its latest workflow. Inspect workflow reads its status from the PostgreSQL journal. Select a trace row to inspect the values at that step.</p>
+    <h3>What does Relay do?</h3>
+    <p>Each group of up to 256 gates of the same type at one depth runs as a separate Relay workflow. The controller calls WithKey, submits the group and waits for all its Each results. The counters above the editor cover completed layers of this request.</p>
+    <p><b>Run program</b> creates fresh keys. <b>Replay</b> reuses the previous keys. Compare the same bit count with zero new workflows and check handler attempts below. Stop disconnects the browser. Accepted work can finish before Resume reopens it.</p>
+    <p>Backend instances report every half second. All-program counters include other tabs and partial runs. Data counts signed envelope bytes before Asynq framing. A missing heartbeat can leave the last report behind.</p>
+    <h3>Scale a service</h3>
+    <p>Choose a gate and a target of 1–4 Docker replicas. Apply only changes the running containers. Compare speed first measures the current size, changes only that service, then measures again. The new size stays active for everyone using this stack. To undo it, select the original count and Apply only.</p>
+    <p>Each trial uses a fresh key. Time runs from the controller starting the program until the result is ready, including assembly, Relay waits and streaming. Scaling time is excluded. Use three trials to compare medians. The bars show program time. Shorter is faster. Workflow wait is the average time from submission to result for the selected gate across all trials of that size. Replicas compete for work on the same service queue and journal. Sequential layers, shared database capacity and coordination overhead can limit speedup.</p>
     <h3>8-bit instruction set</h3>
     <p>Use R0–R7, decimal or 0x hex bytes. Commas are optional. Comments start with #. Branch targets count instructions from zero.</p>
     <pre>LDI R1 5       Load a byte

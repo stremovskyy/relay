@@ -1,3 +1,6 @@
+import {compare, duration, ready} from './compare.js';
+import {breakdown, record, refresh, replicas, watch} from './cluster.js';
+
 const $ = id => document.getElementById(id);
 const andPath = 'M2 11H16M2 25H16M16 5H30A13 13 0 0 1 30 31H16Z';
 const orPath = 'M2 11H18M2 25H18M14 5Q24 18 14 31Q36 32 45 18Q36 4 14 5Z';
@@ -16,39 +19,107 @@ const symbols = {
 };
 const inverted = {NOT: 47, NAND: 47, NOR: 49, XNOR: 49};
 const names = {MUX:'Multiplexer', REG:'Register', SHIFT:'Shift'};
+const meanings = {
+  AND: '1 when both inputs are 1.',
+  OR: '1 when either input is 1.',
+  XOR: '1 when the inputs differ.',
+  NOT: 'Inverts input A.',
+  NAND: '0 only when both inputs are 1.',
+  NOR: '1 only when both inputs are 0.',
+  XNOR: '1 when the inputs match.',
+  MUX: 'Select S picks A at 0 or B at 1.',
+  SHIFT: 'S = 0 shifts left, S = 1 shifts right. A and B are neighboring bits.',
+  REG: 'S = 0 keeps A. S = 1 writes the new bit B.',
+};
+const fmt = n => n.toLocaleString('en-US');
 const totals = new Map();
-const samples = new Map();
-const workers = new Set();
+const batches = new Map();
 const frames = [];
 const drafts = new Map();
-let levels, level = 9, selected = 'XOR', workflows = 0, active, resumeID;
+let levels, level = 9, selected = 'AND', workflows = 0, reopened = 0, active, resumeID, replayID, preview;
+let comparing = false, scaling = false;
 
 for (const [kind, path] of Object.entries(symbols)) {
   const button = document.createElement('button');
   button.id = kind;
   button.className = 'gate';
-  button.title = names[kind] || kind;
+  button.title = (names[kind] || kind) + ' · ' + meanings[kind] + ' × shows reporting replicas. Select to inspect or scale this service.';
   const bubble = inverted[kind] ? `<circle cx="${inverted[kind]}" cy="18" r="4"/>` : '';
-  button.innerHTML = `<svg viewBox="0 0 64 36" aria-hidden="true"><path d="${path}"/>${bubble}</svg><span>${kind}</span><b>0</b>`;
-  button.onclick = () => { selected = kind; probe(); };
+  button.innerHTML = `<em>—</em><svg viewBox="0 0 64 36" aria-hidden="true"><path d="${path}"/>${bubble}</svg><span>${kind}</span><b>0</b>`;
+  $('service').add(new Option(names[kind] || kind, kind));
+  button.onclick = () => {
+    selected = kind;
+    probe();
+    if (!active) {
+      $('service').value = kind;
+      capacity();
+    }
+  };
   $('gates').append(button);
 }
 
 function probe() {
-  const b = samples.get(selected);
+  const b = batches.get(selected)?.at(-1);
   for (const gate of $('gates').children) gate.setAttribute('aria-pressed', gate.id === selected);
   $('probeName').textContent = names[selected] || selected;
   $('journal').hidden = !b;
-  $('worker').textContent = b ? Object.keys(b.Workers).join(' · ') : '';
-  $('sample').textContent = 'No calls yet';
-  if (!b) return;
+  $('meaning').textContent = meanings[selected];
+  $('worker').textContent = b ? 'Worker ' + b.SampleWorker : '';
+  $('sample').textContent = b ? signal(b) : workflows
+    ? 'No bit results for this gate yet. Select a lit gate to inspect its workflow.'
+    : 'Select a gate to inspect or scale it. × shows the number of reporting replicas.';
+}
+
+function signal(b) {
   const p = b.Pins;
   let input = 'A ' + Number(p.A);
-  if (selected !== 'NOT') input += '  B ' + Number(p.B);
-  if (names[selected]) input += '  S ' + Number(p.Select);
-  $('sample').textContent = input + '  →  ' + Number(b.Bit);
-  $('journal').href = '/api/runs/' + b.Run;
-  $('journal').title = b.Run;
+  if (b.Gate !== 'NOT') input += '  B ' + Number(p.B);
+  if (names[b.Gate]) input += '  S ' + Number(p.Select);
+  return 'First bit   ' + input + '  →  ' + Number(b.Bit);
+}
+
+$('journal').onclick = () => {
+  const list = batches.get(selected);
+  const service = selected.toLowerCase();
+  $('flowName').textContent = 'bits-' + service + ' → Each(' + service + '.bit)';
+  $('flowList').replaceChildren();
+  list.forEach((b,i) => {
+    const label = (i+1) + ' / ' + list.length + ' · ' + b.instruction + ' · Layer ' + b.depth + ' · ' + b.size + (b.size === 1 ? ' bit' : ' bits');
+    $('flowList').add(new Option(label, i));
+  });
+  $('flowList').value = list.length - 1;
+  $('flowList').onchange = () => journal(list[$('flowList').value]);
+  journal(list.at(-1));
+  $('workflow').showModal();
+};
+
+async function journal(b) {
+  const url = '/api/runs/' + b.Run;
+  $('flowSample').textContent = (b.Reopened ? 'Reopened' : 'New') + ' · ' + duration(b.ElapsedMicros) +
+    ' round trip · ' + signal(b) + ' on ' + b.SampleWorker;
+  $('flowStatus').textContent = 'Reading Relay status…';
+  $('raw').href = url;
+  $('raw').textContent = b.Run + ' ↗';
+  let message;
+  try {
+    const response = await fetch(url);
+    if (!response.ok) throw new Error();
+    const status = await response.json();
+    message = status.state + ' · ' + status.items_completed + ' of ' + status.items_total + ' items completed · Revision ' + status.sequence;
+  } catch {
+    message = 'Could not read this workflow. Close and try again.';
+  }
+  if ($('raw').getAttribute('href') === url) $('flowStatus').textContent = message;
+}
+
+function describe() {
+  const l = levels[level-1];
+  preview = $('code').value.trim() === l.Program ? l.Preview : null;
+  $('goal').textContent = preview?.Goal || 'Custom ' + l.Name + ' program';
+  $('expected').textContent = preview?.Expected ?? '—';
+  $('action').textContent = preview
+    ? 'Press Run program to follow ' + fmt(preview.Gates) + ' bit results across ' + fmt(preview.Workflows) + ' Relay workflows.'
+    : 'Press Run program to measure your code. Reset restores the example and its expected output.';
 }
 
 function status(text, mode = '') {
@@ -59,7 +130,8 @@ function status(text, mode = '') {
 function showError(message) {
   $('error').textContent = message;
   $('error').hidden = false;
-  status('Stopped');
+  status('Stopped', 'error');
+  $('action').textContent = 'Check the error below the controls. Edit your input or reset the example to start over.';
 }
 
 function buttons() {
@@ -67,9 +139,11 @@ function buttons() {
   $('code').readOnly = !!active;
   $('prev').disabled = !!active || level === 1;
   $('next').disabled = !!active || level === levels.length;
-  $('run').disabled = false;
+  $('run').disabled = scaling || (!active && !$('code').value.trim());
+  capacity();
+  $('replay').hidden = !replayID || !!active;
   $('run').classList.toggle('busy', !!active);
-  $('run').textContent = active ? '■  Stop' : resumeID ? '▶  Resume' : '▶  Run program';
+  $('run').textContent = scaling ? 'Scaling…' : active ? '■  Stop' : resumeID ? '▶  Resume' : '▶  Run program';
 }
 
 function bits(result, values) {
@@ -91,20 +165,25 @@ function bits(result, values) {
 
 function clear() {
   totals.clear();
-  samples.clear();
-  workers.clear();
-  workflows = frames.length = 0;
+  batches.clear();
+  breakdown(0);
+  reopened = workflows = frames.length = 0;
+  $('progress').style.width = '0';
+  $('keys').textContent = '0 new · 0 reopened';
+  $('stepCount').textContent = '0';
+  $('rate').textContent = 'Wall time';
+  $('valuesHint').textContent = 'Values appear after the first completed step. Green marks changes.';
   for (const gate of $('gates').children) {
     gate.className = 'gate';
     gate.querySelector('b').textContent = '0';
   }
-  for (const id of ['workers','calls','runs']) $(id).textContent = '0';
+  for (const id of ['calls','runs']) $(id).textContent = '0';
   $('steps').replaceChildren();
   $('registers').replaceChildren();
   $('output').textContent = '—';
   $('time').textContent = '0.00 s';
-  $('activity').textContent = 'Select a gate to inspect its signals';
-  $('current').textContent = 'Run to inspect each instruction';
+  $('activity').textContent = 'Bit results by service';
+  $('current').textContent = 'Completed steps';
   $('error').hidden = true;
   bits();
   probe();
@@ -115,8 +194,10 @@ function edit() {
   const count = $('code').value.split('\n').length;
   $('numbers').textContent = Array.from({length:count}, (_,i) => i+1).join('\n');
   $('numbers').scrollTop = $('code').scrollTop;
-  resumeID = null;
+  resumeID = replayID = null;
+  $('experiment').hidden = true;
   clear();
+  describe();
   status('Ready');
   buttons();
 }
@@ -124,6 +205,7 @@ function edit() {
 function choose(n) {
   level = n;
   $('level').value = n;
+  $('sourceTitle').textContent = n < 9 ? 'Circuit input' : n === 10 ? 'RV32IM program' : 'Program';
   $('hint').textContent = levels[n-1].Hint;
   $('code').value = drafts.get(n) ?? levels[n-1].Program;
   $('code').scrollTop = 0;
@@ -134,6 +216,9 @@ function inspect(index) {
   const frame = frames[index];
   for (const [i,button] of Array.from($('steps').children).entries()) button.setAttribute('aria-pressed', index === i);
   $('registers').replaceChildren();
+  const count = frame.Count - (frames[index-1]?.Count || 0);
+  $('valuesHint').textContent = 'After step ' + (index + 1) + (count
+    ? ' · Green marks changed values.' : ' · The controller stopped here without calling a gate.');
   const prev = frames[index-1]?.Values || {};
   for (const [name,value] of Object.entries(frame.Values)) {
     const cell = document.createElement('div');
@@ -146,56 +231,80 @@ function inspect(index) {
 }
 
 function update(e) {
-  $('calls').textContent = e.Count.toLocaleString('en-US');
+  $('calls').textContent = fmt(e.Count);
   if (e.Type === 'error') throw new Error(e.Result);
   if (e.Type === 'step') {
     const button = document.createElement('button');
-    const count = document.createElement('span');
-    count.textContent = '+' + (e.Count - (frames.at(-1)?.Count || 0));
-    const index = frames.push(e) - 1;
-    button.append(e.Instruction, count);
+    const previous = frames.at(-1);
+    const runs = document.createElement('span');
+    const bits = document.createElement('span');
+    runs.textContent = fmt(workflows - (previous?.workflows || 0));
+    bits.textContent = fmt(e.Count - (previous?.Count || 0));
+    const index = frames.push({...e, workflows}) - 1;
+    button.append(e.Instruction, runs, bits);
     button.onclick = () => inspect(index);
     $('steps').append(button);
     $('steps').scrollTop = $('steps').scrollHeight;
+    $('stepCount').textContent = frames.length;
     inspect(index);
   }
   if (e.Type === 'layer') {
     $('current').textContent = e.Instruction;
-    $('activity').textContent = 'Depth ' + e.Depth + ' / ' + e.Layers;
+    $('activity').textContent = 'Layer ' + e.Depth + ' / ' + e.Layers + ' · Bit results';
     for (const gate of $('gates').children) gate.classList.remove('lit');
     for (const b of e.Batches) {
       workflows++;
+      if (b.Reopened) reopened++;
+      record(b);
       const gate = $(b.Gate);
-      let total = totals.get(b.Gate) || 0;
-      for (const [id,n] of Object.entries(b.Workers)) { workers.add(id); total += n; }
-      totals.set(b.Gate,total);
-      samples.set(b.Gate,b);
-      gate.classList.add('lit','used');
-      gate.querySelector('b').textContent = total.toLocaleString('en-US');
+      const size = Object.values(b.Workers).reduce((a,n) => a+n, 0);
+      const total = (totals.get(b.Gate) || 0) + size;
+      totals.set(b.Gate, total);
+      if (!batches.has(b.Gate)) batches.set(b.Gate, []);
+      batches.get(b.Gate).push({...b, size, instruction:e.Instruction, depth:e.Depth});
+      gate.classList.add('lit', 'used');
+      gate.querySelector('b').textContent = fmt(total);
     }
-    $('runs').textContent = workflows.toLocaleString('en-US');
-    $('workers').textContent = workers.size;
+    $('runs').textContent = fmt(workflows);
+    $('keys').textContent = fmt(workflows-reopened) + ' new · ' + fmt(reopened) + ' reopened';
+    $('progress').style.width = 100 * (preview ? e.Count / preview.Gates : e.Depth / e.Layers) + '%';
+    $('action').textContent = preview
+      ? fmt(e.Count) + ' of ' + fmt(preview.Gates) + ' bit results received. Select a service to inspect a workflow.'
+      : 'Progress shows the current instruction. Each layer waits for every bit from the previous layer.';
+    breakdown(e.Count);
     probe();
   }
   if (e.Type === 'done') {
     $('output').textContent = e.Result;
-    bits(e.Result,frames.at(-1).Values);
-    $('current').textContent = frames.length === 1 ? '1 step' : frames.length + ' steps';
-    $('activity').textContent = totals.size + ' of 10 gate types used';
-    status('Complete','done');
+    bits(e.Result, frames.at(-1).Values);
+    $('progress').style.width = '100%';
+    $('current').textContent = 'Completed steps';
+    $('activity').textContent = totals.size + ' of 10 used · Bit results';
+    if (!batches.has(selected) && batches.size) selected = batches.keys().next().value;
+    probe();
+    const match = !preview || preview.Expected === e.Result;
+    status(!match ? 'Output mismatch' : preview ? 'Output matched' : 'Complete', match ? 'done' : 'error');
+    $('action').textContent = !match ? 'Check the trace below to see where the output changed.'
+      : !workflows ? 'This program finished without requesting any gates.'
+      : reopened === workflows ? 'Relay reopened every workflow. Compare the handler attempts below with the first run.'
+      : 'Inspect a gate or select a trace step. Replay uses the same keys to read saved results.';
+    $('time').textContent = duration(e.ElapsedMicros);
+    $('rate').textContent = fmt(Math.round(e.Count * 1e6 / e.ElapsedMicros)) + ' results/s';
   }
 }
 
-async function run() {
-  if (active) { active.abort(); return; }
-  const ID = resumeID || crypto.randomUUID();
-  active = new AbortController();
+async function execute(ID, mode) {
   clear();
-  status(resumeID ? 'Resuming' : 'Running','busy');
-  buttons();
+  status(mode, 'busy');
+  $('action').textContent = mode === 'Replaying' || mode === 'Resuming'
+    ? 'Reopening saved Relay workflows and waiting for any unfinished work…'
+    : 'Preparing the first circuit. Watch the gate services light up as Relay returns each layer.';
   const start = performance.now();
-  const timer = () => { $('time').textContent = ((performance.now()-start)/1000).toFixed(2) + ' s'; };
-  const interval = setInterval(timer,100);
+  let result;
+  const interval = setInterval(() => {
+    if (result?.Type === 'done') return;
+    $('time').textContent = ((performance.now()-start)/1000).toFixed(2) + ' s';
+  }, 100);
   try {
     const response = await fetch('/api/run', {
       method:'POST', signal:active.signal, headers:{'Content-Type':'application/json'},
@@ -209,19 +318,119 @@ async function run() {
       if (done) break;
       const lines = (buffer + value).split('\n');
       buffer = lines.pop();
-      for (const line of lines) update(JSON.parse(line));
+      for (const line of lines) {
+        result = JSON.parse(line);
+        update(result);
+      }
     }
-    if ($('status').dataset.mode !== 'done') throw new Error('Stream ended before completion');
-    resumeID = null;
-  } catch (err) {
-    resumeID = !active.signal.aborted && frames.length === 0 && workflows === 0 ? null : ID;
-    if (active.signal.aborted) status('Stopped');
-    else showError(err.message);
+    if (result?.Type !== 'done') throw new Error('Stream ended before completion');
+    return result;
   } finally {
     clearInterval(interval);
-    timer();
-    active = null;
     for (const gate of $('gates').children) gate.classList.remove('lit');
+  }
+}
+
+async function run(replay = false) {
+  if (active) { active.abort(); return; }
+  const ID = replay ? replayID : resumeID || crypto.randomUUID();
+  active = new AbortController();
+  replayID = null;
+  buttons();
+  try {
+    await execute(ID, replay ? 'Replaying' : resumeID ? 'Resuming' : 'Running');
+    resumeID = null;
+    if (workflows) replayID = ID;
+  } catch (err) {
+    resumeID = !active.signal.aborted && frames.length === 0 && workflows === 0 ? null : ID;
+    if (active.signal.aborted) {
+      status('Stopped');
+      $('action').textContent = 'Accepted workflows may still finish. Resume reuses their keys and continues the program.';
+    } else showError(err.message);
+  } finally {
+    active = null;
+    buttons();
+  }
+}
+
+function capacity() {
+  const gate = $('service').value;
+  const current = replicas.get(gate)?.length;
+  const target = Number($('replicas').value);
+  const same = current === target;
+  $('capacity').textContent = gate + ' · ' + (current ?? '—') + ' reporting';
+  for (const id of ['service','replicas','trials']) $(id).disabled = !!active;
+  $('apply').disabled = !!active || same || current === undefined;
+  $('compare').disabled = comparing ? scaling : !!active || same || !ready() || !$('code').value.trim();
+  $('compare').textContent = comparing ? 'Stop comparison' : 'Compare speed';
+  const trials = Number($('trials').value);
+  $('scaleHint').textContent = comparing
+    ? 'Timing the whole program and each ' + gate + ' workflow from submission to result. Scaling time is excluded.'
+    : same ? 'Choose a different target to change this service.'
+    : !ready() ? 'Comparison needs all 10 services. Use Apply only to restore a missing gate.'
+    : 'Compare speed runs this program ' + trials + (trials === 1 ? ' time' : ' times') + ' at each size with fresh keys. It leaves ' +
+      gate + ' at ' + target + (target === 1 ? ' replica.' : ' replicas.') + ' Apply only skips the timing test. Changes affect this whole stack.';
+}
+
+async function resize(test) {
+  const Gate = $('service').value;
+  const Replicas = Number($('replicas').value);
+  const trials = Number($('trials').value);
+  comparing = test;
+  active = new AbortController();
+  $('error').hidden = true;
+  $('experiment').hidden = false;
+  $('comparison').replaceChildren();
+  $('verdict').textContent = 'Checking worker reports…';
+  buttons();
+
+  async function scale() {
+    active.signal.throwIfAborted();
+    scaling = true;
+    buttons();
+    $('verdict').textContent = 'Scaling ' + Gate + ' to ' + Replicas + ' and waiting for worker reports…';
+    const response = await fetch('/api/scale', {
+      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({Gate,Replicas}),
+    });
+    if (!response.ok) throw new Error(await response.text());
+    await refresh();
+    scaling = false;
+    buttons();
+    $('verdict').textContent = Gate + ' now has ' + Replicas + (Replicas === 1 ? ' replica.' : ' replicas.') +
+      ' Run the program with fresh keys to see how work is shared.';
+  }
+
+  async function sample(phase) {
+    active.signal.throwIfAborted();
+    const result = await execute(crypto.randomUUID(), phase);
+    const workers = new Set();
+    const group = batches.get(Gate) || [];
+    let wait = 0;
+    for (const b of group) {
+      wait += b.ElapsedMicros;
+      for (const id of Object.keys(b.Workers)) workers.add(id);
+    }
+    if (preview && preview.Expected !== result.Result) throw new Error('Unexpected output. Check the trace.');
+    return {result:result.Result, count:result.Count, time:result.ElapsedMicros,
+      gates:totals.get(Gate), workers:[...workers], workflows, reopened, wait, batchCount:group.length};
+  }
+
+  try {
+    if (test) {
+      replayID = resumeID = null;
+      await compare(Gate, Replicas, trials, sample, scale, active.signal);
+      $('action').textContent = 'Comparison complete. This trace shows the final trial. See Scale & compare for both sizes.';
+    } else await scale();
+  } catch (err) {
+    $('verdict').textContent = active.signal.aborted
+      ? 'Comparison stopped. The reporting count shows the current size.' : err.message;
+    if (test) {
+      status('Comparison stopped');
+      $('action').textContent = $('verdict').textContent;
+    }
+  } finally {
+    scaling = comparing = false;
+    active = null;
     buttons();
   }
 }
@@ -229,8 +438,13 @@ async function run() {
 $('guide').onclick = () => $('help').showModal();
 try {
   levels = await (await fetch('/api/levels')).json();
-  levels.forEach((l,i) => $('level').add(new Option(String(i+1).padStart(2,'0') + '   /   ' + l.Name, i+1)));
+  levels.forEach((l,i) => $('level').add(new Option('Level ' + String(i+1).padStart(2,'0') + '   /   ' + l.Name, i+1)));
   choose(level);
+  watch(capacity);
+  $('service').onchange = () => { selected = $('service').value; probe(); capacity(); };
+  $('replicas').onchange = $('trials').onchange = capacity;
+  $('apply').onclick = () => resize(false);
+  $('compare').onclick = () => comparing ? active.abort() : resize(true);
   $('level').onchange = () => choose(Number($('level').value));
   $('prev').onclick = () => choose(level-1);
   $('next').onclick = () => choose(level+1);
@@ -242,14 +456,16 @@ try {
     $('file').value = '';
     if (file.size > 16384) { showError('Choose a text file under 16 KiB'); return; }
     const text = await file.text();
+    if (active) return;
     if (/\.(s|hex)$/i.test(file.name)) choose(10);
     $('code').value = text;
     edit();
   };
   $('code').oninput = edit;
   $('code').onscroll = () => { $('numbers').scrollTop = $('code').scrollTop; };
-  $('run').onclick = run;
+  $('run').onclick = () => run();
+  $('replay').onclick = () => run(true);
   document.onkeydown = e => {
-    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !active && !$('help').open) run();
+    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !active && !$('run').disabled && !document.querySelector('dialog[open]')) run();
   };
 } catch (err) { showError('Could not load levels. ' + err.message); }

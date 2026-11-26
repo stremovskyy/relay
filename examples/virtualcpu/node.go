@@ -12,6 +12,7 @@ import (
 
 	"github.com/hibiken/asynq"
 	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/redis/go-redis/v9"
 	"github.com/stremovskyy/relay"
 	relayasynq "github.com/stremovskyy/relay/adapters/asynq"
 	"github.com/stremovskyy/relay/examples/virtualcpu/assembler"
@@ -45,21 +46,27 @@ func serve(role string) error {
 		return err
 	}
 	defer db.Close()
-	db.SetMaxOpenConns(6)
+	// Up to 40 gate replicas plus the controller share PostgreSQL.
+	if role == "cpu" {
+		db.SetMaxOpenConns(6)
+	} else {
+		db.SetMaxOpenConns(2)
+	}
 	journal, err := sqlstore.New(db, sqlstore.PostgreSQL)
 	if err != nil {
 		return err
 	}
 
 	const namespace = "virtualcpu"
-	redis := asynq.RedisClientOpt{Addr: "redis:6379"}
-	client := asynq.NewClient(redis)
-	defer client.Close()
+	const addr = "redis:6379"
+	broker := redis.NewClient(&redis.Options{Addr: addr})
+	defer broker.Close()
+	client := asynq.NewClientFromRedisClient(broker)
 	queue, err := relayasynq.Queue(namespace, role)
 	if err != nil {
 		return err
 	}
-	server := asynq.NewServer(redis, asynq.Config{
+	server := asynq.NewServer(asynq.RedisClientOpt{Addr: addr}, asynq.Config{
 		Queues:            map[string]int{queue: 1},
 		Concurrency:       4,
 		TaskCheckInterval: 10 * time.Millisecond,
@@ -80,24 +87,28 @@ func serve(role string) error {
 		return err
 	}
 
+	id, err := os.Hostname()
+	if err != nil {
+		return err
+	}
+	stats := &meter{Transport: transport}
 	service := relay.NewService(role)
 	if role != "cpu" {
-		id, err := os.Hostname()
-		if err != nil {
-			return err
-		}
 		bind(service, strings.ToUpper(role), id)
 	}
 	node, err := relay.NewNode(relay.Config{
 		Namespace:   namespace,
 		Store:       journal,
-		Transport:   transport,
+		Transport:   stats,
+		Observer:    stats,
 		Auth:        auth,
 		Concurrency: 16,
 	}).Service(service).Build()
 	if err != nil {
 		return err
 	}
+	stopReporting := stats.report(ctx, broker, role, id)
+	defer stopReporting()
 	if role != "cpu" {
 		return node.Serve(ctx)
 	}
@@ -109,5 +120,5 @@ func serve(role string) error {
 		return err
 	}
 	defer node.Stop()
-	return dashboard(ctx, node, send)
+	return dashboard(ctx, node, send, broker)
 }

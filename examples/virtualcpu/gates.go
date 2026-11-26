@@ -46,7 +46,7 @@ func bind(service *relay.Service, kind, id string) {
 	})
 }
 
-type dispatch func(context.Context, string, string, []pins) ([]signal, string, error)
+type dispatch func(context.Context, string, string, []pins) ([]signal, string, bool, error)
 
 func register(node *relay.Node) (dispatch, error) {
 	flows := make(map[string]relay.WorkflowClient[[]pins, []signal])
@@ -60,12 +60,18 @@ func register(node *relay.Node) (dispatch, error) {
 		}
 		flows[kind] = client.ForTenant("demo")
 	}
-	return func(ctx context.Context, kind, key string, input []pins) ([]signal, string, error) {
-		run, err := flows[kind].WithKey(key).WithInput(input).Submit(ctx)
+	return func(ctx context.Context, kind, key string, input []pins) ([]signal, string, bool, error) {
+		// Relay calls prepare only when accepting a new key. An existing
+		// workflow can still be in flight after the browser disconnects.
+		reopened := true
+		run, err := flows[kind].WithKey(key).WithInput(input).SubmitAtomic(ctx, func(relay.Transaction) error {
+			reopened = false
+			return nil
+		})
 		if err != nil {
-			return nil, "", fmt.Errorf("%s submit: %w", kind, err)
+			return nil, "", false, fmt.Errorf("%s submit: %w", kind, err)
 		}
 		output, err := run.Wait(ctx)
-		return output, run.ID, err
+		return output, run.ID, reopened, err
 	}, nil
 }

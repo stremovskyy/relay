@@ -7,6 +7,7 @@ import (
 	"maps"
 	"slices"
 	"sync"
+	"time"
 )
 
 // A wire is an address, never a bit value. Only 0 and 1 are tied to rails.
@@ -98,14 +99,18 @@ func (c *circuit) reduce(kind string, w word) wire {
 }
 
 type batch struct {
-	Gate    string
-	Run     string
-	Workers map[string]int
-	Pins    pins
-	Bit     bool
+	ElapsedMicros int64
+	Gate          string
+	Run           string
+	Reopened      bool
+	SampleWorker  string
+	Workers       map[string]int
+	Pins          pins
+	Bit           bool
 }
 
 type event struct {
+	ElapsedMicros int64 `json:",omitempty"`
 	Type          string
 	Instruction   string            `json:",omitempty"`
 	Depth, Layers int               `json:",omitempty"`
@@ -177,7 +182,8 @@ func (m *machine) evaluate(c *circuit, kind string, ids []wire) (batch, error) {
 	}
 	// The first wire uniquely identifies the batch inside this circuit.
 	key := fmt.Sprintf("%s/%d/%d", m.key, m.tick, ids[0])
-	out, run, err := m.send(m.ctx, kind, key, input)
+	start := time.Now()
+	out, run, reopened, err := m.send(m.ctx, kind, key, input)
 	if err != nil {
 		return batch{}, err
 	}
@@ -185,7 +191,11 @@ func (m *machine) evaluate(c *circuit, kind string, ids []wire) (batch, error) {
 		return batch{}, fmt.Errorf("wrong %s result size", kind)
 	}
 
-	b := batch{Gate: kind, Run: run, Workers: map[string]int{}, Pins: input[0], Bit: out[0].Bit}
+	b := batch{
+		ElapsedMicros: time.Since(start).Microseconds(),
+		Gate:          kind, Run: run, Reopened: reopened, Workers: map[string]int{},
+		Pins: input[0], Bit: out[0].Bit, SampleWorker: out[0].Worker,
+	}
 	for j, id := range ids {
 		c.cells[id].bit = out[j].Bit
 		b.Workers[out[j].Worker]++

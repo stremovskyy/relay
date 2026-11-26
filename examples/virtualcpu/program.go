@@ -7,7 +7,17 @@ import (
 	"strings"
 )
 
-type lesson struct{ Name, Hint, Program string }
+type lesson struct {
+	Name, Hint, Program string
+	Preview             preview
+}
+
+// Reference values for unedited programs only. The execution path never
+// consumes them. The distributed check verifies the estimates against Relay.
+type preview struct {
+	Goal, Expected   string
+	Gates, Workflows int
+}
 
 //go:embed programs/squares.asm
 var squares string
@@ -25,19 +35,32 @@ var vector string
 var computer string
 
 var levels = []lesson{
-	{"Half adder", "Enter two bits. XOR gives the sum and AND gives the carry.", "1 1"},
-	{"Full adder", "Enter A, B and carry-in. Two half adders feed an OR gate.", "1 1 1"},
-	{"8-bit adder", "Eight full adders pass the carry from bit 0 to bit 7.", "25 144"},
-	{"64-bit adder", "Parallel prefix adder. Try 18446744073709551615 + 1.", "18446744073709551615 1"},
-	{"Multiplier", "Two unsigned bytes produce a 16-bit product.", "13 13"},
-	{"Divider", "Eight rounds of restoring division produce quotient and remainder.", "169 13"},
-	{"ALU", "ADD SUB MUL DIV MOD AND OR XOR NAND NOR XNOR take two bytes. NOT SHL SHR take one.", "ADD 25 144"},
-	{"Floating point unit", "ADD or MUL on two binary16 hex patterns. 0x4a80 is 13. Round to nearest, ties to even.", "MUL 0x4a80 0x4a80"},
-	{"8-bit CPU", "Eight byte registers. Load two numbers, square each and add. HALT returns R0.", strings.TrimSpace(squares)},
-	{"RISC-V CPU", "GNU RISC-V assembly (RV32IM) or hex. Use EBREAK or ECALL to return a0.", strings.TrimSpace(rvSquares)},
-	{"Multicore CPU", "Separate two independent programs with ---. The final adder joins both R0 values.", strings.TrimSpace(dual)},
-	{"GPU", "Four SIMD lanes share one instruction stream. VEC loads four bytes. REDUCE sums a vector into R0.", strings.TrimSpace(vector)},
-	{"Virtual computer", "INPUT supplies bytes. IN reads one, ST and LD access RAM, OUT writes the result.", strings.TrimSpace(computer)},
+	{"Half adder", "Enter two bits. Change the second 1 to 0 to swap sum and carry.", "1 1",
+		preview{"Add 1 + 1. XOR returns 0 and AND carries 1.", "0", 2, 2}},
+	{"Full adder", "Enter A, B and carry-in as three bits. Try 1 0 1 and inspect the carry.", "1 1 1",
+		preview{"Add 1 + 1 with a carry-in of 1. The sum and carry are both 1.", "1", 5, 5}},
+	{"8-bit adder", "Enter two bytes from 0 to 255. Try 255 1 to see the carry leave bit 7.", "25 144",
+		preview{"Add 25 + 144 through eight full adders. The carry stays 0.", "169", 40, 26}},
+	{"64-bit adder", "Enter two unsigned 64-bit integers. Compare the number of bits per workflow with level 3.", "18446744073709551615 1",
+		preview{"Add 1 to the largest 64-bit value. The sum wraps to 0 with carry 1.", "0", 1092, 35}},
+	{"Multiplier", "Enter two bytes. Inspect AND to see how Relay forms the partial products.", "13 13",
+		preview{"Multiply 13 × 13 and read the 16-bit product.", "169", 1500, 95}},
+	{"Divider", "Enter a dividend and divisor from 0 to 255. Try 170 13 to leave a remainder of 1.", "169 13",
+		preview{"Divide 169 by 13. Check for a quotient of 13 and no remainder.", "13", 896, 178}},
+	{"ALU", "Use ADD, SUB, MUL, DIV, MOD, AND, OR, XOR, NAND, NOR or XNOR with two bytes. NOT, SHL and SHR take one.", "ADD 25 144",
+		preview{"Add 25 + 144. The high bit sets the N flag. Check it in the trace.", "169", 79, 24}},
+	{"Floating point unit", "Use ADD or MUL with two binary16 hex values. 0x4a80 encodes 13. Try ADD for a result of 26.", "MUL 0x4a80 0x4a80",
+		preview{"Multiply 13 × 13 in half precision. The result bits should read 0x5948.", "169", 4767, 303}},
+	{"8-bit CPU", "LDI loads a byte. MUL squares each input. ADD writes R0, which HALT returns. Try 3 and 4 for a result of 25.", strings.TrimSpace(squares),
+		preview{"Compute 5² + 12². Watch R3 reach 25, R4 reach 144 and R0 reach 169.", "169", 3567, 334}},
+	{"RISC-V CPU", "Edit GNU RV32IM assembly or load a .s or .hex file. End with EBREAK or ECALL to return a0 (x10).", strings.TrimSpace(rvSquares),
+		preview{"Compute 5² + 12² on RISC-V. Compare the work with the 8-bit CPU.", "169", 35992, 714}},
+	{"Multicore CPU", "Separate two programs with ---. Each core has its own registers and PC. The final adder sums both R0 values.", strings.TrimSpace(dual),
+		preview{"Square 5 and 12 on separate cores. Look for 25 in C0.R0 and 144 in C1.R0.", "169", 3464, 166}},
+	{"GPU", "VEC loads four bytes. Each lane runs the same instructions. REDUCE sums the four values into R0.", strings.TrimSpace(vector),
+		preview{"Compute 1² + 2² + 8² + 10². Inspect MUL to see all four products.", "169", 6608, 201}},
+	{"Virtual computer", "INPUT supplies bytes. IN reads one, ST stores a byte and LD retrieves it. The last OUT sets the result.", strings.TrimSpace(computer),
+		preview{"Compute 5² + 12² using RAM. Select ST to find 25 in RAM[42], then OUT to see 169.", "169", 3843, 418}},
 }
 
 func lines(source string) [][]string {
