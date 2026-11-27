@@ -3,15 +3,15 @@
 The [Quickstart](../quickstart/main.go) squares 5 and 12 and adds the results.
 Here the largest computation any worker knows how to perform is one bit.
 
-Start a private Docker Compose project from the repository root with Bash
+Start a private Docker Compose project from the repository root with Make, Bash
 and Docker Compose v2 (including `up --wait`).
 
 ```sh
-./examples/virtualcpu/run.sh
+make virtualcpu
 ```
 
 Open [Virtual CPU](http://127.0.0.1:8091) and press **Run program**.
-Use `CPU_PORT=9091 ./examples/virtualcpu/run.sh` if the port is busy.
+Use `make virtualcpu CPU_PORT=9091` if the port is busy.
 The dashboard starts at level 9 with [squares.asm](programs/squares.asm).
 For standard [RISC-V assembly](#risc-v-programs), choose level 10 or load a
 `.s` file directly. The Docker build installs the assembler inside the demo.
@@ -253,7 +253,7 @@ check with Docker Compose and Python 3.9+.
 
 ```sh
 go -C examples/virtualcpu test -race ./...
-./examples/virtualcpu/run.sh --check
+make check-virtualcpu
 ```
 
 The [Go tests](machine_test.go) evaluate the wiring locally. The

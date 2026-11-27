@@ -141,6 +141,19 @@ Open [the local dashboard](http://127.0.0.1:8090) and press **Run simulation**.
 Use **Worker** colors to see how Redis and Relay distribute the blocks.
 The demo requires Docker Compose, Make, Bash and Python 3.9+.
 
+## Virtual CPU
+
+[Virtual CPU](examples/virtualcpu/README.md) computes the Quickstart's
+`5² + 12² = 169` across ten Relay gate services using Redis.
+
+```sh
+make virtualcpu
+```
+
+Open [the local dashboard](http://127.0.0.1:8091) and press **Run program**.
+Use **−** and **+** under a gate to scale its workers and run again to
+compare times. Run `make check-virtualcpu` to verify all 13 levels.
+
 ## Use Relay in a service
 
 To use a local checkout in another Go module, adjust the path below and
