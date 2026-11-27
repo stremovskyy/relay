@@ -66,7 +66,6 @@ export async function refresh() {
     for (const gate of $('gates').children) {
       const ids = workers.filter(n => n.Service.toUpperCase() === gate.id).map(n => n.Worker);
       replicas.set(gate.id, ids);
-      gate.querySelector('em').textContent = '×' + ids.length;
     }
     $('online').textContent = workers.length + ' workers reporting';
     const missing = [...replicas.keys()].filter(g => !replicas.get(g).length);
@@ -90,7 +89,6 @@ export async function refresh() {
     breakdown([...results.values()].reduce((a,b) => a+b, 0));
   } catch {
     replicas.clear();
-    for (const gate of $('gates').children) gate.querySelector('em').textContent = '—';
     $('heartbeat').textContent = 'Reports unavailable · showing last known totals';
     $('online').textContent = 'Reports unavailable';
     $('online').classList.remove('live');

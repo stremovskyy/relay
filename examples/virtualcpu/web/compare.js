@@ -25,7 +25,7 @@ function verify(before, after, except) {
   }
 }
 
-function delta(before, after) {
+export function delta(before, after) {
   const change = (after / before - 1) * 100;
   if (Math.abs(change) < .05) return 'unchanged';
   return Math.abs(change).toFixed(1) + '% ' + (change > 0 ? 'longer' : 'shorter');
@@ -86,5 +86,5 @@ export async function compare(gate, target, trials, run, scale, signal) {
   $('verdict').textContent = 'Program ' + delta(before.median, after.median) + ' (' +
     (before.median / after.median).toFixed(2) + '× throughput) · Mean ' + gate + ' workflow wait ' +
     delta(before.mean, after.mean) + ' · ' + reference.gates.toLocaleString('en-US') +
-    ' ' + gate + ' bits per run · Output ' + reference.result + '.';
+    ' ' + gate + (reference.gates === 1 ? ' bit' : ' bits') + ' per run · Output ' + reference.result + '.';
 }

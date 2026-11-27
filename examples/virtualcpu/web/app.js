@@ -1,4 +1,4 @@
-import {compare, duration, ready} from './compare.js';
+import {compare, duration, delta, ready} from './compare.js';
 import {breakdown, record, refresh, replicas, watch} from './cluster.js';
 
 const $ = id => document.getElementById(id);
@@ -37,37 +37,41 @@ const batches = new Map();
 const frames = [];
 const drafts = new Map();
 let levels, level = 9, selected = 'AND', workflows = 0, reopened = 0, active, resumeID, replayID, preview;
-let comparing = false, scaling = false;
+let scaling, previousRun;
 
 for (const [kind, path] of Object.entries(symbols)) {
-  const button = document.createElement('button');
-  button.id = kind;
-  button.className = 'gate';
-  button.title = (names[kind] || kind) + ' · ' + meanings[kind] + ' × shows reporting replicas. Select to inspect or scale this service.';
+  const gate = document.createElement('div');
+  gate.id = kind;
+  gate.className = 'gate';
   const bubble = inverted[kind] ? `<circle cx="${inverted[kind]}" cy="18" r="4"/>` : '';
-  button.innerHTML = `<em>—</em><svg viewBox="0 0 64 36" aria-hidden="true"><path d="${path}"/>${bubble}</svg><span>${kind}</span><b>0</b>`;
-  $('service').add(new Option(names[kind] || kind, kind));
-  button.onclick = () => {
-    selected = kind;
-    probe();
-    if (!active) {
-      $('service').value = kind;
-      capacity();
-    }
-  };
-  $('gates').append(button);
+  gate.innerHTML = `
+    <button class="inspect">
+      <svg viewBox="0 0 64 36" aria-hidden="true"><path d="${path}"/>${bubble}</svg>
+      <span>${kind}</span><b>0</b>
+    </button>
+    <div class="stepper" role="group" aria-label="${kind} replicas">
+      <button aria-label="Decrease ${kind} replicas" title="Remove one ${kind} replica" disabled>−</button>
+      <output aria-label="${kind} replica count">—</output>
+      <button aria-label="Increase ${kind} replicas" title="Add one ${kind} replica" disabled>+</button>
+    </div>`;
+  const [inspect, minus, plus] = gate.querySelectorAll('button');
+  inspect.title = (names[kind] || kind) + ' · ' + meanings[kind] + ' Select to inspect its workflow.';
+  inspect.onclick = () => { selected = kind; probe(); };
+  minus.onclick = () => resize(kind, -1);
+  plus.onclick = () => resize(kind, 1);
+  $('gates').append(gate);
 }
 
 function probe() {
   const b = batches.get(selected)?.at(-1);
-  for (const gate of $('gates').children) gate.setAttribute('aria-pressed', gate.id === selected);
+  for (const gate of $('gates').children) gate.firstElementChild.setAttribute('aria-pressed', gate.id === selected);
   $('probeName').textContent = names[selected] || selected;
   $('journal').hidden = !b;
   $('meaning').textContent = meanings[selected];
   $('worker').textContent = b ? 'Worker ' + b.SampleWorker : '';
   $('sample').textContent = b ? signal(b) : workflows
     ? 'No bit results for this gate yet. Select a lit gate to inspect its workflow.'
-    : 'Select a gate to inspect or scale it. × shows the number of reporting replicas.';
+    : 'Select a gate symbol to inspect a bit and its Relay workflow.';
 }
 
 function signal(b) {
@@ -195,7 +199,9 @@ function edit() {
   $('numbers').textContent = Array.from({length:count}, (_,i) => i+1).join('\n');
   $('numbers').scrollTop = $('code').scrollTop;
   resumeID = replayID = null;
+  previousRun = null;
   $('experiment').hidden = true;
+  scaleHint();
   clear();
   describe();
   status('Ready');
@@ -333,12 +339,29 @@ async function execute(ID, mode) {
 
 async function run(replay = false) {
   if (active) { active.abort(); return; }
+  const fresh = !replay && !resumeID;
   const ID = replay ? replayID : resumeID || crypto.randomUUID();
+  $('experiment').hidden = true;
+  scaleHint();
   active = new AbortController();
   replayID = null;
   buttons();
   try {
-    await execute(ID, replay ? 'Replaying' : resumeID ? 'Resuming' : 'Running');
+    const result = await execute(ID, replay ? 'Replaying' : resumeID ? 'Resuming' : 'Running');
+    if (fresh && !reopened && ready()) {
+      const sizes = new Map([...replicas].map(([gate,ids]) => [gate,ids.length]));
+      const time = result.ElapsedMicros;
+      if (previousRun && previousRun.output === result.Result && previousRun.count === result.Count) {
+        const changes = [];
+        for (const [gate,n] of sizes) {
+          const prev = previousRun.sizes.get(gate);
+          if (prev !== n) changes.push(gate + ' ×' + prev + ' → ×' + n);
+        }
+        const diff = duration(previousRun.time) + ' → ' + duration(time) + ' · ' + delta(previousRun.time, time);
+        $('action').textContent = (changes.join(', ') || 'Same replica counts') + ' · ' + diff + ' vs previous fresh run.';
+      }
+      previousRun = {sizes, time, output:result.Result, count:result.Count};
+    }
     resumeID = null;
     if (workflows) replayID = ID;
   } catch (err) {
@@ -354,50 +377,52 @@ async function run(replay = false) {
 }
 
 function capacity() {
-  const gate = $('service').value;
-  const current = replicas.get(gate)?.length;
-  const target = Number($('replicas').value);
-  const same = current === target;
-  $('capacity').textContent = gate + ' · ' + (current ?? '—') + ' reporting';
-  for (const id of ['service','replicas','trials']) $(id).disabled = !!active;
-  $('apply').disabled = !!active || same || current === undefined;
-  $('compare').disabled = comparing ? scaling : !!active || same || !ready() || !$('code').value.trim();
-  $('compare').textContent = comparing ? 'Stop comparison' : 'Compare speed';
-  const trials = Number($('trials').value);
-  $('scaleHint').textContent = comparing
-    ? 'Timing the whole program and each ' + gate + ' workflow from submission to result. Scaling time is excluded.'
-    : same ? 'Choose a different target to change this service.'
-    : !ready() ? 'Comparison needs all 10 services. Use Apply only to restore a missing gate.'
-    : 'Compare speed runs this program ' + trials + (trials === 1 ? ' time' : ' times') + ' at each size with fresh keys. It leaves ' +
-      gate + ' at ' + target + (target === 1 ? ' replica.' : ' replicas.') + ' Apply only skips the timing test. Changes affect this whole stack.';
+  $('autoTest').disabled = !!active;
+  for (const gate of $('gates').children) {
+    const n = replicas.get(gate.id)?.length;
+    const [minus, count, plus] = gate.querySelector('.stepper').children;
+    const value = scaling === gate.id ? '…' : String(n ?? '—');
+    if (count.textContent !== value) count.textContent = value;
+    const locked = !!active || n === undefined || ($('autoTest').checked && (!ready() || !$('code').value.trim()));
+    minus.disabled = locked || n <= 1;
+    plus.disabled = locked || n >= 4;
+  }
 }
 
-async function resize(test) {
-  const Gate = $('service').value;
-  const Replicas = Number($('replicas').value);
-  const trials = Number($('trials').value);
-  comparing = test;
+function scaleHint() {
+  $('scaleHint').textContent = $('autoTest').checked
+    ? '− / + runs three trials before and after scaling.'
+    : 'Use − / + to scale replicas. Run again to compare times.';
+}
+
+async function resize(Gate, step) {
+  if (active) return;
+  const Replicas = replicas.get(Gate).length + step;
+  const test = $('autoTest').checked;
+  selected = Gate;
+  probe();
   active = new AbortController();
   $('error').hidden = true;
-  $('experiment').hidden = false;
+  $('experiment').hidden = !test;
   $('comparison').replaceChildren();
   $('verdict').textContent = 'Checking worker reports…';
   buttons();
 
   async function scale() {
     active.signal.throwIfAborted();
-    scaling = true;
+    scaling = Gate;
     buttons();
-    $('verdict').textContent = 'Scaling ' + Gate + ' to ' + Replicas + ' and waiting for worker reports…';
+    $('scaleHint').textContent = 'Scaling ' + Gate + ' to ' + Replicas + '…';
+    if (test) $('verdict').textContent = 'Waiting for the new worker count…';
     const response = await fetch('/api/scale', {
       method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({Gate,Replicas}),
     });
     if (!response.ok) throw new Error(await response.text());
     await refresh();
-    scaling = false;
+    scaling = null;
     buttons();
-    $('verdict').textContent = Gate + ' now has ' + Replicas + (Replicas === 1 ? ' replica.' : ' replicas.') +
-      ' Run the program with fresh keys to see how work is shared.';
+    $('scaleHint').textContent = Gate + ' ×' + Replicas + (test ? ' · Measuring the new size…'
+      : previousRun ? ' · Run again to compare with ' + duration(previousRun.time) + '.' : ' · Ready for a fresh run.');
   }
 
   async function sample(phase) {
@@ -418,18 +443,20 @@ async function resize(test) {
   try {
     if (test) {
       replayID = resumeID = null;
-      await compare(Gate, Replicas, trials, sample, scale, active.signal);
-      $('action').textContent = 'Comparison complete. This trace shows the final trial. See Scale & compare for both sizes.';
+      previousRun = null;
+      await compare(Gate, Replicas, 3, sample, scale, active.signal);
+      scaleHint();
+      $('action').textContent = 'Comparison complete. The trace shows the final trial. Both sizes are shown below the gates.';
     } else await scale();
   } catch (err) {
-    $('verdict').textContent = active.signal.aborted
-      ? 'Comparison stopped. The reporting count shows the current size.' : err.message;
+    $('scaleHint').textContent = active.signal.aborted ? 'Comparison stopped.' : err.message;
+    $('verdict').textContent = $('scaleHint').textContent;
     if (test) {
       status('Comparison stopped');
       $('action').textContent = $('verdict').textContent;
     }
   } finally {
-    scaling = comparing = false;
+    scaling = null;
     active = null;
     buttons();
   }
@@ -441,10 +468,7 @@ try {
   levels.forEach((l,i) => $('level').add(new Option('Level ' + String(i+1).padStart(2,'0') + '   /   ' + l.Name, i+1)));
   choose(level);
   watch(capacity);
-  $('service').onchange = () => { selected = $('service').value; probe(); capacity(); };
-  $('replicas').onchange = $('trials').onchange = capacity;
-  $('apply').onclick = () => resize(false);
-  $('compare').onclick = () => comparing ? active.abort() : resize(true);
+  $('autoTest').onchange = () => { scaleHint(); capacity(); };
   $('level').onchange = () => choose(Number($('level').value));
   $('prev').onclick = () => choose(level-1);
   $('next').onclick = () => choose(level+1);

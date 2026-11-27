@@ -13,7 +13,6 @@
     <img src="/chip.svg" width="34" height="34" alt="">
     <h1><strong>Relay</strong> <span>/</span> Virtual CPU</h1>
     <span class="spacer"></span>
-    <a class="scaleLink" href="#scaling">Scale &amp; compare ↓</a>
     <a id="online" href="#instances">Checking workers…</a>
     <button id="guide">Guide <span>?</span></button>
   </div></header>
@@ -70,6 +69,10 @@
           <h2>Relay gate services</h2><span class="spacer"></span>
           <span id="activity"></span>
         </div>
+        <div class="scaleBar">
+          <span id="scaleHint" role="status">Use − / + to scale replicas. Run again to compare times.</span>
+          <label title="Run the same program three times before and after a replica change"><input type="checkbox" id="autoTest"> Test 3 runs per size</label>
+        </div>
         <div id="gates"></div>
         <div class="probe">
           <div><strong id="probeName"></strong> <span id="meaning"></span></div>
@@ -82,28 +85,9 @@
       </section>
     </div>
 
-    <section id="scaling">
-      <div class="heading">
-        <h2>Scale &amp; compare</h2><span class="spacer"></span>
-        <span id="capacity"></span>
-      </div>
-      <div class="controls">
-        <label>Gate service<select id="service"></select></label>
-        <label>Target replicas<select id="replicas">
-          <option>1</option><option selected>2</option><option>3</option><option>4</option>
-        </select></label>
-        <button id="apply" disabled>Apply only</button>
-        <span class="spacer"></span>
-        <label>Runs per size<select id="trials">
-          <option value="1">1 · Quick</option><option value="3" selected>3 · Median</option>
-        </select></label>
-        <button id="compare" disabled>Compare speed</button>
-      </div>
-      <p class="note" id="scaleHint"></p>
-      <div id="experiment" hidden>
-        <div id="comparison"></div>
-        <p id="verdict" role="status"></p>
-      </div>
+    <section id="experiment" aria-label="Measured performance" hidden>
+      <div id="comparison"></div>
+      <p id="verdict" role="status"></p>
     </section>
     <section id="instances">
       <div class="heading">
@@ -167,8 +151,8 @@
     <p><b>Run program</b> creates fresh keys. <b>Replay</b> reuses the previous keys. Compare the same bit count with zero new workflows and check handler attempts below. Stop disconnects the browser. Accepted work can finish before Resume reopens it.</p>
     <p>Backend instances report every half second. All-program counters include other tabs and partial runs. Data counts signed envelope bytes before Asynq framing. A missing heartbeat can leave the last report behind.</p>
     <h3>Scale a service</h3>
-    <p>Choose a gate and a target of 1–4 Docker replicas. Apply only changes the running containers. Compare speed first measures the current size, changes only that service, then measures again. The new size stays active for everyone using this stack. To undo it, select the original count and Apply only.</p>
-    <p>Each trial uses a fresh key. Time runs from the controller starting the program until the result is ready, including assembly, Relay waits and streaming. Scaling time is excluded. Use three trials to compare medians. The bars show program time. Shorter is faster. Workflow wait is the average time from submission to result for the selected gate across all trials of that size. Replicas compete for work on the same service queue and journal. Sequential layers, shared database capacity and coordination overhead can limit speedup.</p>
+    <p>Use the − and + buttons under a gate to change its Docker replicas between 1 and 4. Run the same program again to compare times. The new count applies to everyone using this stack. To undo a change, step back to the original count.</p>
+    <p>For a median comparison, enable Test 3 runs per size before pressing − or +. This runs three trials before changing the count and three after. Each trial uses a fresh key. Time runs from the controller starting the program until the result is ready, including assembly, Relay waits and streaming. Scaling time is excluded. The bars show program time. Shorter is faster. Workflow wait is the average time from submission to result for the selected gate across all trials of that size. Replicas compete for work on the same service queue and journal. Sequential layers, shared database capacity and coordination overhead can limit speedup.</p>
     <h3>8-bit instruction set</h3>
     <p>Use R0–R7, decimal or 0x hex bytes. Commas are optional. Comments start with #. Branch targets count instructions from zero.</p>
     <pre>LDI R1 5       Load a byte

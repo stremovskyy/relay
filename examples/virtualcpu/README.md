@@ -36,25 +36,24 @@ local application images. No external database, broker or other example is neede
 
 ## Scale a gate and compare speed
 
-1. Leave the level 9 program unchanged and select **AND**. This service
-   produces 1,852 of the 3,567 bits, making it a useful starting point.
-   Every gate tile shows the reporting replica count next to ×.
-2. In **Scale & compare**, choose two replicas and **3 · Median**.
-   **Compare speed** runs the program three times at the current size,
-   resizes just AND and repeats the same three trials with fresh Relay keys.
-   **1 · Quick** runs once at each size.
-3. Compare the program times, median bars, throughput ratio and mean
-   round trip per selected workflow. The controller measures execution
-   including assembly, Relay waits and streaming the layers. The round
-   trip covers submission through receipt of the batch result. Workflows
-   can overlap, so their durations do not add up to wall time.
-4. Look for both AND instance IDs in **Backend instances**. The comparison
-   counts distinct replicas that returned bits across each series. The
-   table shows the last trial alongside cumulative instance reports.
-5. Set the target back to one and press **Apply only** to restore the
-   original configuration. You can independently set any of the ten gate
-   services to 1–4 Docker containers. Changes persist for the current stack
-   and affect every browser tab, including after a stopped comparison.
+1. Press **Run program** at level 9. Record the elapsed time.
+2. Press **+** under AND in **Relay gate services**. The number between
+   **−** and **+** shows how many replicas are reporting. The launcher
+   starts a second Docker container and the controller waits for it.
+3. Press **Run program** again. The result line compares both times.
+   Check the two AND rows in **Backend instances** to see how the workers
+   shared 1,852 bits. **−** removes one replica. Each of the ten services
+   can run independently with 1–4 replicas. Changes apply to the stack.
+4. For a more stable comparison, enable **Test 3 runs per size** before
+   pressing **−** or **+**. The controller runs the program three times
+   at the current size, resizes the gate and repeats with fresh keys.
+   The final size stays active. Compare the program times, medians,
+   throughput ratio and mean round trip per selected workflow.
+
+The controller measures execution including assembly, Relay waits and
+streaming the layers. A round trip covers submission through receipt of
+the batch result. Workflows can overlap, so their durations do not add up
+to wall time. The table shows the last trial alongside cumulative reports.
 
 The comparison checks the output and amount of work, rejects reopened
 workflows and checks worker identities between trials. Keep other tabs idle
