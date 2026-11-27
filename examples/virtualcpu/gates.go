@@ -9,11 +9,13 @@ import (
 )
 
 // One Each item computes one output bit. No worker receives an opcode or a word.
-type pins struct{ A, B, Select bool }
-type signal struct {
-	Bit    bool
-	Worker string
-}
+type (
+	pins   struct{ A, B, Select bool }
+	signal struct {
+		Bit    bool
+		Worker string
+	}
+)
 
 var gates = map[string]func(pins) bool{
 	"AND":   func(p pins) bool { return p.A && p.B },
@@ -32,6 +34,7 @@ func selectPin(p pins) bool {
 	if p.Select {
 		return p.B
 	}
+
 	return p.A
 }
 
@@ -50,6 +53,7 @@ type dispatch func(context.Context, string, string, []pins) ([]signal, string, b
 
 func register(node *relay.Node) (dispatch, error) {
 	flows := make(map[string]relay.WorkflowClient[[]pins, []signal])
+
 	for kind := range gates {
 		flow := relay.Pipe[[]pins, []signal]("bits-" + strings.ToLower(kind)).
 			Each(operation(kind)).
@@ -58,20 +62,25 @@ func register(node *relay.Node) (dispatch, error) {
 		if err != nil {
 			return nil, err
 		}
+
 		flows[kind] = client.ForTenant("demo")
 	}
+
 	return func(ctx context.Context, kind, key string, input []pins) ([]signal, string, bool, error) {
 		// Relay calls prepare only when accepting a new key. An existing
 		// workflow can still be in flight after the browser disconnects.
 		reopened := true
 		run, err := flows[kind].WithKey(key).WithInput(input).SubmitAtomic(ctx, func(relay.Transaction) error {
 			reopened = false
+
 			return nil
 		})
 		if err != nil {
 			return nil, "", false, fmt.Errorf("%s submit: %w", kind, err)
 		}
+
 		output, err := run.Wait(ctx)
+
 		return output, run.ID, reopened, err
 	}, nil
 }

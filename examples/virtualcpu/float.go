@@ -19,6 +19,7 @@ func (c *circuit) unpack(h word) halfFloat {
 	normal := c.reduce("OR", exp)
 	sig := append(extend(h[:10], 10), normal)
 	shift, _ := c.sub(exp, constant(5, 1))
+
 	return halfFloat{
 		sign: h[15], special: special, nan: c.binary("AND", special, c.reduce("OR", h[:10])),
 		zero: c.not(c.reduce("OR", h[:15])), significand: sig,
@@ -56,6 +57,7 @@ func (c *circuit) floating(op string, x, y word) word {
 	}
 	value := c.roundHalf(magnitude, fraction)
 	value = c.bus("MUX", value, constant(15, 0x7c00), special)
+
 	return c.bus("MUX", append(value, sign), constant(16, 0x7e00), c.binary("OR", nan, invalid))
 }
 
@@ -65,47 +67,59 @@ func (c *circuit) roundHalf(mag word, fraction int) word {
 	base := fraction - 24
 	bits := extend(mag[base:base+10], 15)
 	var guard, sticky wire
+
 	if base > 0 {
 		guard = mag[base-1]
 		sticky = c.reduce("OR", mag[:base-1])
 	}
+
 	low := sticky
+
 	for exp := 1; exp <= 30; exp++ {
 		start := base + exp - 1
 		active := mag[start+10]
 		candidate := append(extend(mag[start:start+10], 10), constant(5, uint64(exp))...)
 		bits = c.bus("MUX", bits, candidate, active)
+
 		if start > 0 {
 			guard = c.mux(active, guard, mag[start-1])
 			sticky = c.mux(active, sticky, low)
 			low = c.binary("OR", low, mag[start-1])
 		}
 	}
+
 	up := c.binary("AND", guard, c.binary("OR", sticky, bits[0]))
 	rounded, _ := c.add(bits, constant(15, 0), up)
+
 	return c.bus("MUX", rounded, constant(15, 0x7c00), c.reduce("OR", mag[base+40:]))
 }
 
 // Formatting only. The circuit produces the raw 16-bit result.
 func displayHalf(raw uint64) string {
 	exp, mant := int(raw>>10)&31, int(raw)&1023
+
 	if exp == 31 {
 		if mant != 0 {
 			return "NaN"
 		}
+
 		if raw>>15 != 0 {
 			return "-Inf"
 		}
+
 		return "+Inf"
 	}
+
 	if exp != 0 {
 		mant += 1024
 	} else {
 		exp = 1
 	}
 	v := math.Ldexp(float64(mant), exp-25)
+
 	if raw>>15 != 0 {
 		v = -v
 	}
+
 	return fmt.Sprint(v)
 }

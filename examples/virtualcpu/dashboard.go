@@ -36,17 +36,22 @@ func routes(node *relay.Node, send dispatch, broker *redis.Client) http.Handler 
 		status, err := node.Status(r.Context(), "demo", r.PathValue("id"))
 		if err != nil {
 			http.NotFound(w, r)
+
 			return
 		}
+
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(status)
 	})
 	mux.HandleFunc("POST /api/run", func(w http.ResponseWriter, r *http.Request) {
 		if !running.TryRLock() {
 			http.Error(w, "Wait for scaling to finish", http.StatusConflict)
+
 			return
 		}
+
 		defer running.RUnlock()
+
 		var req struct {
 			Level   int
 			Program string
@@ -54,16 +59,21 @@ func routes(node *relay.Node, send dispatch, broker *redis.Client) http.Handler 
 		}
 		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16384))
 		decoder.DisallowUnknownFields()
+
 		if decoder.Decode(&req) != nil || decoder.Decode(&struct{}{}) != io.EOF {
 			http.Error(w, "expected JSON with Level and Program (max 16 KiB)", 400)
+
 			return
 		}
+
 		if req.ID == "" {
 			req.ID = rand.Text()
 		}
+
 		key := fmt.Sprintf("%x", sha256.Sum256(fmt.Appendf(nil, "%d/%q/%q", req.Level, req.ID, req.Program)))
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
 		defer cancel()
+
 		w.Header().Set("Content-Type", "application/x-ndjson")
 		w.Header().Set("Cache-Control", "no-store")
 		enc := json.NewEncoder(w)
@@ -72,24 +82,35 @@ func routes(node *relay.Node, send dispatch, broker *redis.Client) http.Handler 
 			if e.Type == "done" {
 				e.ElapsedMicros = time.Since(start).Microseconds()
 			}
+
 			if err := enc.Encode(e); err != nil {
 				return err
 			}
+
 			return http.NewResponseController(w).Flush()
 		}}
+
 		if err := m.execute(req.Level, req.Program); err != nil {
 			enc.Encode(event{Type: "error", Result: err.Error(), Count: m.count})
 		}
 	})
+
 	return http.NewCrossOriginProtection().Handler(mux)
 }
 
 func dashboard(ctx context.Context, node *relay.Node, send dispatch, broker *redis.Client) error {
-	s := http.Server{Addr: ":8080", Handler: routes(node, send, broker), ReadTimeout: 5 * time.Second, WriteTimeout: 6 * time.Minute}
+	s := http.Server{
+		Addr:         ":8080",
+		Handler:      routes(node, send, broker),
+		ReadTimeout:  5 * time.Second,
+		WriteTimeout: 6 * time.Minute,
+	}
 	stop := context.AfterFunc(ctx, func() { s.Close() })
 	defer stop()
+
 	if err := s.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
+
 	return nil
 }

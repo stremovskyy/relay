@@ -19,14 +19,17 @@ import (
 // and an Each result are different things, especially during recovery.
 type meter struct {
 	relay.Transport
+
 	attempts, retries, published, bytes atomic.Uint64
 }
 
 func (m *meter) Attempt(ctx context.Context, info relay.AttemptInfo) (context.Context, func(error)) {
 	m.attempts.Add(1)
+
 	if info.Attempt > 1 {
 		m.retries.Add(1)
 	}
+
 	return ctx, nil
 }
 
@@ -34,8 +37,10 @@ func (m *meter) Publish(ctx context.Context, service string, body []byte) error 
 	if err := m.Transport.Publish(ctx, service, body); err != nil {
 		return err
 	}
+
 	m.published.Add(1)
 	m.bytes.Add(uint64(len(body)))
+
 	return nil
 }
 
@@ -65,10 +70,13 @@ func (m *meter) report(ctx context.Context, broker *redis.Client, role, id strin
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
+
 		tick := time.NewTicker(500 * time.Millisecond)
 		defer tick.Stop()
+
 		for {
 			send(ctx)
+
 			select {
 			case <-ctx.Done():
 				return
@@ -76,12 +84,14 @@ func (m *meter) report(ctx context.Context, broker *redis.Client, role, id strin
 			}
 		}
 	}()
+
 	return func() {
 		// A scale-down can immediately follow the last result in a trial.
 		cancel()
 		<-done
 		final, stop := context.WithTimeout(context.Background(), time.Second)
 		defer stop()
+
 		send(final)
 	}
 }
@@ -95,11 +105,14 @@ func instances(ctx context.Context, broker *redis.Client) ([]instance, error) {
 	// A restarted Compose container can retain its hostname.
 	nodes := map[string]instance{}
 	cutoff := time.Now().Add(-4 * time.Second).UnixMilli()
+
 	for _, record := range data {
 		var n instance
+
 		if err := json.Unmarshal([]byte(record), &n); err != nil {
 			return nil, err
 		}
+
 		key := n.Service + "/" + n.Worker
 		prev := nodes[key]
 		n.Attempts += prev.Attempts
@@ -110,6 +123,7 @@ func instances(ctx context.Context, broker *redis.Client) ([]instance, error) {
 		n.Recent = n.Seen >= cutoff
 		nodes[key] = n
 	}
+
 	return slices.SortedFunc(maps.Values(nodes), func(a, b instance) int {
 		return strings.Compare(a.Service+a.Worker, b.Service+b.Worker)
 	}), nil
@@ -119,11 +133,14 @@ func cluster(broker *redis.Client) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
+
 		nodes, err := instances(ctx, broker)
 		if err != nil {
 			http.Error(w, "instance reports unavailable", http.StatusServiceUnavailable)
+
 			return
 		}
+
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(nodes)

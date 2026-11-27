@@ -24,13 +24,17 @@ func main() {
 	if len(os.Args) != 2 {
 		log.Fatal("expected assembler, cpu or one gate name")
 	}
+
 	role := os.Args[1]
+
 	if role == "assembler" {
 		log.Fatal(assembler.Serve())
 	}
+
 	if role != "cpu" && gates[strings.ToUpper(role)] == nil {
 		log.Fatal("unknown gate")
 	}
+
 	if err := serve(role); err != nil {
 		log.Fatal(err)
 	}
@@ -41,11 +45,14 @@ func main() {
 func serve(role string) error {
 	ctx, stop := ossignal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
 	db, err := sql.Open("pgx", os.Getenv("DATABASE_URL"))
 	if err != nil {
 		return err
 	}
+
 	defer db.Close()
+
 	// Up to 40 gate replicas plus the controller share PostgreSQL.
 	if role == "cpu" {
 		db.SetMaxOpenConns(6)
@@ -61,11 +68,13 @@ func serve(role string) error {
 	const addr = "redis:6379"
 	broker := redis.NewClient(&redis.Options{Addr: addr})
 	defer broker.Close()
+
 	client := asynq.NewClientFromRedisClient(broker)
 	queue, err := relayasynq.Queue(namespace, role)
 	if err != nil {
 		return err
 	}
+
 	server := asynq.NewServer(asynq.RedisClientOpt{Addr: addr}, asynq.Config{
 		Queues:            map[string]int{queue: 1},
 		Concurrency:       4,
@@ -79,9 +88,11 @@ func serve(role string) error {
 
 	secret := []byte(os.Getenv("RELAY_SECRET"))
 	trusted := map[string]map[string][]byte{"cpu": {"demo": secret}}
+
 	for kind := range gates {
 		trusted[strings.ToLower(kind)] = map[string][]byte{"demo": secret}
 	}
+
 	auth, err := security.NewHMAC(role, "demo", secret, trusted)
 	if err != nil {
 		return err
@@ -91,11 +102,14 @@ func serve(role string) error {
 	if err != nil {
 		return err
 	}
+
 	stats := &meter{Transport: transport}
 	service := relay.NewService(role)
+
 	if role != "cpu" {
 		bind(service, strings.ToUpper(role), id)
 	}
+
 	node, err := relay.NewNode(relay.Config{
 		Namespace:   namespace,
 		Store:       journal,
@@ -107,18 +121,24 @@ func serve(role string) error {
 	if err != nil {
 		return err
 	}
+
 	stopReporting := stats.report(ctx, broker, role, id)
 	defer stopReporting()
+
 	if role != "cpu" {
 		return node.Serve(ctx)
 	}
+
 	send, err := register(node)
 	if err != nil {
 		return err
 	}
+
 	if err = node.Start(ctx); err != nil {
 		return err
 	}
+
 	defer node.Stop()
+
 	return dashboard(ctx, node, send, broker)
 }
