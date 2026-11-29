@@ -122,8 +122,11 @@ func PublishResult(ctx context.Context, cache *redis.Client, result genesis.Resu
 	}
 	result.Digest = digest(result.Acceleration)
 	err := cache.Set(ctx, "genesis:acceleration:"+result.Digest, result.Acceleration, time.Minute).Err()
+	if err != nil {
+		return genesis.Result{}, relay.Retry("acceleration_cache_unavailable", time.Second)
+	}
 	result.Acceleration = nil
-	return result, err
+	return result, nil
 }
 
 // Resolve verifies every external block before the caller commits a page.

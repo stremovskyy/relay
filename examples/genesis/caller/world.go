@@ -350,7 +350,7 @@ func (c controller) advance(ctx context.Context) error {
 			return err
 		}
 	}
-	wait, cancel := context.WithTimeout(ctx, 15*time.Second)
+	wait, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	_, err = run.Wait(wait)
 	return err

@@ -3,6 +3,7 @@ package genesis
 
 import (
 	"encoding/binary"
+	"time"
 
 	"github.com/stremovskyy/relay"
 	"github.com/stremovskyy/relay/examples/genesis/model"
@@ -15,7 +16,7 @@ const (
 
 var (
 	BuildTree = relay.NewOperation[Snapshot, []Block](Tree, "build-octree").ReadOnly()
-	Compute   = relay.NewOperation[Block, Result](Gravity, "accelerations").ReadOnly()
+	Compute   = relay.NewOperation[Block, Result](Gravity, "accelerations").ReadOnly().WithAttemptTimeout(2 * time.Minute)
 )
 
 type Snapshot struct {
