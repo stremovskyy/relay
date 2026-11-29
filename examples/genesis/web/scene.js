@@ -35,15 +35,16 @@ function random(seed) {
   }
 }
 const rng = random(529)
-const stars = Array.from({ length: 4096 }, () => ({
+const stars = []
+const star = () => ({
   light: Math.pow(rng(), 3),
   noise: rng(),
-  dust: Array.from({ length: 18 }, () => {
+  dust: Array.from({ length: stars.length < 4096 ? 18 : 0 }, () => {
     const a = rng() * Math.PI * 2,
       r = (rng() + rng()) * 0.055
     return [r * Math.cos(a), r * Math.sin(a), rng() * 0.022 - 0.011, rng()]
   }),
-}))
+})
 
 // Bake a radial light falloff once per color, then composite additively.
 const sprites = new Map()
@@ -142,7 +143,8 @@ function draw(now) {
     return [w * 0.5 + (u * cr - v * sr) * s, h * 0.48 - (u * sr + v * cr) * s, s]
   }
   const n = current.positions.length,
-    density = Math.min(2, 1000 / n)
+    density = Math.min(2, 1000 / n),
+    dust = Math.min(18, Math.floor(24000 / n))
   ctx.globalCompositeOperation = 'lighter'
   for (let i = n - 1; i >= 0; i--) {
     const pos = current.positions[i],
@@ -152,6 +154,12 @@ function draw(now) {
       z = old[2] * (1 - t) + pos[2] * t
     const [px, py, s] = project(x, y, z)
     if (px < -s || py < -s || px > w + s || py > h + s) continue
+    if (i > 1 && n > 4096) {
+      ctx.fillStyle = workers?.get(current.workers?.[Math.floor(i / current.block)]) || colors[i % 2]
+      ctx.globalAlpha = 0.32 + 0.56 * stars[i].light
+      ctx.fillRect(px, py, 1.15, 1.15)
+      continue
+    }
     const style = stars[i],
       core = i < 2
     const color = workers?.get(current.workers?.[Math.floor(i / current.block)]) || colors[i % 2]
@@ -168,7 +176,8 @@ function draw(now) {
     } else {
       glow(color, px, py, s * (0.068 + 0.19 * style.noise), 0.082 * density * power)
       ctx.fillStyle = color
-      for (const d of style.dust) {
+      for (let j = 0; j < dust; j++) {
+        const d = style.dust[j]
         const [ax, ay] = project(x + d[0], y + d[1], z + d[2])
         ctx.globalAlpha = (0.09 + d[3] * 0.42) * Math.min(1, density) * (0.3 + 0.7 * power)
         const size = Math.max(0.6, Math.min(1.75, s * 0.004)) * d[3] + 0.34
@@ -195,6 +204,7 @@ function draw(now) {
 }
 
 export function display(frame) {
+  while (stars.length < frame.positions.length) stars.push(star())
   previous = current?.session === frame.session ? current : frame
   current = frame
   started = performance.now()

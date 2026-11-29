@@ -39,17 +39,23 @@ type Block struct {
 
 // Blocks partitions targets only. Every block sees the entire source tree.
 func (s Snapshot) Blocks(tree TreeRef) []Block {
-	if s.BlockSize < 1 {
+	return s.BlocksFrom(tree, 0)
+}
+
+// BlocksFrom bounds each workflow, not the number of stars in the simulation.
+func (s Snapshot) BlocksFrom(tree TreeRef, first int) []Block {
+	if first < 0 || s.BlockSize < 1 {
 		return nil
 	}
-
 	var jobs []Block
 
-	for start := 0; start < tree.Stars; start += s.BlockSize {
+	for start := first; start < tree.Stars && len(jobs) < 256; {
+		end := start + min(s.BlockSize, tree.Stars-start)
 		jobs = append(jobs, Block{
 			Session: s.Session, Step: s.Step, Tree: tree,
-			Start: start, End: min(start+s.BlockSize, tree.Stars),
+			Start: start, End: end,
 		})
+		start = end
 	}
 
 	return jobs
@@ -59,7 +65,8 @@ type Result struct {
 	Block        Block
 	Worker       string
 	Interactions int
-	Acceleration []byte
+	Acceleration []byte `json:",omitempty"`
+	Digest       string `json:",omitempty"`
 }
 
 // Keep full float64 precision while storing a compact result in the journal.

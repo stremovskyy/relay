@@ -16,12 +16,7 @@ import (
 
 // Publish stores the immutable input for one step. The caller can
 // always republish it from its MySQL checkpoint.
-func Publish(ctx context.Context, cache *redis.Client, bodies []model.Body) (string, error) {
-	raw, err := binary.Append(nil, binary.LittleEndian, bodies)
-	if err != nil {
-		return "", err
-	}
-
+func Publish(ctx context.Context, cache *redis.Client, raw []byte) (string, error) {
 	id := digest(raw)
 
 	return id, cache.Set(ctx, "genesis:frame:"+id, raw, time.Minute).Err()
@@ -118,3 +113,47 @@ func decodeTree(raw []byte, ref genesis.TreeRef) (*model.Tree, error) {
 }
 
 func digest(raw []byte) string { return fmt.Sprintf("%x", sha256.Sum256(raw)) }
+
+// A page of 256 inline blocks must fit the workflow result budget even
+// after base64 encoding. Larger vectors travel once under a signed digest.
+func PublishResult(ctx context.Context, cache *redis.Client, result genesis.Result) (genesis.Result, error) {
+	if len(result.Acceleration) <= 6<<10 {
+		return result, nil
+	}
+	result.Digest = digest(result.Acceleration)
+	err := cache.Set(ctx, "genesis:acceleration:"+result.Digest, result.Acceleration, time.Minute).Err()
+	result.Acceleration = nil
+	return result, err
+}
+
+// Resolve verifies every external block before the caller commits a page.
+// An eviction is recoverable because the input tree is immutable.
+func Resolve(ctx context.Context, cache *redis.Client, parts []genesis.Result) ([]genesis.Block, error) {
+	var keys []string
+	for _, p := range parts {
+		if p.Digest != "" {
+			keys = append(keys, "genesis:acceleration:"+p.Digest)
+		}
+	}
+	if len(keys) == 0 {
+		return nil, nil
+	}
+	values, err := cache.MGet(ctx, keys...).Result()
+	if err != nil {
+		return nil, err
+	}
+	var missing []genesis.Block
+	for i, p := range parts {
+		if p.Digest == "" {
+			continue
+		}
+		raw, ok := values[0].(string)
+		values = values[1:]
+		if !ok || digest([]byte(raw)) != p.Digest {
+			missing = append(missing, p.Block)
+			continue
+		}
+		parts[i].Acceleration = []byte(raw)
+	}
+	return missing, nil
+}

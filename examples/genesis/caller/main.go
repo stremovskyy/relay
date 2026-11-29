@@ -30,7 +30,8 @@ func serve() error {
 	defer stop()
 
 	service := relay.NewService("caller")
-	save := relay.NewOperation[[]genesis.Result, int](service, "commit").BindAtomic(commit)
+	c := controller{}
+	save := relay.NewOperation[[]genesis.Result, int](service, "commit").BindAtomic(c.commit)
 	step := relay.Pipe[genesis.Snapshot, int]("gravity-step").
 		Then(genesis.BuildTree).
 		Each(genesis.Compute).
@@ -55,6 +56,14 @@ func serve() error {
 		return err
 	}
 
+	more, err := relay.Register(node, relay.Pipe[[]genesis.Block, int]("gravity-page").Each(genesis.Compute).Then(save).MustBuild())
+	if err != nil {
+		return err
+	}
+	repair, err := relay.Register(node, relay.Pipe[[]genesis.Block, []genesis.Result]("restore-vectors").Each(genesis.Compute).MustBuild())
+	if err != nil {
+		return err
+	}
 	if err = reset(ctx, db, 1000, 128, true); err != nil {
 		return err
 	}
@@ -62,12 +71,12 @@ func serve() error {
 	cache := redis.NewClient(&redis.Options{Addr: os.Getenv("REDIS_ADDR")})
 	defer cache.Close()
 
-	c := controller{db: db, cache: cache, flow: flow.ForTenant("demo"), restore: restore.ForTenant("demo")}
+	c = controller{db: db, cache: cache, flow: flow.ForTenant("demo"), restore: restore.ForTenant("demo"), more: more.ForTenant("demo"), repair: repair.ForTenant("demo")}
 	server := &http.Server{
 		Addr:         ":8080",
 		Handler:      c.routes(),
 		ReadTimeout:  5 * time.Second,
-		WriteTimeout: 5 * time.Second,
+		WriteTimeout: 30 * time.Second,
 	}
 	httpDone := make(chan error, 1)
 	go func() {
@@ -108,26 +117,27 @@ func serve() error {
 func (c controller) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/frame", func(w http.ResponseWriter, r *http.Request) {
-		state, err := readWorld(c.db.QueryRowContext(r.Context(), selectWorld))
+		var raw []byte
+		var wld world
+		err := c.db.QueryRowContext(r.Context(), "SELECT session,step,target,started,completed,block_size,preview FROM world WHERE slot=1").
+			Scan(&wld.Session, &wld.Step, &wld.Target, &wld.Started, &wld.Completed, &wld.BlockSize, &raw)
 		if err != nil {
 			http.Error(w, "checkpoint unavailable", 503)
-
 			return
 		}
-
-		points := make([]model.Vec, len(state.Bodies))
-
-		for i, b := range state.Bodies {
-			points[i] = b.Position
+		var data map[string]json.RawMessage
+		if err = json.Unmarshal(raw, &data); err != nil {
+			http.Error(w, "invalid preview", 503)
+			return
 		}
-
+		for k, v := range map[string]any{
+			"session": wld.Session, "step": wld.Step, "target": wld.Target, "started": wld.Started,
+			"completed": wld.Completed, "block": wld.BlockSize, "theta": model.Theta, "dt": model.DT,
+		} {
+			data[k], _ = json.Marshal(v)
+		}
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{
-			"session": state.Session, "step": state.Step, "target": state.Target, "started": state.Started,
-			"positions": points, "workers": state.Workers, "caller": state.Caller, "block": state.BlockSize,
-			"nodes": state.Nodes, "interactions": state.Interactions, "theta": model.Theta,
-			"run": state.Run, "ms": state.Millis, "dt": model.DT,
-		})
+		json.NewEncoder(w).Encode(data)
 	})
 	mux.HandleFunc("POST /api/{action}", func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
@@ -137,14 +147,17 @@ func (c controller) routes() http.Handler {
 		case "reset":
 			var input struct{ Count, Block int }
 
-			if json.NewDecoder(http.MaxBytesReader(w, r.Body, 512)).Decode(&input) != nil ||
-				input.Count < 128 || input.Count > 4096 || input.Block < 16 || input.Block > 512 {
+			if json.NewDecoder(http.MaxBytesReader(w, r.Body, 512)).Decode(&input) != nil {
 				http.Error(w, "invalid star or block count", 400)
 
 				return
 			}
 
 			err = reset(ctx, c.db, input.Count, input.Block, false)
+			if errors.Is(err, invalidSize) || errors.Is(err, tooLarge) {
+				http.Error(w, err.Error(), 400)
+				return
+			}
 
 		case "run":
 			_, err = c.db.ExecContext(ctx, "UPDATE world SET target=step+300 WHERE slot=1")

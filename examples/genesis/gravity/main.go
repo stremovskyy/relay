@@ -75,5 +75,9 @@ func (s *solver) compute(call relay.Call, b genesis.Block) (genesis.Result, erro
 
 	a, terms := tree.Forces(b.Start, b.End, model.Theta)
 
-	return genesis.NewResult(b, s.name, a, terms)
+	result, err := genesis.NewResult(b, s.name, a, terms)
+	if err != nil {
+		return genesis.Result{}, err
+	}
+	return snapshots.PublishResult(call.Context(), s.cache, result)
 }

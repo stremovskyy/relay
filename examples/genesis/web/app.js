@@ -15,7 +15,7 @@ async function api(action, body) {
     ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
     : {}
   const res = await fetch('/api/' + action, options)
-  if (!res.ok) throw new Error(action + ' failed (' + res.status + ')')
+  if (!res.ok) throw new Error(res.status === 400 && action === 'reset' ? (await res.text()).trim() : action + ' failed (' + res.status + ')')
   return res.status === 204 ? null : res.json()
 }
 
@@ -32,7 +32,7 @@ function distribution() {
   tint(coloring ? map : null)
   $('legend').replaceChildren()
   $('bar').replaceChildren()
-  const n = current.positions.length
+  const n = current.count
   for (const [id, color] of map) {
     let count = 0,
       blocks = 0
@@ -59,7 +59,9 @@ function distribution() {
 function controls() {
   if (!current) return
   const active = current.target > current.step
-  $('phase').textContent = active ? 'Running' : current.started ? 'Finishing' : 'Paused'
+  $('phase').textContent = current.completed
+    ? format(current.completed) + ' / ' + format(current.count)
+    : active ? 'Running' : current.started ? 'Finishing' : 'Paused'
   $('phase').parentElement.classList.toggle('live', active)
   $('toggle')
     .querySelector('use')
@@ -67,27 +69,32 @@ function controls() {
   $('toggle').querySelector('span').textContent = active ? 'Pause' : 'Run simulation'
   $('toggle').disabled = busy
   $('next').disabled = active || busy || !!current.started
-  $('resetBtn').disabled = $('apply').disabled = busy
-  $('apply').hidden = +$('count').value === current.positions.length && +$('block').value === current.block
+  const count = $('count').valueAsNumber, block = $('block').valueAsNumber
+  const valid = $('count').validity.valid && $('block').validity.valid && block <= count
+  $('resetBtn').disabled = $('apply').disabled = busy || !valid
+  $('apply').hidden = count === current.count && block === current.block
+  $('plan').textContent = valid
+    ? format(Math.ceil(count / block)) + (count === block ? ' block per step' : ' blocks per step')
+    : 'Use whole numbers from 1 up to the star count.'
 }
 function update(f) {
   const reset = f.session !== current?.session
   const changed = reset || f.step !== current.step
   current = f
   if (reset) {
-    $('count').value = f.positions.length
+    $('count').value = f.count
     $('block').value = f.block
     home()
   }
   if (changed) {
     display(f)
     $('tick').textContent = 'Step ' + format(f.step)
-    $('stars').textContent = format(f.positions.length) + ' stars'
+    $('stars').textContent = format(f.count) + ' stars' + (f.count > f.positions.length ? ' · ' + format(f.positions.length) + ' shown' : '')
     $('duration').textContent = f.ms ? format(f.ms) + ' ms' : '—'
     $('blocks').textContent = f.workers?.length || '—'
     $('cells').textContent = f.nodes ? format(f.nodes) : '—'
     $('terms').textContent = f.interactions ? format(f.interactions) : '—'
-    const pairs = f.positions.length * (f.positions.length - 1)
+    const pairs = f.count * (f.count - 1)
     $('terms').title = 'Direct sum: ' + format(pairs) + ' · Barnes–Hut θ = ' + f.theta
     $('runID').querySelector('span').textContent = f.run?.slice(0, 10) || '—'
     $('runID').title = f.run ? 'Copy ' + f.run : 'Waiting for first step'
@@ -177,7 +184,7 @@ for (const role of roles) {
 $('toggle').onclick = () => command(current.target > current.step ? 'pause' : 'run')
 $('next').onclick = () => command('step')
 $('resetBtn').onclick = $('apply').onclick = () => command('reset')
-$('count').onchange = $('block').onchange = controls
+$('count').oninput = $('block').oninput = controls
 $('out').onclick = () => magnify(1 / 1.2)
 $('in').onclick = () => magnify(1.2)
 $('home').onclick = home

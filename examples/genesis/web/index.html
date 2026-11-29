@@ -112,24 +112,31 @@
           <h2>
             <svg><use href="#sliders" /></svg>Parameters
           </h2>
-          <label
-            >Stars<select id="count">
-              <option value="256">256</option>
-              <option value="1000" selected>1,000</option>
-              <option value="2048">2,048</option>
-              <option value="4096">4,096</option>
-            </select></label
-          >
-          <label
-            >Stars per block<select id="block">
-              <option>16</option>
-              <option>32</option>
-              <option>64</option>
-              <option selected>128</option>
-              <option>256</option>
-              <option>512</option>
-            </select></label
-          >
+          <label>Stars<input id="count" type="number" min="1" required list="counts" value="1000" /></label>
+          <label>Stars per block<input id="block" type="number" min="1" required list="sizes" value="128" /></label>
+          <datalist id="counts">
+            <option value="256"></option>
+            <option value="1000"></option>
+            <option value="1024"></option>
+            <option value="4096"></option>
+            <option value="16384"></option>
+            <option value="65536"></option>
+            <option value="262144"></option>
+            <option value="1048576"></option>
+          </datalist>
+          <datalist id="sizes">
+            <option value="1"></option>
+            <option value="16"></option>
+            <option value="32"></option>
+            <option value="64"></option>
+            <option value="128"></option>
+            <option value="256"></option>
+            <option value="512"></option>
+            <option value="1024"></option>
+            <option value="4096"></option>
+            <option value="16384"></option>
+          </datalist>
+          <small id="plan"></small>
           <button class="primary" id="apply" hidden>Apply and reset</button>
         </section>
         <section>
@@ -184,7 +191,7 @@
       </form>
       <h2>Exploring Genesis</h2>
       <p>
-        Each dot represents a body. Two rotating disks orbit massive cores. Drag to change your view. The
+        Every star is simulated. Large frames show a sample of the stars. Two rotating disks orbit massive cores. Drag to change your view. The
         diffuse light and background stars are decorative.
       </p>
       <h3>Watch a step</h3>
