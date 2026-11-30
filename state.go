@@ -462,10 +462,14 @@ func (n *Node) decodeState(row store.Record) (*runState, error) {
 			offset += t.Pages.Progress.Done
 		}
 
+		paged := t.Pages != nil && t.Pages.OutputInPages
+		if paged && (!caller || t.Phase != success || !s.usePageOutput(t)) {
+			return bad()
+		}
 		if caller && t.Phase == success && (id == s.Manifest.Result || t.Pages != nil || len(t.Children) > 0) {
 			o, ok := s.Outcomes[id]
 
-			if !ok || len(t.Output) == 0 || o.Phase != success {
+			if !ok || (len(t.Output) == 0) != paged || o.Phase != success {
 				return bad()
 			}
 

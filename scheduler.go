@@ -97,6 +97,20 @@ func (n *Node) claimFrom(s *runState, now int64, limit int, ids []string) ([]att
 			tasks = make([]attempt, 0, capacity)
 		}
 
+		// Only the attempt owns the assembled input. Atomic handlers load
+		// it in the transaction that checks the fence and commits the result.
+		if !binding.spec.Atomic {
+			if group := s.pageSource(t); group != nil {
+				input, err := n.eachResult(s, group)
+				if err != nil {
+					return nil, err
+				}
+				local := *t
+				local.Input = input
+				t = &local
+			}
+		}
+
 		tasks = append(
 			tasks,
 			attempt{t, binding, s.ID, s.Snapshot.Workflow, s.Snapshot.Version, s.Trace, op.AttemptTimeout},

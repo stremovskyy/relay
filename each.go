@@ -25,11 +25,12 @@ type itemBlock struct {
 }
 
 type eachPages struct {
-	Progress itemProgress                      `json:"progress"`
-	First    uint64                            `json:"first"`
-	History  []pageRun                         `json:"history,omitempty"`
-	Failure  *Failure                          `json:"failure,omitempty"`
-	Signals  map[string]map[string]signalState `json:"signals,omitempty"`
+	OutputInPages bool                              `json:"output_in_pages,omitempty"`
+	Progress      itemProgress                      `json:"progress"`
+	First         uint64                            `json:"first"`
+	History       []pageRun                         `json:"history,omitempty"`
+	Failure       *Failure                          `json:"failure,omitempty"`
+	Signals       map[string]map[string]signalState `json:"signals,omitempty"`
 }
 
 // Pages normally occupy a single contiguous range. Record a new range
@@ -576,6 +577,12 @@ func (n *Node) advanceEach(s *runState, t *taskState, now int64) (bool, error) {
 		return true, nil
 	}
 
+	if p != nil && s.usePageOutput(t) {
+		p.OutputInPages = true
+		n.finish(s, t, success, nil, nil, now)
+		return true, nil
+	}
+
 	out, err := n.eachResult(s, t)
 	if err != nil {
 		return false, err
@@ -584,6 +591,43 @@ func (n *Node) advanceEach(s *runState, t *taskState, now int64) (bool, error) {
 	n.finish(s, t, success, out, nil, now)
 
 	return true, nil
+}
+
+// A direct local consumer can read immutable history once per attempt.
+// Retain normal bindings for messages, compensation, expressions and the
+// public workflow result. No caller state transition needs a second copy.
+func (s *runState) usePageOutput(group *taskState) bool {
+	if s.Manifest == nil || group.ID == s.Manifest.Result || group.Pages.Progress.Done != group.Pages.Progress.Total {
+		return false
+	}
+	for _, spec := range s.Manifest.Nodes {
+		if spec.ID == group.ID && spec.Operation.Reversible {
+			return false
+		}
+		if !contains(spec.Dependencies, group.ID) {
+			continue
+		}
+		if spec.Each || spec.Operation.Service != s.Origin || spec.Operation.Reversible ||
+			spec.Input.Node != group.ID || len(spec.Input.Path) != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *runState) pageSource(task *taskState) *taskState {
+	if s.Manifest == nil || task.Parent != "" || task.Undo {
+		return nil
+	}
+	spec, ok := s.Manifest.node(task.Node)
+	if !ok {
+		return nil
+	}
+	group := s.Tasks[spec.Input.Node]
+	if group == nil || group.Pages == nil || !group.Pages.OutputInPages {
+		return nil
+	}
+	return group
 }
 
 // Each value is already JSON. Keep only the current page and the final

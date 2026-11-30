@@ -212,7 +212,14 @@ func (n *Node) executeAtomic(c Call, binding *Binding) error {
 			return Attention("atomic_handler_requires_sql_store")
 		}
 
-		result, err := safeAtomic(binding, Transaction{Call: c, tx: tx}, current.Input)
+		input := current.Input
+		if group := s.pageSource(current); group != nil {
+			input, err = n.eachResult(s, group)
+			if err != nil {
+				return err
+			}
+		}
+		result, err := safeAtomic(binding, Transaction{Call: c, tx: tx}, input)
 		err = c.closeHandler(err)
 		if err != nil {
 			return err
