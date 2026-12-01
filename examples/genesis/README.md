@@ -35,12 +35,39 @@ prepares temporary Ed25519 keys, using Docker if Go is unavailable.
 Press Ctrl+C in the terminal to remove this demo's containers, data and keys.
 The journal grows with the number of steps until the demo is removed.
 
+## Choosing a workload
+
+Enter positive whole numbers. A block can contain one star through the
+entire frame. Suggestions in the fields are optional. Each block makes
+one gravity call. The last block can be shorter.
+
+| Stars | Stars per block | Calls per step |
+|---:|---:|---:|
+| 1,024 | 128 | 8 |
+| 4,096 | 128 | 32 |
+| 16,384 | 128 | 128 |
+| 65,536 | 256 | 256 |
+| 262,144 | 1,024 | 256 |
+| 1,048,576 | 4,096 | 256 |
+
+Try **Step** before starting continuous playback on a large world.
+A million stars need 56 MiB for one binary checkpoint, plus the octree,
+acceleration vectors and a copy of the tree on each active gravity worker.
+The caller checks the server's MySQL packet budget before allocating a
+checkpoint. Memory, disk space and processing time still bound the demo.
+Very small blocks increase journal work. At one star per block, one
+million stars require one million handler calls for a single step.
+
+The dashboard draws up to 16,384 sampled stars, including both cores.
+The star count, work distribution and forces cover the entire world.
+A poll carrying the current session and step skips unchanged positions.
+
 ## One step
 
 Only the [caller](caller/main.go) registers the simulation workflow.
 
 ```go
-save := relay.NewOperation[[]genesis.Result, int](service, "commit").BindAtomic(commit)
+save := relay.NewOperation[[]genesis.Result, int](service, "commit").BindAtomic(c.commit)
 step := relay.Pipe[genesis.Snapshot, int]("gravity-step").
     Then(genesis.BuildTree).
     Each(genesis.Compute).
@@ -49,7 +76,7 @@ step := relay.Pipe[genesis.Snapshot, int]("gravity-step").
 ```
 
 1. The caller publishes a frozen frame in Redis. All caller replicas use
-   the same session and step number as the idempotency key. `SubmitAtomic`
+   the same session, step number and first star as the idempotency key. `SubmitAtomic`
    marks the step in progress when MySQL accepts the workflow.
 2. One [tree worker](tree/main.go) builds an [octree](model/tree.go) and
    returns a list of blocks. Each block contains a target range and a
@@ -62,6 +89,18 @@ step := relay.Pipe[genesis.Snapshot, int]("gravity-step").
    checks the ranges, advances the bodies and commits the next frame and
    workflow result together. A reset invalidates the old session.
 
+One workflow handles up to 256 blocks, matching Relay's default
+`MaxFanout`. A larger step continues with `gravity-page` workflows against
+the same frozen tree. Each page stores its vectors and the next index in
+one caller transaction. Another caller can resume from this cursor. The
+final page combines the ordered vectors, commits the world and deletes
+the staged pages. The dashboard shows the final page's run ID.
+
+Blocks of up to 256 stars carry their vectors inline. A larger block
+stores the vectors in Redis for one minute and returns their SHA-256
+digest through Relay. This keeps a 256-block page within the message
+budget even after base64 encoding. One block still runs on one replica.
+
 The three services have separate schemas on one MySQL instance. Replicas
 of each service share its journal, signing identity and Redis queue. Redis
 carries signed messages via Asynq and stores short-lived [binary snapshots](snapshots/cache.go).
@@ -70,8 +109,10 @@ Commands carry SHA-256 digests so workers can verify downloaded inputs.
 If Redis loses the frame, any caller can republish the MySQL checkpoint.
 When the tree operation has already finished and blocks are pending, the
 caller submits a separate `restore-tree` run to rebuild the missing tree.
-The original run keeps its completed blocks. Only the simulation workflow
-can advance the world.
+The original run keeps its completed blocks. A missing or corrupted
+acceleration payload triggers a separate `restore-vectors` run for just
+the missing blocks. The caller checks the original signed digests again
+before committing a page. Recovery runs cannot advance the world.
 
 The [local launcher](../../scripts/genesis.py) serves the dashboard on
 loopback and calls Docker Compose to scale the three application services.
@@ -130,4 +171,4 @@ make check-genesis
 The test stops gravity workers, waits for a queued block, kills the caller
 and restarts Redis with persistence disabled. It checks recovery, scales
 each service, then replays the first two steps at a different block size
-and compares every position. It uses a disposable project and HTTP port.
+and compares every position. It also checks a 257-block step and a sampled 65,536-star frame. It uses a disposable project and HTTP port.

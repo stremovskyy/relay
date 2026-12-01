@@ -183,6 +183,12 @@ pass. The benchmark counts committed record updates, the sum of encoded
 record bytes written, and the count and size of Relay envelopes including
 ACKs. It excludes database framing, broker overhead and signing. The
 coalescing interval uses the store clock, so results vary by backend.
+To isolate a local consumer of large paged results, run
+`go test -run '^$' -bench '^BenchmarkEachConsumer$' -benchmem -count=3 .`.
+The benchmark uses 256 blocks of 6 KiB. The metric `root-B/op` measures
+the retained root record. It excludes immutable pages. The standard
+`B/op` metric includes transient allocations.
+
 Use [Genesis](../examples/genesis/README.md) to measure live replica
 scheduling with Redis and MySQL.
 

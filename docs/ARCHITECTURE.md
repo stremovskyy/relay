@@ -132,10 +132,19 @@ one window of arguments at a time. The provider reports changed items
 together. For read-only operations it can combine unsent progress for
 the same command for up to 25 ms. A partition has its own deadline of
 25 ms per child (at most 200 ms). New progress never extends that deadline.
-Completion, cancellation and errors are due immediately. With message limits below 256 KiB, collections keep
+Completion, cancellation and errors are due immediately. With message
+limits below 256 KiB, collections keep
 per-transaction reports to leave room for metadata. After a delivery
 attempt the message is immutable, including on retries after a lost ACK.
 The caller seals completed windows and assembles results in input order.
+
+An intermediate paged collection can supply its results directly from
+history to ordinary local steps. When all consumers take the whole array
+and neither side requires compensation, the root records that the output
+lives in pages. A worker assembles the input for each attempt. An atomic
+handler reads the pages inside its fenced transaction. Final workflow
+results, remote calls, nested expressions and compensation retain the
+ordinary bindings.
 
 Each partition checks the original command hash and retains its own
 inbox, item leases, pages and outbox. Delivery retries can fill in a
