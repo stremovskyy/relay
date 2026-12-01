@@ -480,7 +480,7 @@ func (c controller) restoreTree(ctx context.Context, run relay.Run[int], w world
 		return err
 	}
 
-	present, err := snapshots.HasTree(ctx, c.cache, input.Digest)
+	present, err := snapshots.KeepTree(ctx, c.cache, input.Digest)
 
 	if err != nil || present {
 		return err

@@ -45,10 +45,10 @@ func Load(ctx context.Context, cache *redis.Client, id string) ([]model.Body, er
 // the original reply. The signed block also carries the hash of the tree.
 func treeKey(frame string) string { return "genesis:tree:" + frame }
 
-func HasTree(ctx context.Context, cache *redis.Client, frame string) (bool, error) {
-	count, err := cache.Exists(ctx, treeKey(frame)).Result()
-
-	return count > 0, err
+// KeepTree extends the lifetime only while the caller is still using
+// this frame. A false result tells the caller to rebuild an evicted tree.
+func KeepTree(ctx context.Context, cache *redis.Client, frame string) (bool, error) {
+	return cache.Expire(ctx, treeKey(frame), time.Minute).Result()
 }
 
 func PublishTree(ctx context.Context, cache *redis.Client, frame string, tree *model.Tree) (genesis.TreeRef, error) {

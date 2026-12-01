@@ -106,7 +106,8 @@ of each service share its journal, signing identity and Redis queue. Redis
 carries signed messages via Asynq and stores short-lived [binary snapshots](snapshots/cache.go).
 Commands carry SHA-256 digests so workers can verify downloaded inputs.
 
-If Redis loses the frame, any caller can republish the MySQL checkpoint.
+While a step is active, the caller refreshes the tree expiry across
+pages. If Redis loses the frame, a caller can republish the MySQL checkpoint.
 When the tree operation has already finished and blocks are pending, the
 caller submits a separate `restore-tree` run to rebuild the missing tree.
 The original run keeps its completed blocks. A missing or corrupted
