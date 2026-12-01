@@ -56,14 +56,22 @@ func serve() error {
 		return err
 	}
 
-	more, err := relay.Register(node, relay.Pipe[[]genesis.Block, int]("gravity-page").Each(genesis.Compute).Then(save).MustBuild())
+	more, err := relay.Register(
+		node,
+		relay.Pipe[[]genesis.Block, int]("gravity-page").Each(genesis.Compute).Then(save).MustBuild(),
+	)
 	if err != nil {
 		return err
 	}
-	repair, err := relay.Register(node, relay.Pipe[[]genesis.Block, []genesis.Result]("restore-vectors").Each(genesis.Compute).MustBuild())
+
+	repair, err := relay.Register(
+		node,
+		relay.Pipe[[]genesis.Block, []genesis.Result]("restore-vectors").Each(genesis.Compute).MustBuild(),
+	)
 	if err != nil {
 		return err
 	}
+
 	if err = reset(ctx, db, 1000, 128, true); err != nil {
 		return err
 	}
@@ -71,7 +79,14 @@ func serve() error {
 	cache := redis.NewClient(&redis.Options{Addr: os.Getenv("REDIS_ADDR")})
 	defer cache.Close()
 
-	c = controller{db: db, cache: cache, flow: flow.ForTenant("demo"), restore: restore.ForTenant("demo"), more: more.ForTenant("demo"), repair: repair.ForTenant("demo")}
+	c = controller{
+		db:      db,
+		cache:   cache,
+		flow:    flow.ForTenant("demo"),
+		restore: restore.ForTenant("demo"),
+		more:    more.ForTenant("demo"),
+		repair:  repair.ForTenant("demo"),
+	}
 	server := &http.Server{
 		Addr:         ":8080",
 		Handler:      c.routes(),
@@ -119,23 +134,31 @@ func (c controller) routes() http.Handler {
 	mux.HandleFunc("GET /api/frame", func(w http.ResponseWriter, r *http.Request) {
 		var raw []byte
 		var wld world
-		err := c.db.QueryRowContext(r.Context(), "SELECT session,step,target,started,completed,block_size,preview FROM world WHERE slot=1").
+		err := c.db.QueryRowContext(r.Context(), `SELECT session,step,target,started,completed,block_size,
+            IF(CONCAT(session,'/',step)=?, NULL, preview)
+            FROM world WHERE slot=1`, r.URL.Query().Get("seen")).
 			Scan(&wld.Session, &wld.Step, &wld.Target, &wld.Started, &wld.Completed, &wld.BlockSize, &raw)
 		if err != nil {
 			http.Error(w, "checkpoint unavailable", 503)
+
 			return
 		}
-		var data map[string]json.RawMessage
-		if err = json.Unmarshal(raw, &data); err != nil {
+
+		data := make(map[string]json.RawMessage)
+
+		if len(raw) > 0 && json.Unmarshal(raw, &data) != nil {
 			http.Error(w, "invalid preview", 503)
+
 			return
 		}
+
 		for k, v := range map[string]any{
 			"session": wld.Session, "step": wld.Step, "target": wld.Target, "started": wld.Started,
 			"completed": wld.Completed, "block": wld.BlockSize, "theta": model.Theta, "dt": model.DT,
 		} {
 			data[k], _ = json.Marshal(v)
 		}
+
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(data)
 	})
@@ -154,8 +177,10 @@ func (c controller) routes() http.Handler {
 			}
 
 			err = reset(ctx, c.db, input.Count, input.Block, false)
+
 			if errors.Is(err, invalidSize) || errors.Is(err, tooLarge) {
 				http.Error(w, err.Error(), 400)
+
 				return
 			}
 

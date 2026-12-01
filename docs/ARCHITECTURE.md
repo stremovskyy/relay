@@ -130,8 +130,9 @@ and waits for started work to settle. The provider reads the original values
 from its journal for compensation. For a remote `Each`, the caller sends
 one window of arguments at a time. The provider reports changed items
 together. For read-only operations it can combine unsent progress for
-the same command for up to 25 ms before it becomes due. The final result
-is due immediately. With message limits below 256 KiB, collections keep
+the same command for up to 25 ms. A partition has its own deadline of
+25 ms per child (at most 200 ms). New progress never extends that deadline.
+Completion, cancellation and errors are due immediately. With message limits below 256 KiB, collections keep
 per-transaction reports to leave room for metadata. After a delivery
 attempt the message is immutable, including on retries after a lost ACK.
 The caller seals completed windows and assembles results in input order.

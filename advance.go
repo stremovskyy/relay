@@ -258,6 +258,7 @@ func (n *Node) advanceTask(s *runState, t *taskState, now int64) (bool, error) {
 
 	var input json.RawMessage
 	var err error
+
 	if s.pageSource(t) == nil {
 		input, err = resolveExpr(s, spec.Input)
 	}

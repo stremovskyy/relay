@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"slices"
 	"testing"
 
@@ -68,8 +69,67 @@ func TestAssembleFrame(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	model.Advance(bodies, p.Vectors, true)
+
 	if !slices.Equal(bodies, want) || p.Terms != terms {
 		t.Fatalf("wrong merged frame: %v", err)
+	}
+}
+
+func TestPageBoundaries(t *testing.T) {
+	for _, tc := range []struct{ stars, block int }{{1, 1}, {301, 1}, {65536, 127}, {1048576, 4096}, {1048576, 1048576}} {
+		w := world{BlockSize: tc.block}
+		tree := genesis.TreeRef{Stars: tc.stars, Nodes: 100}
+		count := 0
+
+		for w.Completed < tc.stars {
+			jobs := w.snapshot("").BlocksFrom(tree, w.Completed)
+
+			if len(jobs) == 0 || len(jobs) > 256 {
+				t.Fatal(tc, len(jobs))
+			}
+
+			for _, job := range jobs {
+				if job.Start != w.Completed || job.End != min(tc.stars, w.Completed+tc.block) {
+					t.Fatal(tc, job)
+				}
+
+				w.Completed = job.End
+				count++
+			}
+		}
+
+		if count != (tc.stars+tc.block-1)/tc.block {
+			t.Fatal(tc, count)
+		}
+	}
+}
+
+func TestPreviewSamplesPairsAcrossBlocks(t *testing.T) {
+	for _, count := range []int{1, 3, 16384, 16385, 65536} {
+		bodies := model.Galaxies(count)
+		raw, err := (preview{}).encode(bodies)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		var p preview
+
+		if err = json.Unmarshal(raw, &p); err != nil {
+			t.Fatal(err)
+		}
+
+		if p.Count != count || len(p.Positions) != min(count, 16384) {
+			t.Fatal(count)
+		}
+
+		for i, pos := range p.Positions {
+			index := 2*((i/2)*count/len(p.Positions)) + i%2
+
+			if pos != bodies[index].Position {
+				t.Fatal(i, index)
+			}
+		}
 	}
 }

@@ -213,12 +213,14 @@ func (n *Node) executeAtomic(c Call, binding *Binding) error {
 		}
 
 		input := current.Input
+
 		if group := s.pageSource(current); group != nil {
 			input, err = n.eachResult(s, group)
 			if err != nil {
 				return err
 			}
 		}
+
 		result, err := safeAtomic(binding, Transaction{Call: c, tx: tx}, input)
 		err = c.closeHandler(err)
 		if err != nil {

@@ -105,6 +105,7 @@ func (n *Node) claimFrom(s *runState, now int64, limit int, ids []string) ([]att
 				if err != nil {
 					return nil, err
 				}
+
 				local := *t
 				local.Input = input
 				t = &local

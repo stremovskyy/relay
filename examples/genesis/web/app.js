@@ -106,8 +106,9 @@ let generation = 0
 async function poll() {
   const g = generation
   try {
-    const f = await api('frame')
-    if (g === generation) update(f)
+    const seen = current ? '?seen=' + current.session + '/' + current.step : ''
+    const f = await api('frame' + seen)
+    if (g === generation) update(f.positions ? f : { ...current, ...f })
     $('status').classList.add('online')
     $('status').querySelector('span').textContent = 'Cluster online'
   } catch {

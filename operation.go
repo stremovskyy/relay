@@ -170,7 +170,15 @@ func (n *Node) reportWindow(s *runState, t *taskState, now int64, complete bool)
 	// With smaller limits keep the original per-transaction batches.
 	if t.Operation.ReadOnly && n.cfg.MaxMessageBytes >= 256<<10 {
 		if !complete && t.Problem == nil && !s.Stopping {
-			due += reportDelay.Milliseconds()
+			delay := reportDelay
+
+			if t.SplitTotal != 0 {
+				// Each part reports independently. Give its siblings one
+				// interval each, at most 8, without postponing older progress.
+				delay *= time.Duration(len(t.Children))
+			}
+
+			due += delay.Milliseconds()
 		}
 
 		if prev := s.pendingReport(t.Command); prev != nil {

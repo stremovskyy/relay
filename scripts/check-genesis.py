@@ -97,6 +97,26 @@ def check():
     assert len(repeated['workers']) == 32 and repeated['positions'] == first['positions']
     request('/api/step', {}, 204)
     assert wait_for(lambda f: f['step'] == 2)['positions'] == recovered['positions']
+    request('/api/reset', {'count': 0, 'block': 1}, 400)
+    request('/api/reset', {'count': 100, 'block': 101}, 400)
+    request('/api/reset', {'count': 100, 'block': 0}, 400)
+    request('/api/reset', {'count': 1000, 'block': 1000}, 204)
+    bulk = wait_for(lambda f: f['step'] == 1)
+    assert len(bulk['workers']) == 1 and bulk['positions'] == first['positions']
+    unchanged = request('/api/frame?seen=' + bulk['session'] + '/1')
+    assert 'positions' not in unchanged and unchanged['step'] == 1
+
+    # A 257th job starts a new workflow against the original tree.
+    request('/api/reset', {'count': 257, 'block': 1}, 204)
+    paged = wait_for(lambda f: f['step'] == 1)
+    assert len(paged['workers']) == 257 and paged['completed'] == 0
+    request('/api/reset', {'count': 257, 'block': 257}, 204)
+    assert wait_for(lambda f: f['step'] == 1)['positions'] == paged['positions']
+
+    request('/api/reset', {'count': 65536, 'block': 1024}, 204)
+    large = wait_for(lambda f: f['step'] == 1)
+    assert large['count'] == 65536 and len(large['positions']) == 16384
+    assert len(large['workers']) == 64
     print('Genesis recovered the pending step and reproduced both frames after rescaling.')
 
 

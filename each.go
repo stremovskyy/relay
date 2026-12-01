@@ -580,6 +580,7 @@ func (n *Node) advanceEach(s *runState, t *taskState, now int64) (bool, error) {
 	if p != nil && s.usePageOutput(t) {
 		p.OutputInPages = true
 		n.finish(s, t, success, nil, nil, now)
+
 		return true, nil
 	}
 
@@ -600,18 +601,22 @@ func (s *runState) usePageOutput(group *taskState) bool {
 	if s.Manifest == nil || group.ID == s.Manifest.Result || group.Pages.Progress.Done != group.Pages.Progress.Total {
 		return false
 	}
+
 	for _, spec := range s.Manifest.Nodes {
 		if spec.ID == group.ID && spec.Operation.Reversible {
 			return false
 		}
+
 		if !contains(spec.Dependencies, group.ID) {
 			continue
 		}
+
 		if spec.Each || spec.Operation.Service != s.Origin || spec.Operation.Reversible ||
 			spec.Input.Node != group.ID || len(spec.Input.Path) != 0 {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -619,14 +624,19 @@ func (s *runState) pageSource(task *taskState) *taskState {
 	if s.Manifest == nil || task.Parent != "" || task.Undo {
 		return nil
 	}
+
 	spec, ok := s.Manifest.node(task.Node)
+
 	if !ok {
 		return nil
 	}
+
 	group := s.Tasks[spec.Input.Node]
+
 	if group == nil || group.Pages == nil || !group.Pages.OutputInPages {
 		return nil
 	}
+
 	return group
 }
 

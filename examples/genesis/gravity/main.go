@@ -79,5 +79,6 @@ func (s *solver) compute(call relay.Call, b genesis.Block) (genesis.Result, erro
 	if err != nil {
 		return genesis.Result{}, err
 	}
+
 	return snapshots.PublishResult(call.Context(), s.cache, result)
 }

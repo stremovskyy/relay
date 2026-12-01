@@ -120,12 +120,15 @@ func PublishResult(ctx context.Context, cache *redis.Client, result genesis.Resu
 	if len(result.Acceleration) <= 6<<10 {
 		return result, nil
 	}
+
 	result.Digest = digest(result.Acceleration)
 	err := cache.Set(ctx, "genesis:acceleration:"+result.Digest, result.Acceleration, time.Minute).Err()
 	if err != nil {
 		return genesis.Result{}, relay.Retry("acceleration_cache_unavailable", time.Second)
 	}
+
 	result.Acceleration = nil
+
 	return result, nil
 }
 
@@ -133,30 +136,39 @@ func PublishResult(ctx context.Context, cache *redis.Client, result genesis.Resu
 // An eviction is recoverable because the input tree is immutable.
 func Resolve(ctx context.Context, cache *redis.Client, parts []genesis.Result) ([]genesis.Block, error) {
 	var keys []string
+
 	for _, p := range parts {
 		if p.Digest != "" {
 			keys = append(keys, "genesis:acceleration:"+p.Digest)
 		}
 	}
+
 	if len(keys) == 0 {
 		return nil, nil
 	}
+
 	values, err := cache.MGet(ctx, keys...).Result()
 	if err != nil {
 		return nil, err
 	}
+
 	var missing []genesis.Block
+
 	for i, p := range parts {
 		if p.Digest == "" {
 			continue
 		}
+
 		raw, ok := values[0].(string)
 		values = values[1:]
+
 		if !ok || digest([]byte(raw)) != p.Digest {
 			missing = append(missing, p.Block)
 			continue
 		}
+
 		parts[i].Acceleration = []byte(raw)
 	}
+
 	return missing, nil
 }

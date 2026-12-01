@@ -67,7 +67,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path in ASSETS:
             asset = Path('web') / ASSETS[self.path]
             return self.send(200, asset.read_bytes(), mimetypes.guess_type(asset)[0] + '; charset=utf-8')
-        if self.path == '/api/frame':
+        if self.path.partition('?')[0] == '/api/frame':
             return self.proxy(None)
         if self.path == '/api/cluster':
             return self.send(200, json.dumps(self.server.cluster.discover()[0]).encode())
@@ -97,7 +97,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def proxy(self, data):
         for port in self.server.cluster.discover()[1]:
-            conn = HTTPConnection('127.0.0.1', port, timeout=4)
+            conn = HTTPConnection('127.0.0.1', port, timeout=30 if self.path == '/api/reset' else 4)
             try:
                 conn.request(self.command, self.path, data)
                 response = conn.getresponse()

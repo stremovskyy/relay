@@ -16,7 +16,11 @@ const (
 
 var (
 	BuildTree = relay.NewOperation[Snapshot, []Block](Tree, "build-octree").ReadOnly()
-	Compute   = relay.NewOperation[Block, Result](Gravity, "accelerations").ReadOnly().WithAttemptTimeout(2 * time.Minute)
+	Compute   = relay.NewOperation[Block, Result](
+		Gravity,
+		"accelerations",
+	).ReadOnly().
+		WithAttemptTimeout(2 * time.Minute)
 )
 
 type Snapshot struct {
@@ -48,6 +52,7 @@ func (s Snapshot) BlocksFrom(tree TreeRef, first int) []Block {
 	if first < 0 || s.BlockSize < 1 {
 		return nil
 	}
+
 	var jobs []Block
 
 	for start := first; start < tree.Stars && len(jobs) < 256; {

@@ -154,15 +154,18 @@ function draw(now) {
       z = old[2] * (1 - t) + pos[2] * t
     const [px, py, s] = project(x, y, z)
     if (px < -s || py < -s || px > w + s || py > h + s) continue
+    // The server samples both galaxies together. Map the sample back
+    // to the original block for worker colors.
+    const index = 2 * Math.floor(Math.floor(i / 2) * current.count / n) + i % 2
+    const color = workers?.get(current.workers?.[Math.floor(index / current.block)]) || colors[i % 2]
     if (i > 1 && n > 4096) {
-      ctx.fillStyle = workers?.get(current.workers?.[Math.floor(i / current.block)]) || colors[i % 2]
+      ctx.fillStyle = color
       ctx.globalAlpha = 0.32 + 0.56 * stars[i].light
       ctx.fillRect(px, py, 1.15, 1.15)
       continue
     }
     const style = stars[i],
       core = i < 2
-    const color = workers?.get(current.workers?.[Math.floor(i / current.block)]) || colors[i % 2]
     const light = style.light
     // Suppress bloom in the crowded inner disk so stars remain distinct.
     const center = current.positions[i % 2]
