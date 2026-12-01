@@ -45,7 +45,8 @@ def sources(root: Path, *, include=None) -> list[tuple[str, bytes, int]]:
                 raise ValueError(f'secret file forbidden: {rel}')
             if p.suffix in {'.zip', '.tar', '.gz', '.test', '.out'}:
                 raise ValueError(f'archive/binary output in source tree: {rel}')
-            mode = 0o755 if rel.startswith('scripts/') and p.suffix in {'.sh', '.py'} else 0o644
+            script = rel.startswith('scripts/') and p.suffix in {'.sh', '.py'}
+            mode = 0o755 if script or Path(rel).match('examples/*/run.sh') else 0o644
             files.append((rel, p.read_bytes(), mode))
     return sorted(files)
 

@@ -17,12 +17,16 @@ class PackagingTests(unittest.TestCase):
             (root / 'file.go').write_text('package test\n')
             (root / 'scripts').mkdir()
             (root / 'scripts/check.sh').write_text('#!/bin/sh\nexit 0\n')
+            demo = root / 'examples' / 'demo'
+            demo.mkdir(parents=True)
+            (demo / 'run.sh').write_text('#!/bin/sh\nexit 0\n')
             path = package.build(root, Path(directory) / 'output', 0)
             first = path.read_bytes()
             package.build(root, Path(directory) / 'output', 0)
             self.assertEqual(first, path.read_bytes())
             with zipfile.ZipFile(path) as archive:
                 self.assertEqual(archive.getinfo('relay/scripts/check.sh').external_attr >> 16 & 0o777, 0o755)
+                self.assertEqual(archive.getinfo('relay/examples/demo/run.sh').external_attr >> 16 & 0o777, 0o755)
                 for line in archive.read('relay/MANIFEST-SHA256.txt').decode().splitlines():
                     digest, name = line.split('  ', 1)
                     self.assertEqual(digest, hashlib.sha256(archive.read('relay/' + name)).hexdigest())
