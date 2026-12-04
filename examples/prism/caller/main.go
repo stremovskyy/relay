@@ -1,0 +1,87 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"log"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/stremovskyy/relay"
+	"github.com/stremovskyy/relay/examples/infra/worker"
+	"github.com/stremovskyy/relay/examples/prism"
+)
+
+func main() {
+	if err := serve(); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func serve() error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	service := relay.NewService("caller")
+	save := relay.NewOperation[prism.Tile, int](service, "save").BindAtomic(commit)
+	render := relay.Pipe[prism.Patch, int]("render-tile").
+		Then(prism.Expose).
+		Then(save).
+		MustBuild()
+	probe := relay.Pipe[prism.Patch, prism.Tile]("probe").
+		Then(prism.Expose).
+		MustBuild()
+
+	node, db, closeConnections, err := worker.Connect(service, 4, 6*time.Millisecond)
+	if err != nil {
+		return err
+	}
+
+	defer closeConnections()
+
+	tiles, err := relay.Register(node, render)
+	if err != nil {
+		return err
+	}
+
+	rays, err := relay.Register(node, probe)
+	if err != nil {
+		return err
+	}
+
+	c := controller{db: db, node: node, tiles: tiles.ForTenant("demo"), rays: rays.ForTenant("demo")}
+	initial := prism.Settings{
+		Scene: "afterglow", Mode: "split", Deep: true,
+		Width: 960, Size: 96, Samples: 4, Bounces: 8,
+	}
+
+	if err := c.reset(ctx, initial, true); err != nil {
+		return err
+	}
+
+	if err := node.Start(ctx); err != nil {
+		return err
+	}
+
+	defer node.Stop()
+
+	srv := &http.Server{
+		Addr:         ":8080",
+		Handler:      c.routes(),
+		ReadTimeout:  5 * time.Second,
+		WriteTimeout: 35 * time.Second,
+	}
+	done := make(chan error, 1)
+	go func() { done <- srv.ListenAndServe(); stop() }()
+	c.schedule(ctx)
+	_ = srv.Close()
+
+	if err := <-done; !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+
+	return nil
+}

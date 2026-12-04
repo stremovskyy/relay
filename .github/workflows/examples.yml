@@ -36,6 +36,9 @@ jobs:
       - name: Check Genesis physics and frame assembly
         run: go -C examples/genesis test -mod=readonly -race ./...
 
+      - name: Check Prism optics and tile assembly
+        run: go -C examples/prism test -mod=readonly -race ./...
+
   distributed:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -55,3 +58,13 @@ jobs:
           persist-credentials: false
       - name: Recover a pending step and scale all three Genesis services
         run: make check-genesis
+
+  prism:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compare nested renders and recover after losing a caller
+        run: make check-prism

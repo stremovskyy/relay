@@ -141,6 +141,21 @@ Open [the local dashboard](http://127.0.0.1:8090) and press **Run simulation**.
 Use **Worker** colors to see how Redis and Relay distribute the blocks.
 The demo requires Docker Compose, Make, Bash and Python 3.9+.
 
+## Prism
+
+[Prism](examples/prism/README.md) renders a scene across seven Relay
+services. Click a glass sphere to see how a reflection travels from
+the camera down to scalar arithmetic and back to the finished pixel.
+
+```sh
+make prism
+```
+
+Open [the light laboratory](http://127.0.0.1:8092). Switch to **Workers**
+to see which instances computed each colour channel. The demo uses Docker
+Compose, Make, Bash and Python 3.9+. Run `make check-prism` to compare
+renders before and after losing a caller.
+
 ## Virtual CPU
 
 [Virtual CPU](examples/virtualcpu/README.md) computes the Quickstart's

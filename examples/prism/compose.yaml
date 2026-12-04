@@ -1,0 +1,180 @@
+x-build: &build
+  context: ../..
+  dockerfile: examples/infra/Dockerfile
+
+x-node: &node
+  environment:
+    REDIS_ADDR: redis:6379
+    RELAY_NAMESPACE: prism
+  depends_on:
+    mysql:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+
+services:
+  mysql:
+    build:
+      <<: *build
+      target: database
+      args:
+        SERVICES: caller film trace camera mirror vector scalar
+    environment:
+      MYSQL_ROOT_HOST: localhost
+      MYSQL_RANDOM_ROOT_PASSWORD: "yes"
+      MYSQL_INITDB_SKIP_TZINFO: "yes"
+    volumes:
+      - data:/var/lib/mysql
+      - caller:/demo/caller
+      - film:/demo/film
+      - camera:/demo/camera
+      - mirror:/demo/mirror
+      - vector:/demo/vector
+      - scalar:/demo/scalar
+      - trace:/demo/trace
+      - ./schema.sql:/docker-entrypoint-initdb.d/render.sql:ro
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "--silent"]
+      interval: 1s
+      timeout: 3s
+      retries: 60
+
+  redis:
+    extends:
+      file: ../infra/compose.yaml
+      service: redis
+
+  caller:
+    <<: *node
+    build:
+      <<: *build
+      args:
+        EXAMPLE: prism
+        PACKAGE: caller
+    volumes:
+      - caller:/run/relay:ro
+    secrets:
+      - source: caller-key
+        target: private.key
+      - trusted.json
+    networks: [default, api]
+    ports:
+      - "127.0.0.1::8080"
+
+  film:
+    <<: *node
+    build:
+      <<: *build
+      args:
+        EXAMPLE: prism
+        PACKAGE: film
+    volumes:
+      - film:/run/relay:ro
+    secrets:
+      - source: film-key
+        target: private.key
+      - trusted.json
+
+  trace:
+    <<: *node
+    build:
+      <<: *build
+      args:
+        EXAMPLE: prism
+        PACKAGE: trace
+    scale: 3
+    volumes:
+      - trace:/run/relay:ro
+    secrets:
+      - source: trace-key
+        target: private.key
+      - trusted.json
+
+  camera:
+    <<: *node
+    build:
+      <<: *build
+      args:
+        EXAMPLE: prism
+        PACKAGE: camera
+    volumes:
+      - camera:/run/relay:ro
+    secrets:
+      - source: camera-key
+        target: private.key
+      - trusted.json
+
+  mirror:
+    <<: *node
+    build:
+      <<: *build
+      args:
+        EXAMPLE: prism
+        PACKAGE: mirror
+    volumes:
+      - mirror:/run/relay:ro
+    secrets:
+      - source: mirror-key
+        target: private.key
+      - trusted.json
+
+  vector:
+    <<: *node
+    build:
+      <<: *build
+      args:
+        EXAMPLE: prism
+        PACKAGE: vector
+    volumes:
+      - vector:/run/relay:ro
+    secrets:
+      - source: vector-key
+        target: private.key
+      - trusted.json
+
+  scalar:
+    <<: *node
+    build:
+      <<: *build
+      args:
+        EXAMPLE: prism
+        PACKAGE: scalar
+    volumes:
+      - scalar:/run/relay:ro
+    secrets:
+      - source: scalar-key
+        target: private.key
+      - trusted.json
+
+volumes:
+  camera:
+  mirror:
+  vector:
+  scalar:
+  data:
+  caller:
+  film:
+  trace:
+
+networks:
+  api:
+  default:
+    internal: true
+
+secrets:
+  camera-key:
+    file: ${RELAY_KEYS_DIR:-.relay-keys}/camera.key
+  mirror-key:
+    file: ${RELAY_KEYS_DIR:-.relay-keys}/mirror.key
+  vector-key:
+    file: ${RELAY_KEYS_DIR:-.relay-keys}/vector.key
+  scalar-key:
+    file: ${RELAY_KEYS_DIR:-.relay-keys}/scalar.key
+  caller-key:
+    file: ${RELAY_KEYS_DIR:-.relay-keys}/caller.key
+  film-key:
+    file: ${RELAY_KEYS_DIR:-.relay-keys}/film.key
+  trace-key:
+    file: ${RELAY_KEYS_DIR:-.relay-keys}/trace.key
+  trusted.json:
+    file: ${RELAY_KEYS_DIR:-.relay-keys}/trusted.json

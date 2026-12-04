@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Prism · Relay light laboratory</title>
+  <link rel="icon" href="prism.svg">
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <header>
+    <img src="prism.svg" alt="" width="36">
+    <h1>Prism</h1><span class="subtitle">Relay light laboratory</span>
+    <span id="live">Connecting</span>
+    <button id="save" disabled><svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>Save PNG</button>
+  </header>
+  <main>
+    <div class="workspace">
+      <nav aria-label="Render layers">
+        <button aria-pressed="true" data-view="Beauty"><i></i>Beauty</button>
+        <button data-view="Rays"><svg viewBox="0 0 24 24"><path d="M4 19 20 3M4 10l16-7-7 16M4 5l16-2-2 16"/></svg>Rays</button>
+        <button data-view="Depth"><svg viewBox="0 0 24 24"><path d="m2 7 10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5"/></svg>Depth</button>
+        <button data-view="Time"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v6l4 2"/></svg>Time</button>
+        <button data-view="Workers"><svg viewBox="0 0 24 24"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></svg>Workers</button>
+        <button id="expand" title="Fullscreen" aria-label="Fullscreen"><svg viewBox="0 0 24 24"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/></svg></button>
+      </nav>
+      <section id="screen">
+        <canvas width="960" height="540" tabindex="0" aria-label="Click to trace a pixel. Press Enter for the centre."></canvas>
+        <span id="loading">Waiting for the first tile…</span>
+        <span id="cursor" hidden></span>
+      </section>
+      <div id="legend"></div>
+      <div class="progress"><div id="bar"></div></div>
+      <section class="stats">
+        <div><small id="state">Frame</small><strong id="scene">—</strong></div>
+        <div><small>Resolution</small><strong id="resolution">—</strong></div>
+        <div><small>Tiles</small><strong id="tiles">—</strong></div>
+        <div><small>Rays traced</small><strong id="rays">—</strong></div>
+        <div><small>Elapsed</small><strong id="time">—</strong></div>
+      </section>
+      <section class="distribution">
+        <h2>Trace workers <small id="bands"></small></h2>
+        <div id="shares"></div>
+        <div id="workers"></div>
+      </section>
+    </div>
+    <aside>
+      <form>
+        <h2><svg viewBox="0 0 24 24"><path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2"/><circle cx="15" cy="17" r="2"/></svg>Render settings</h2>
+        <label>Scene<select name="Scene"><option value="afterglow">Afterglow</option><option value="ion">Ion</option><option value="studio">Studio</option></select></label>
+        <label>Glass paths<select name="Mode"><option value="split">Recursive</option><option value="sample">Monte Carlo</option></select></label>
+        <label>Resolution<select name="Width"><option value="960">960 × 540</option><option value="1280">1280 × 720</option><option value="1920">1920 × 1080</option><option value="3840">3840 × 2160</option></select></label>
+        <label>Tile size<select name="Size"><option>96</option><option>80</option><option>48</option></select></label>
+        <label>Samples / pixel<input type="number" name="Samples" min="1" max="64" required value="4"></label>
+        <label>Max bounces<input type="number" name="Bounces" min="1" max="12" required value="8"></label>
+        <label class="deep"><input type="checkbox" name="Deep">Deep trace<span title="Send the centre ray of each tile to the mirror, vector and scalar services.">?</span></label>
+        <div class="actions">
+          <button id="render" disabled><svg viewBox="0 0 24 24"><path fill="currentColor" d="M6 3v18l14-9z"/></svg>Render frame</button>
+          <button type="button" id="pause" hidden>Pause</button>
+        </div>
+      </form>
+      <section class="cluster">
+        <h2><svg viewBox="0 0 24 24"><path d="M9 2h6v6H9zM2 16h6v6H2zM16 16h6v6h-6zM12 8v4m-7 4v-4h14v4"/></svg>Cluster<small id="count"></small></h2>
+        <div id="roles"></div>
+        <small>Completed calls · replicas</small>
+      </section>
+    </aside>
+  </main>
+  <div id="error" role="alert" hidden></div>
+  <dialog>
+    <div class="top"><h2>Ray inspector</h2><button id="close" aria-label="Close">×</button></div>
+    <div id="detail"></div>
+  </dialog>
+</body>
+</html>

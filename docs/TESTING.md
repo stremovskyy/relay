@@ -14,6 +14,8 @@ Start in the repository root. Use the smallest check that covers your change.
 | `make check-distributed` | Caller failover, HTTP idempotency and schema isolation on a disposable stack | Docker Compose, Make and Python 3.9+ |
 | `make genesis` | [Interactive 3D simulation](../examples/genesis/README.md) with independently scalable caller, tree and gravity services | Docker Compose, Bash, Make and Python 3.9+ |
 | `make check-genesis` | Lose a cached octree mid-step, recover, rescale all three services and compare trajectories | Same as Genesis |
+| `make prism` | [Interactive ray tracing](../examples/prism/README.md) with nested workflows and seven scalable worker groups | Same as Genesis |
+| `make check-prism` | Compare renders, recover from caller loss and verify one reflection down to scalar arithmetic | Same as Genesis |
 | `make external` | Integration tests with the race detector, rejecting skipped backend tests | [Four disposable services](#external-modules) |
 
 ## Core

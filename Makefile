@@ -1,4 +1,4 @@
-.PHONY: test integration check check-core check-security check-consumer examples quickstart quickstart-distributed check-distributed genesis check-genesis virtualcpu check-virtualcpu external external-compile bootstrap-external release-check package
+.PHONY: test integration check check-core check-security check-consumer examples quickstart quickstart-distributed check-distributed genesis check-genesis prism check-prism virtualcpu check-virtualcpu external external-compile bootstrap-external release-check package
 test:
 	go test ./...
 integration:
@@ -20,6 +20,10 @@ genesis:
 	@./scripts/genesis.sh
 check-genesis:
 	@./scripts/genesis.sh --check
+prism:
+	@./scripts/prism.sh
+check-prism:
+	@./scripts/prism.sh --check
 virtualcpu:
 	@./examples/virtualcpu/run.sh
 check-virtualcpu:

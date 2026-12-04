@@ -5,7 +5,8 @@ import threading
 import time
 from http.client import HTTPConnection
 
-from genesis import compose, gateway
+from cluster import compose
+from genesis import gateway
 
 
 def request(path, data=None, expected=200, origin=None):
