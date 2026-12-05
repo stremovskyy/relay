@@ -11,7 +11,7 @@ const heat = [
   [255, 246, 176],
 ];
 const legends = {
-  Beauty: 'Click a pixel to follow its first green ray down to scalar arithmetic.',
+  Beauty: 'Click a pixel to trace its first RGB sample at scalar resolution.',
   Rays: 'Peak channel cost · mean rays per sample, including shadows · dark 1 → bright 24+',
   Depth: 'Deepest bounce across samples and channels · dark 0 → bright max bounces',
   Time: 'Slowest band per tile, including nested waits · dark 0 → bright 250 ms+',
@@ -39,6 +39,7 @@ async function api(path, data) {
   );
   if (!response.ok)
     throw new Error(response.status === 400 ? 'Invalid settings or stale frame' : 'Caller unavailable');
+  if (response.status === 202) return null;
   if (response.status !== 204) return response.json();
 }
 
@@ -48,6 +49,86 @@ function warn(message) {
   $('#error').hidden = false;
   clearTimeout(dismiss);
   dismiss = setTimeout(() => ($('#error').hidden = true), 5000);
+}
+
+const presets = {
+  preview: { Level: 'bands', Width: 960, Size: 96, Samples: 4, Bounces: 8, Packet: 128, Window: 10, Seconds: 300 },
+  lab: { Level: 'scalar', Width: 16, Size: 8, Samples: 1, Bounces: 3, Packet: 128, Window: 6, Seconds: 150 },
+  atomic: { Level: 'scalar', Width: 4, Size: 2, Samples: 1, Bounces: 2, Packet: 1, Window: 2, Seconds: 150 },
+  cinema: { Level: 'bands', Width: 1920, Size: 96, Samples: 24, Bounces: 8, Packet: 128, Window: 10, Seconds: 600 },
+  stress: {
+    Level: 'bands',
+    Width: 7680,
+    Size: 48,
+    Samples: 512,
+    Bounces: 20,
+    Packet: 256,
+    Window: 24,
+    Seconds: 60,
+  },
+};
+const levels = ['bands', 'mirror', 'vector', 'scalar'];
+const fmt = (n) => n.toLocaleString('en-US');
+
+function settings() {
+  const s = {};
+  for (const el of form.elements) {
+    if (el.name) s[el.name] = el.type === 'number' || el.name === 'Width' ? Number(el.value) : el.value;
+  }
+  return s;
+}
+
+function configure(s) {
+  for (const [key, value] of Object.entries(s)) {
+    if (form.elements.namedItem(key)) form.elements.namedItem(key).value = value;
+  }
+  estimate();
+}
+
+function estimate() {
+  const s = settings();
+  $('#preset').value =
+    Object.keys(presets).find((key) => Object.entries(presets[key]).every(([k, v]) => s[k] === v)) || 'custom';
+  form.elements.Packet.disabled = s.Level === 'bands';
+  const height = Math.floor((s.Width * 9) / 16);
+  const tiles = Math.ceil(s.Width / s.Size) * Math.ceil(height / s.Size);
+  const primary = s.Width * height * s.Samples * 3;
+  const hot = primary > 1e9 || (s.Level !== 'bands' && primary > 10000) || (s.Level === 'scalar' && s.Packet === 1);
+  $('#estimate').classList.toggle('hot', hot);
+  form.elements.Size.setCustomValidity(tiles > 65536 ? 'Increase tile size to stay within 65,536 tiles.' : '');
+  const tip =
+    s.Level === 'bands'
+      ? 'Local ray math.'
+      : s.Level === 'scalar' && s.Packet === 1
+        ? 'One call per scalar operation.'
+        : 'All rays, up to ' + s.Packet + ' per packet.';
+  $('#estimate').textContent =
+    fmt(primary) +
+    ' primary rays · ' +
+    fmt(tiles) +
+    ' tiles. ' +
+    tip +
+    (hot ? ' Heavy CPU or journal load. Stops after ' + s.Seconds + ' s.' : '');
+}
+
+form.oninput = (event) => {
+  if (event.target.id !== 'preset') estimate();
+};
+$('#preset').onchange = (event) => {
+  const preset = presets[event.target.value];
+  if (preset) configure(preset);
+};
+
+function workload(f) {
+  const el = $('#flow');
+  el.replaceChildren();
+  for (const level of levels) {
+    if (el.childNodes.length) el.append('→');
+    const name = document.createElement('span');
+    name.textContent = level[0].toUpperCase() + level.slice(1);
+    name.classList.toggle('on', levels.indexOf(level) <= levels.indexOf(f.Level));
+    el.append(name);
+  }
 }
 
 function begin(f) {
@@ -60,11 +141,10 @@ function begin(f) {
   $('#loading').hidden = false;
   $('#resolution').textContent = canvas.width + ' × ' + canvas.height;
   $('#scene').textContent = f.Scene[0].toUpperCase() + f.Scene.slice(1);
-  for (const input of form.elements) {
-    if (!input.name) continue;
-    if (input.type === 'checkbox') input.checked = f[input.name];
-    else input.value = f[input.name];
-  }
+  canvas.classList.toggle('tiny', f.Width < 512);
+  configure(f);
+  workload(f);
+  distribution();
   $('dialog').close();
 }
 
@@ -130,19 +210,35 @@ function distribution() {
   $('#workers').replaceChildren();
   const n = tiles.size;
   const counts = { caller: n, camera: n, trace: 0, mirror: 0, vector: 0, scalar: 0, film: n };
+  let units = 0,
+    reflections = 0,
+    scalars = 0;
   for (const tile of tiles.values()) {
-    counts.trace += tile.Bands.length;
-    if (!tile.Ray) continue;
-    counts.mirror++;
-    for (const stage of tile.Ray.Stages) {
-      counts.vector++;
-      for (const batch of stage.Batches) counts.scalar += batch.Results.length;
+    for (const b of tile.Bands) {
+      counts.trace++;
+      counts.mirror += b.Packets;
+      counts.vector += b.VectorCalls;
+      counts.scalar += b.ScalarCalls;
+      units += b.Units;
+      reflections += b.Reflections;
+      scalars += b.Scalars;
     }
   }
+  $('#operations').textContent =
+    frame?.Level === 'bands'
+      ? 'Per-band tracing · math runs on Trace workers'
+      : fmt(units) +
+        ' / ' +
+        fmt(rays) +
+        ' rays distributed · ' +
+        fmt(reflections) +
+        ' reflections · ' +
+        fmt(scalars) +
+        ' scalar operations';
   for (const [role, count] of Object.entries(counts)) {
     const el = $('#' + role + ' small');
-    el.textContent = count.toLocaleString();
-    el.title = 'Completed operations in displayed tiles, excluding repeats';
+    el.textContent = count < 100000 ? fmt(count) : Intl.NumberFormat('en', { notation: 'compact' }).format(count);
+    el.title = fmt(count) + ' completed calls in displayed tiles, excluding repeats';
   }
   $('#bands').textContent = counts.trace.toLocaleString() + ' bands';
   for (const [name, w] of workers) {
@@ -163,8 +259,9 @@ async function refresh() {
   let delay = 900;
   try {
     const f = await api('frame?frame=' + (frame?.Frame || 0) + '&after=' + cursor);
-    if (f.Frame !== frame?.Frame) begin(f);
+    const changed = f.Frame !== frame?.Frame;
     frame = f;
+    if (changed) begin(f);
     for (const t of f.Tiles || []) {
       if (t.Ordinal !== cursor + 1 || t.Frame !== f.Frame) throw new Error('Frame changed');
       const cols = Math.ceil(t.Width / t.Size);
@@ -182,19 +279,41 @@ async function refresh() {
     }
     if (f.Tiles) distribution();
     const done = cursor === f.Total;
-    $('#state').textContent = f.Problem ? 'Interrupted' : done ? 'Complete' : f.Paused ? 'Paused' : 'Rendering';
+    $('#state').textContent = done
+      ? 'Complete'
+      : f.Stopped
+        ? 'Stopped'
+        : f.Problem
+          ? 'Interrupted'
+          : f.Paused
+            ? 'Paused'
+            : 'Rendering';
     $('#bar').style.width = (100 * cursor) / f.Total + '%';
     $('#tiles').textContent = cursor + ' / ' + f.Total;
     $('#rays').textContent = rays.toLocaleString('en-US');
-    const end = f.Finished === f.Total ? f.Updated : Date.now();
+    const end = f.Finished === f.Total || f.Stopped ? f.Updated : Date.now();
     $('#time').textContent = (Math.max(0, end - f.Started) / 1000).toFixed(2) + ' s';
     $('#loading').hidden = cursor > 0;
+    $('#loading').textContent = f.Stopped
+      ? 'Stopped before the first tile'
+      : f.Paused
+        ? 'Paused'
+        : 'Waiting for the first tile…';
+    $('#remaining').textContent = done
+      ? 'All tiles saved'
+      : f.Stopped
+        ? 'Stopped'
+        : (f.PendingPackets ? fmt(f.PendingPackets) + ' packets · ' : '') +
+          (f.Issued - f.Finished) +
+          ' in flight · ' +
+          Math.max(0, Math.ceil((f.Until - Date.now()) / 1000)) +
+          ' s left';
     $('#save').disabled = !done;
     $('#render').disabled = false;
-    $('#pause').hidden = f.Finished === f.Total;
+    $('#stop').hidden = $('#pause').hidden = f.Stopped || f.Finished === f.Total;
     $('#pause').textContent = f.Paused ? 'Resume' : 'Pause';
     if (f.Problem) warn(f.Problem);
-    if (!done && !f.Paused) delay = 200;
+    if (!done && !f.Paused && !f.Stopped) delay = 200;
     if (cursor < f.Finished) delay = 0;
   } catch (err) {
     $('#state').textContent = 'Reconnecting';
@@ -215,14 +334,19 @@ for (const button of document.querySelectorAll('[data-view]')) button.onclick = 
 
 form.onsubmit = async (event) => {
   event.preventDefault();
-  const settings = Object.fromEntries(new FormData(form));
-  for (const field of ['Width', 'Size', 'Samples', 'Bounces']) settings[field] = Number(settings[field]);
-  settings.Deep = form.elements.Deep.checked;
+  const input = settings();
   try {
-    await api('reset', settings);
+    await api('reset', input);
     $('#render').disabled = true;
     $('#save').disabled = true;
     $('#state').textContent = 'Starting';
+  } catch (err) {
+    warn(err.message);
+  }
+};
+$('#stop').onclick = async () => {
+  try {
+    await api('stop', { Frame: frame.Frame });
   } catch (err) {
     warn(err.message);
   }
@@ -307,7 +431,7 @@ async function discover() {
 
 function pixel(e) {
   const b = canvas.getBoundingClientRect();
-  const x = Math.min(canvas.width - 1, Math.floor(((e.clientX - b.left) * canvas.width) / b.width));
+  const x = Math.max(0, Math.min(canvas.width - 1, Math.floor(((e.clientX - b.left) * canvas.width) / b.width)));
   const y = Math.min(canvas.height - 1, Math.floor(((e.clientY - b.top) * canvas.height) / b.height));
   return { x, y };
 }
@@ -323,7 +447,7 @@ canvas.onpointermove = (e) => {
 canvas.onpointerleave = () => ($('#cursor').hidden = true);
 canvas.onclick = (e) => inspect(pixel(e));
 canvas.onkeydown = (e) => {
-  if (e.key === 'Enter') inspect({ x: canvas.width / 2, y: canvas.height / 2 });
+  if (e.key === 'Enter') inspect({ x: Math.floor(canvas.width / 2), y: Math.floor(canvas.height / 2) });
 };
 $('#close').onclick = () => $('dialog').close();
 
@@ -344,6 +468,7 @@ function runKey(id) {
 
 async function inspect({ x, y }) {
   if (!frame) return;
+  if (frame.Stopped && view !== 'Workers') return warn('Start a new frame to trace a pixel.');
   if (document.fullscreenElement) await document.exitFullscreen();
   const index = Math.floor(y / frame.Size) * Math.ceil(frame.Width / frame.Size) + Math.floor(x / frame.Size);
   const original = view === 'Workers' && tiles.get(index);
@@ -352,7 +477,7 @@ async function inspect({ x, y }) {
     dialog = $('dialog');
   const body = document.createElement('div');
   target.replaceChildren(body);
-  body.textContent = 'Tracing pixel (' + x + ', ' + y + ') through the cluster…';
+  body.textContent = 'Tracing the first RGB sample of pixel (' + x + ', ' + y + ') through the cluster…';
   dialog.showModal();
   const line = (tag, ...items) => {
     const row = document.createElement(tag);
@@ -361,7 +486,12 @@ async function inspect({ x, y }) {
     return row;
   };
   try {
-    const t = original || (await api('probe', { Frame: frame.Frame, X: x, Y: y }));
+    const query = { Frame: frame.Frame, X: x, Y: y };
+    let t = original;
+    while (!t) {
+      if (!dialog.open || !body.isConnected) return;
+      t = await api('probe', query);
+    }
     body.replaceChildren();
     const w = original ? Math.min(t.Size, canvas.width - t.left) : 1;
     const offset = original ? ((y - t.top) * w + x - t.left) * 5 : 0;
@@ -370,7 +500,12 @@ async function inspect({ x, y }) {
       : Array.from(atob(t.Pixels).slice(0, 3), (c) => c.charCodeAt(0));
     const swatch = document.createElement('i');
     swatch.style.background = 'rgb(' + rgb.join(',') + ')';
-    line('div', swatch, 'Pixel (' + x + ', ' + y + ')  ·  RGB ' + rgb.join(' / ') + '  ·  Run ', runKey(t.Run));
+    line(
+      'div',
+      swatch,
+      (original ? 'Pixel (' : 'First sample (') + x + ', ' + y + ')  ·  RGB ' + rgb.join(' / ') + '  ·  Run ',
+      runKey(t.Run)
+    );
     if (original) line('div', 'Original tile ' + (t.Index + 1) + ' · timings cover the whole tile.');
     line('h3', 'Camera → Trace → Film');
     line('div', t.Camera + '  ·  Exposure ', runKey(t.Exposure), '  ·  Film ' + t.Film);
@@ -392,14 +527,19 @@ async function inspect({ x, y }) {
     if (!r) {
       line(
         'p',
-        original && !t.Deep
-          ? 'Enable Deep trace to distribute the centre ray of each tile.'
+        original && t.Level === 'bands'
+          ? 'Use Mirror, Vector or Scalar to record the tile centre’s first reflection.'
           : 'The first green ray reached the sky without reflecting.'
       );
       return;
     }
-    line('h3', 'Mirror → Vector → Scalar');
-    line('div', r.Mirror + '  ·  Bounce ', runKey(r.MirrorRun), '  ·  Vectors ', runKey(r.VectorRun));
+    line('h3', levels.slice(1, levels.indexOf(t.Level) + 1).join(' → '));
+    line(
+      'div',
+      r.Mirror + '  ·  Bounce ',
+      runKey(r.MirrorRun),
+      ...(r.VectorRun ? ['  ·  Vectors ', runKey(r.VectorRun)] : [])
+    );
     const num = (v) => Number(v.toPrecision(6)).toString();
     for (const name of ['Incident', 'Normal', 'Out'])
       line(
@@ -412,7 +552,11 @@ async function inspect({ x, y }) {
       original ? 'Tile centre' : 'First green sample',
       '  ·  R = D − 2(D · N)N  ·  Click a run to copy its ID.'
     );
-    for (const stage of r.Stages) {
+    for (const stage of r.Stages || []) {
+      if (!stage.Batches) {
+        line('div', stage.Name + ' · ' + stage.Worker);
+        continue;
+      }
       const section = line('details');
       section.open = stage.Name === 'dot';
       const summary = document.createElement('summary');

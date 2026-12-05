@@ -6,6 +6,7 @@ import (
 
 	"github.com/stremovskyy/relay"
 	"github.com/stremovskyy/relay/examples/prism"
+	"github.com/stremovskyy/relay/examples/prism/algebra"
 	"github.com/stremovskyy/relay/examples/prism/nested"
 )
 
@@ -16,18 +17,29 @@ func main() {
 	}
 
 	service := relay.NewService("mirror")
-	var vectors nested.Child[prism.Reflection, prism.Reflection]
-	prism.Reflect.On(service).Bind(func(call relay.Call, r prism.Reflection) (prism.Reflection, error) {
+	var vectors nested.Child[prism.Packet, prism.Packet]
+	prism.Transform.On(service).Bind(func(call relay.Call, r prism.Packet) (prism.Packet, error) {
+		if !r.Valid() {
+			return r, relay.Reject("invalid_packet")
+		}
+
+		if r.Level == prism.Mirror {
+			algebra.Local(&r)
+			r.Mirror = name
+
+			return r, nil
+		}
+
 		result, id, err := vectors.Run(call, "vectors", r)
 		result.Mirror, result.VectorRun = name, id
 
 		return result, err
 	})
-	// R = D - (2 × D·N) N
-	plan := relay.Pipe[prism.Reflection, prism.Reflection]("vectors").
+	// Direction D / √(D·D) or reflection D − 2(D·N)N.
+	plan := relay.Pipe[prism.Packet, prism.Packet]("vectors").
 		Then(prism.Dot).
-		Then(prism.Scale).
-		Then(prism.Subtract).
+		Then(prism.Factor).
+		Then(prism.Apply).
 		MustBuild()
 
 	if err := vectors.Serve(service, 8, plan); err != nil {

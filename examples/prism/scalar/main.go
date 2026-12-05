@@ -17,21 +17,11 @@ func main() {
 	}
 
 	service := relay.NewService("scalar")
-	prism.Calculate.On(service).Bind(func(_ relay.Call, e prism.Expression) (prism.Number, error) {
-		n := prism.Number{Expression: e, Worker: name}
+	prism.Calculate.On(service).Bind(func(_ relay.Call, e prism.Columns) (prism.Values, error) {
+		result, err := prism.CalculateColumn(e)
+		result.Worker = name
 
-		switch e.Op {
-		case "+":
-			n.Value = e.A + e.B
-		case "-":
-			n.Value = e.A - e.B
-		case "*":
-			n.Value = e.A * e.B
-		default:
-			return n, relay.Reject("invalid_operator")
-		}
-
-		return n, nil
+		return result, err
 	})
 
 	if err := worker.ServeWith(service, 3, 5*time.Millisecond); err != nil {

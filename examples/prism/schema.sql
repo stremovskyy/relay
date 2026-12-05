@@ -2,6 +2,7 @@ CREATE TABLE caller.render (
     slot TINYINT PRIMARY KEY,
     frame BIGINT NOT NULL,
     settings JSON NOT NULL,
+    stopped BOOLEAN NOT NULL DEFAULT FALSE,
     paused BOOLEAN NOT NULL DEFAULT FALSE,
     issued INT NOT NULL DEFAULT 0,
     finished INT NOT NULL DEFAULT 0,

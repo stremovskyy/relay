@@ -39,6 +39,11 @@
         <div><small>Rays traced</small><strong id="rays">—</strong></div>
         <div><small>Elapsed</small><strong id="time">—</strong></div>
       </section>
+      <section class="work">
+        <h2>Ray workload <small id="remaining"></small></h2>
+        <div id="flow"></div>
+        <div id="operations"></div>
+      </section>
       <section class="distribution">
         <h2>Trace workers <small id="bands"></small></h2>
         <div id="shares"></div>
@@ -48,16 +53,24 @@
     <aside>
       <form>
         <h2><svg viewBox="0 0 24 24"><path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2"/><circle cx="15" cy="17" r="2"/></svg>Render settings</h2>
+        <label>Preset<select id="preset"><option value="custom">Custom</option><option value="preview">Preview</option><option value="lab">Scalar lab</option><option value="atomic">One by one</option><option value="cinema">Cinema</option><option value="stress">8K stress</option></select></label>
         <label>Scene<select name="Scene"><option value="afterglow">Afterglow</option><option value="ion">Ion</option><option value="studio">Studio</option></select></label>
         <label>Glass paths<select name="Mode"><option value="split">Recursive</option><option value="sample">Monte Carlo</option></select></label>
-        <label>Resolution<select name="Width"><option value="960">960 × 540</option><option value="1280">1280 × 720</option><option value="1920">1920 × 1080</option><option value="3840">3840 × 2160</option></select></label>
-        <label>Tile size<select name="Size"><option>96</option><option>80</option><option>48</option></select></label>
-        <label>Samples / pixel<input type="number" name="Samples" min="1" max="64" required value="4"></label>
-        <label>Max bounces<input type="number" name="Bounces" min="1" max="12" required value="8"></label>
-        <label class="deep"><input type="checkbox" name="Deep">Deep trace<span title="Send the centre ray of each tile to the mirror, vector and scalar services.">?</span></label>
+        <label>Resolution<select name="Width"><option value="4">4 × 2</option><option value="16">16 × 9</option><option value="64">64 × 36</option><option value="256">256 × 144</option><option value="960">960 × 540</option><option value="1280">1280 × 720</option><option value="1920">1920 × 1080</option><option value="3840">3840 × 2160</option><option value="7680">7680 × 4320</option></select></label>
+        <label>Tile size<input type="number" name="Size" min="1" max="96" value="96" required></label>
+        <label>Samples / pixel<input type="number" name="Samples" min="1" max="1024" required value="4"></label>
+        <label>Max bounces<input type="number" name="Bounces" min="1" max="24" required value="8"></label>
+        <label>Distribution<select name="Level">
+          <option value="bands">Bands</option><option value="mirror">Mirror</option><option value="vector">Vector</option><option value="scalar">Scalar</option>
+        </select></label>
+        <label>Packet size<input type="number" name="Packet" min="1" max="256" value="128" required></label>
+        <label>Active tiles<input type="number" name="Window" min="1" max="32" value="10" required></label>
+        <label>Time limit (s)<input type="number" name="Seconds" min="1" max="3600" value="300" required></label>
+        <output id="estimate"></output>
         <div class="actions">
           <button id="render" disabled><svg viewBox="0 0 24 24"><path fill="currentColor" d="M6 3v18l14-9z"/></svg>Render frame</button>
           <button type="button" id="pause" hidden>Pause</button>
+          <button type="button" id="stop" hidden>Stop</button>
         </div>
       </form>
       <section class="cluster">

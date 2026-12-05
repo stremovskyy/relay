@@ -25,7 +25,7 @@ button:hover:enabled,select:hover,input:hover {background:#29283a;border-color:#
 button:disabled {opacity:.5;cursor:default}
 svg {width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 [hidden] {display:none !important}
-main {display:grid;grid-template-columns:minmax(0,1fr) 304px;gap:clamp(20px,2.1vw,42px)}
+main {display:grid;grid-template-columns:minmax(0,1fr) 316px;gap:clamp(20px,2.1vw,42px)}
 nav {gap:4px;margin-bottom:15px}
 nav button,#close {background:none;color:var(--muted);border-color:transparent}
 nav button[aria-pressed=true] {color:#e0d5ff;border-color:#524173;background:#29213e}
@@ -42,7 +42,7 @@ canvas {width:100%;height:auto;display:block;cursor:crosshair}
 .stats {display:grid;grid-template-columns:repeat(5,1fr);padding:20px 0;border-bottom:1px solid var(--line);gap:10px}
 .stats div+div {padding-left:clamp(12px,1.9vw,38px);border-left:1px solid var(--line)}
 small {font-size:13px;font-weight:400;letter-spacing:0;color:var(--muted)}
-strong {display:block;margin-top:6px;font-weight:500;font-size:clamp(16px,1.38vw,23px);letter-spacing:-.5px}
+strong {display:block;margin-top:6px;font-weight:500;font-size:clamp(16px,1.28vw,21px);overflow-wrap:anywhere;letter-spacing:-.5px}
 .distribution {padding-top:23px}
 h2 small {margin-left:auto}
 #shares {display:flex;gap:2px;margin:15px 0 12px;height:7px}
@@ -53,17 +53,27 @@ form,.cluster {padding:21px}
 form {border-bottom:1px solid var(--line)}
 aside h2 {margin-bottom:16px}
 h2 svg {color:var(--accent);width:21px;height:21px}
-label {height:43px;justify-content:space-between;color:#c7c6d6;font-size:14px}
+label {height:39px;justify-content:space-between;color:#c7c6d6;font-size:14px}
 select,input[type=number] {width:136px;min-width:0;color:var(--ink);height:34px}
 input[type=number] {cursor:text}
-input[type=checkbox] {width:16px;height:16px;accent-color:var(--accent);margin:0}
-.deep {justify-content:flex-start;gap:9px;cursor:pointer}
-.deep span {display:grid;place-items:center;font-size:11px;border:1px solid #666479;border-radius:50%;width:15px;height:15px;cursor:help}
+#estimate {display:block;color:var(--muted);font-size:13px;line-height:1.45;margin-top:8px}
+#estimate.hot,#stop {color:#ffa483}
+#stop {border-color:#8d5644;background:#3a2426}
+#stop:hover {background:#5e312b}
+#pause,#stop {padding:0 8px}
+input:disabled {opacity:.45}
+canvas.tiny {image-rendering:pixelated}
+.work {padding:20px 0;border-bottom:1px solid var(--line)}
+#flow {display:flex;gap:9px;align-items:center;flex-wrap:wrap;color:#89879e;margin:16px 0 10px}
+#flow span {padding:5px 9px;border-radius:6px;background:#1b1b27;font-size:13px}
+#flow .on {color:#e2d9ff;background:#302548}
+#operations {font-size:14px;color:#bfbecf;line-height:1.6;font-variant-numeric:tabular-nums}
+#remaining {text-align:right}
 .actions {margin-top:10px;gap:8px}
 .actions button {height:40px}
 #render {flex:1;color:#190f2d;background:var(--accent);font-weight:600;border:none}
 #render:hover {background:#ccbaff}
-.role {font-size:14px;gap:3px;min-height:39px;color:#e6e4f3}
+.role {font-size:14px;gap:3px;min-height:36px;color:#e6e4f3}
 .role small {margin-left:auto;margin-right:6px;font-variant-numeric:tabular-nums}
 .role .step {font-variant-numeric:tabular-nums;gap:5px;border:1px solid #333342;border-radius:7px;background:#1b1b28}
 .step button {width:30px;height:28px;background:none;color:#bebbd2;font-size:18px;border:none}

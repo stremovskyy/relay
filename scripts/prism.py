@@ -6,7 +6,7 @@ def gateway(port):
     return cluster.gateway(port, 'prism',
                            ('caller', 'camera', 'trace', 'film', 'mirror', 'vector', 'scalar'),
                            ('app.js', 'style.css', 'prism.svg'),
-                           ('run', 'pause', 'reset', 'probe'))
+                           ('run', 'pause', 'reset', 'probe', 'stop'))
 
 
 if __name__ == '__main__':

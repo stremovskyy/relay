@@ -3,6 +3,7 @@ module github.com/stremovskyy/relay/examples/prism
 go 1.26.0
 
 require (
+	github.com/redis/go-redis/v9 v9.14.1
 	github.com/stremovskyy/relay v0.1.0-rc.3
 	github.com/stremovskyy/relay/examples/infra v0.1.0-rc.3
 )
@@ -14,7 +15,6 @@ require (
 	github.com/go-sql-driver/mysql v1.10.1 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/hibiken/asynq v0.26.0 // indirect
-	github.com/redis/go-redis/v9 v9.14.1 // indirect
 	github.com/robfig/cron/v3 v3.0.1 // indirect
 	github.com/spf13/cast v1.10.0 // indirect
 	github.com/stremovskyy/relay/adapters/asynq v0.1.0-rc.3 // indirect

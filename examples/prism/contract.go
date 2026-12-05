@@ -14,12 +14,13 @@ func child[I, O any](service, name string) relay.Operation[I, O] {
 
 var (
 	Expose  = child[Patch, Tile]("camera", "expose")
-	Trace   = child[Band, Plane]("trace", "trace-band")
+	Trace   = child[Band, Plane]("trace", "trace-band").WithAttemptTimeout(2 * time.Hour)
 	Develop = relay.NewOperation[[]Plane, Tile]("film", "develop").ReadOnly()
 )
 
 type Settings struct {
-	Deep                          bool
+	Level                         Level
+	Packet, Window, Seconds       int
 	Scene, Mode                   string
 	Width, Size, Samples, Bounces int
 }
@@ -27,9 +28,11 @@ type Settings struct {
 func (s Settings) Valid() bool {
 	return (s.Scene == "afterglow" || s.Scene == "ion" || s.Scene == "studio") &&
 		(s.Mode == "split" || s.Mode == "sample") &&
-		(s.Width == 960 || s.Width == 1280 || s.Width == 1920 || s.Width == 3840) &&
-		(s.Size == 48 || s.Size == 80 || s.Size == 96) &&
-		s.Samples >= 1 && s.Samples <= 64 && s.Bounces >= 1 && s.Bounces <= 12
+		s.Level.Valid() && s.Packet >= 1 && s.Packet <= 256 &&
+		(s.Width == 4 || s.Width >= 16 && s.Width <= 7680 && s.Width%16 == 0) &&
+		s.Size >= 1 && s.Size <= 96 && s.Count() <= 65536 &&
+		s.Samples >= 1 && s.Samples <= 1024 && s.Bounces >= 1 && s.Bounces <= 24 &&
+		s.Window >= 1 && s.Window <= 32 && s.Seconds >= 1 && s.Seconds <= 3600
 }
 
 func (s Settings) Height() int  { return s.Width * 9 / 16 }
@@ -39,10 +42,10 @@ func (s Settings) Count() int   { return s.columns() * ((s.Height() + s.Size - 1
 type Patch struct {
 	Settings
 
-	Frame int64
-	Index int
-	Probe bool
-	X, Y  int
+	Frame, Until int64
+	Index        int
+	Probe        bool
+	X, Y         int
 }
 
 func (p Patch) Bounds() image.Rectangle {
@@ -67,6 +70,8 @@ type Band struct {
 }
 
 type Stats struct {
+	Work
+
 	Worker  string
 	Rays    int64
 	Micros  int64

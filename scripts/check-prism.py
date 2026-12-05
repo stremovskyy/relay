@@ -26,6 +26,8 @@ def request(path, data=None, expected=200):
         raw = response.read()
         if response.status == 503 and path.startswith('frame'):
             raise ConnectionError('caller is restarting')
+        if response.status == 202 and path == 'probe':
+            return None
         assert response.status == expected, (path, response.status, raw[:150])
         if expected == 200:
             return json.loads(raw)
@@ -43,7 +45,7 @@ def frame(number, wait_for=lambda f: True):
             time.sleep(.25)
             continue
         assert f['Frame'] == number and not f['Problem'], (f['Frame'], f['Problem'])
-        assert 0 <= f['Issued']-f['Finished'] <= 10
+        assert 0 <= f['Issued']-f['Finished'] <= f['Window']
         for tile in f['Tiles'] or []:
             assert tile['Frame'] == number and tile['Ordinal'] == len(tiles)+1
             assert tile['Index'] not in tiles
@@ -56,7 +58,8 @@ def frame(number, wait_for=lambda f: True):
 
 
 def render(number):
-    f, tiles = frame(number, lambda f: f['Finished'] == f['Total'])
+    f, tiles = frame(number, lambda f: f['Stopped'] or f['Finished'] == f['Total'])
+    assert not f['Stopped'], f'frame {number} exceeded its time budget'
     size, width = f['Size'], f['Width']
     height = width*9//16
     columns = (width+size-1)//size
@@ -73,39 +76,58 @@ def render(number):
     return pixels, tiles
 
 
+def reset(level='bands', **options):
+    settings = dict(Scene='afterglow', Mode='split', Level=level, Width=16, Size=8,
+                    Samples=1, Bounces=3, Packet=128, Window=6, Seconds=150)
+    request('reset', {**settings, **options}, 204)
+
+
 def check():
     first, tiles = render(1)
     assert len({b['Worker'] for t in tiles.values() for b in t['Bands']}) > 1
     request('reset', {'Width': -1}, 400)
     request('scale', {'role': 'mysql', 'count': 3}, 400)
-    request('reset', dict(Scene='afterglow', Mode='split', Width=960, Size=96,
-                          Samples=4, Bounces=8, Deep=False), 204)
-    fast, plain = render(2)
-    assert fast == first and not any('Ray' in t for t in plain.values())
     request('scale', {'role': 'trace', 'count': 1})
     request('scale', {'role': 'caller', 'count': 2})
-    request('reset', dict(Scene='afterglow', Mode='split', Width=960, Size=80,
-                          Samples=4, Bounces=8, Deep=True), 204)
-    frame(3, lambda f: f['Finished'] > 0)
+    reset(Width=960, Size=80, Samples=4, Bounces=8)
+    frame(2, lambda f: f['Finished'] > 0)
     request('pause', {}, 204)
-    paused, saved = frame(3, lambda f: f['Paused'] and f['Issued'] == f['Finished'])
+    paused, saved = frame(2, lambda f: f['Paused'] and f['Issued'] == f['Finished'])
     assert 0 < len(saved) < paused['Total']
     request('run', {}, 204)
-    frame(3, lambda f: f['Issued'] > paused['Issued'])
+    frame(2, lambda f: f['Issued'] > paused['Issued'])
     callers = compose('ps', '-q', 'caller').splitlines()
     assert len(callers) == 2
     subprocess.run(['docker', 'kill', callers[0]], check=True, timeout=20)
-    second, recovered = render(3)
+    second, recovered = render(2)
     assert first == second
     assert all(recovered[i] == tile for i, tile in saved.items())
-    assert any('Ray' in t for t in recovered.values())
-    pixel = dict(Frame=3, X=480, Y=270)
-    probe = request('probe', pixel)
-    assert probe == request('probe', pixel)
-    start = (270*960+480)*5
-    assert first[start:start+5] == base64.b64decode(probe['Pixels'])
+
+    request('scale', {'role': 'trace', 'count': 3})
+    reset()
+    reference, _ = render(3)
+    for number, level in enumerate(('mirror', 'vector', 'scalar'), 4):
+        reset(level)
+        pixels, tiles = render(number)
+        assert pixels == reference
+        for tile in tiles.values():
+            for b in tile['Bands']:
+                assert b['Units'] == b['Rays'] > 0
+                assert b['VectorCalls'] == (0 if level == 'mirror' else 3*b['Packets'])
+                count = 9*b['Units'] + 12*b['Reflections']
+                assert b['Scalars'] == (count if level == 'scalar' else 0)
+
+    pixel = dict(Frame=6, X=8, Y=4)
+    probe = None
+    for _ in range(20):
+        probe = request('probe', pixel)
+        if probe:
+            break
+    assert probe and probe == request('probe', pixel)
+    start = (4*16+8)*5
+    assert reference[start:start+5] == base64.b64decode(probe['Pixels'])
     ray = probe['Ray']
-    assert [s['Name'] for s in ray['Stages']] == ['dot', 'scale', 'subtract']
+    assert [s['Name'] for s in ray['Stages']] == ['dot', 'factor', 'apply']
     runs = {probe['Run'], probe['Exposure'], ray['MirrorRun'], ray['VectorRun']}
     count = 0
     for stage in ray['Stages']:
@@ -117,7 +139,24 @@ def check():
                 count += 1
     assert len(runs) == 10 and count == 12
     assert ray['Out'] == [v-ray['Factor']*n for v, n in zip(ray['Incident'], ray['Normal'])]
-    print('Recovered identical pixels. Verified 10 runs and 12 scalar operations for the centre pixel.')
+    reset('scalar', Width=4, Size=2, Packet=1, Window=2, Bounces=2)
+    _, tiny = render(7)
+    for tile in tiny.values():
+        for b in tile['Bands']:
+            assert b['ScalarCalls'] == b['Scalars'] > 0 and b['Units'] == b['Rays']
+
+    reset('scalar', Packet=1, Window=1, Samples=4)
+    frame(8, lambda f: f['PendingPackets'] > 0)
+    request('stop', {'Frame': 8}, 204)
+    stopped, _ = frame(8, lambda f: f['Stopped'])
+    reset('mirror', Packet=1, Window=1, Samples=8, Seconds=1)
+    request('stop', {'Frame': 8}, 204)
+    expired, _ = frame(9, lambda f: f['Stopped'])
+    assert stopped['Issued'] == 1 and expired['Issued'] <= 1
+    assert expired['Updated'] >= expired['Until']
+    reset()
+    assert render(10)[0] == reference
+    print('Verified caller recovery, all ray levels, scalar granularity, Stop and timeout.')
 
 
 if __name__ == '__main__':

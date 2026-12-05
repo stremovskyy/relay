@@ -13,6 +13,7 @@ import (
 	"github.com/stremovskyy/relay"
 	"github.com/stremovskyy/relay/examples/infra/worker"
 	"github.com/stremovskyy/relay/examples/prism"
+	"github.com/stremovskyy/relay/examples/prism/control"
 )
 
 func main() {
@@ -52,9 +53,12 @@ func serve() error {
 		return err
 	}
 
-	c := controller{db: db, node: node, tiles: tiles.ForTenant("demo"), rays: rays.ForTenant("demo")}
+	broker := control.Open()
+	defer broker.Close()
+
+	c := controller{broker: broker, db: db, node: node, tiles: tiles.ForTenant("demo"), rays: rays.ForTenant("demo")}
 	initial := prism.Settings{
-		Scene: "afterglow", Mode: "split", Deep: true,
+		Scene: "afterglow", Mode: "split", Level: prism.Bands, Packet: 128, Window: 10, Seconds: 300,
 		Width: 960, Size: 96, Samples: 4, Bounces: 8,
 	}
 

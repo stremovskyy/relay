@@ -152,7 +152,9 @@ make prism
 ```
 
 Open [the light laboratory](http://127.0.0.1:8092). Switch to **Workers**
-to see which instances computed each colour channel. The demo uses Docker
+to see which instances computed each colour channel. Choose **Scalar lab**
+to distribute every ray or **One by one** to submit a separate call for
+each scalar operation in normalization and reflection. The demo uses Docker
 Compose, Make, Bash and Python 3.9+. Run `make check-prism` to compare
 renders before and after losing a caller.
 

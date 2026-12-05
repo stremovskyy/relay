@@ -8,11 +8,23 @@ import (
 	"testing"
 
 	"github.com/stremovskyy/relay/examples/prism"
+	"github.com/stremovskyy/relay/examples/prism/algebra"
 )
 
 func testPatch() prism.Patch {
 	return prism.Patch{
-		Settings: prism.Settings{Scene: "afterglow", Mode: "split", Width: 960, Size: 96, Samples: 4, Bounces: 8},
+		Settings: prism.Settings{
+			Level:   prism.Bands,
+			Packet:  128,
+			Window:  10,
+			Seconds: 300,
+			Scene:   "afterglow",
+			Mode:    "split",
+			Width:   960,
+			Size:    96,
+			Samples: 4,
+			Bounces: 8,
+		},
 	}
 }
 
@@ -47,21 +59,19 @@ func TestProbeMatchesTile(t *testing.T) {
 			}
 
 			p.Probe, p.X, p.Y = true, 484, 251
+			p.Level = prism.Mirror
 			b.Patch = p
 			calls := 0
-			one, err := Trace(t.Context(), b, func(r prism.Reflection) (prism.Reflection, error) {
+			one, err := Trace(t.Context(), b, func(p prism.Packet) (prism.Packet, string, error) {
 				calls++
-				d, n := r.Incident, r.Normal
+				algebra.Local(&p)
 
-				for i := range d {
-					r.Out[i] = d[i] - 2*(d[0]*n[0]+d[1]*n[1]+d[2]*n[2])*n[i]
-				}
-
-				return r, nil
+				return p, "local", nil
 			})
 			start := ((p.Y-240)*p.Size + p.X - 480) * 4
 
-			if err != nil || calls != 1 || one.Ray == nil || !bytes.Equal(full.Data[start:start+4], one.Data) {
+			if err != nil || int64(calls) != one.Units+one.Reflections || one.Rays != one.Units || one.Ray == nil ||
+				!bytes.Equal(full.Data[start:start+4], one.Data) {
 				t.Fatalf("%s %s: probe disagrees with render (%d calls): %v", scene, mode, calls, err)
 			}
 		}
@@ -72,8 +82,9 @@ func TestProbeFailureAndCancellation(t *testing.T) {
 	p := testPatch()
 	p.Probe, p.X, p.Y = true, 480, 270
 	b := prism.Band{Patch: p, Channel: 1}
+	b.Level = prism.Scalar
 	failure := errors.New("child unavailable")
-	_, err := Trace(t.Context(), b, func(r prism.Reflection) (prism.Reflection, error) { return r, failure })
+	_, err := Trace(t.Context(), b, func(p prism.Packet) (prism.Packet, string, error) { return p, "", failure })
 
 	if !errors.Is(err, failure) {
 		t.Fatalf("child error was lost: %v", err)
@@ -82,7 +93,11 @@ func TestProbeFailureAndCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
-	if _, err := Trace(ctx, b, nil); !errors.Is(err, context.Canceled) {
+	if _, err := Trace(ctx, b, func(p prism.Packet) (prism.Packet, string, error) {
+		t.Fatal("dispatched after cancellation")
+
+		return p, "", nil
+	}); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
 
@@ -124,5 +139,131 @@ func TestDevelopRejectsMixedPlanes(t *testing.T) {
 
 	if _, err := Develop(planes); err == nil {
 		t.Fatal("accepted truncated plane")
+	}
+}
+
+// Run the actual vector stages and the scalar calculator in-process. Count
+// what crosses each boundary independently of the renderer telemetry.
+type meter struct {
+	packets, units, hits, scalars int64
+}
+
+func (m *meter) calculate(input []prism.Columns) ([]prism.Values, string, error) {
+	out := make([]prism.Values, len(input))
+
+	for i, column := range input {
+		m.scalars += int64(len(column.A))
+		value, err := prism.CalculateColumn(column)
+		if err != nil {
+			return nil, "", err
+		}
+
+		out[i] = value
+	}
+
+	return out, "arithmetic", nil
+}
+
+func (m *meter) transform(p prism.Packet) (prism.Packet, string, error) {
+	m.packets++
+	n := int64(len(p.Lanes))
+	if p.Unit {
+		m.units += n
+	} else {
+		m.hits += n
+	}
+
+	if p.Level == prism.Mirror {
+		algebra.Local(&p)
+	} else {
+		for _, stage := range []string{"dot", "factor", "apply"} {
+			if err := algebra.Step(&p, stage, "vector", m.calculate); err != nil {
+				return p, "", err
+			}
+		}
+	}
+
+	return p, "math", nil
+}
+
+func TestEveryRay(t *testing.T) {
+	for _, mode := range []string{"sample", "split"} {
+		for c := range 3 {
+			p := testPatch()
+			p.Width, p.Size, p.Mode, p.Samples, p.Bounces = 16, 16, mode, 2, 4
+			b := prism.Band{Patch: p, Channel: c}
+			baseline, err := Trace(t.Context(), b, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			for _, level := range []prism.Level{prism.Mirror, prism.Vector, prism.Scalar} {
+				for _, size := range []int{1, 43, 256} {
+					b.Level, b.Packet = level, size
+					checkBand(t, b, baseline)
+				}
+			}
+		}
+	}
+}
+
+func checkBand(t *testing.T, b prism.Band, baseline prism.Plane) {
+	t.Helper()
+	var m meter
+	got, err := Trace(t.Context(), b, func(p prism.Packet) (prism.Packet, string, error) {
+		if len(p.Lanes) > b.Packet || len(p.Lanes) == 0 {
+			t.Fatalf("packet size %d", len(p.Lanes))
+		}
+
+		return m.transform(p)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if !bytes.Equal(got.Data, baseline.Data) || got.Rays != baseline.Rays || m.units != got.Rays ||
+		m.hits != got.Reflections || m.packets != got.Packets || m.hits == 0 {
+		t.Fatalf(
+			"%s %d %s %d: %d rays, %d normalized, %d reflected",
+			b.Mode,
+			b.Channel,
+			b.Level,
+			b.Packet,
+			baseline.Rays,
+			m.units,
+			m.hits,
+		)
+	}
+
+	var want int64
+
+	if b.Level == prism.Scalar {
+		want = m.units*9 + m.hits*12
+	}
+
+	if m.scalars != want || m.scalars != got.Scalars {
+		t.Fatalf("%s: %d scalar operations, reported %d, want %d", b.Level, m.scalars, got.Scalars, want)
+	}
+
+	if b.Packet == 1 && got.ScalarCalls != m.scalars {
+		t.Fatal("batched a single-lane request")
+	}
+}
+
+func TestCancelBetweenPackets(t *testing.T) {
+	p := testPatch()
+	p.Level = prism.Scalar
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	var m meter
+	_, err := Trace(ctx, prism.Band{Patch: p}, func(packet prism.Packet) (prism.Packet, string, error) {
+		cancel()
+
+		return m.transform(packet)
+	})
+
+	if !errors.Is(err, context.Canceled) || m.packets != 1 {
+		t.Fatalf("cancel returned %v after %d packets", err, m.packets)
 	}
 }

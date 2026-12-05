@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -47,6 +48,22 @@ func (c controller) routes() http.Handler {
 
 			err = c.reset(ctx, s, false)
 
+		case "stop":
+			var q struct{ Frame int64 }
+
+			if body.Decode(&q) != nil || q.Frame < 1 {
+				http.Error(w, "frame required", 400)
+
+				return
+			}
+
+			f, e := c.current(ctx)
+			err = e
+
+			if err == nil && f.Frame == q.Frame {
+				err = c.stop(ctx, f)
+			}
+
 		case "pause", "run":
 			_, err = c.db.ExecContext(ctx, "UPDATE render SET paused=? WHERE slot=1", r.PathValue("action") == "pause")
 
@@ -62,14 +79,16 @@ func (c controller) routes() http.Handler {
 				return
 			}
 
-			if body.Decode(&q) != nil || f.Frame != q.Frame || q.X < 0 || q.X >= f.Width || q.Y < 0 ||
+			if body.Decode(&q) != nil || f.Stopped || f.Frame != q.Frame || q.X < 0 || q.X >= f.Width || q.Y < 0 ||
 				q.Y >= f.Height() {
 				http.Error(w, "invalid pixel or stale frame", 400)
 
 				return
 			}
 
+			// Inspect a single reproducible RGB sample, even on a large CPU render.
 			patch := prism.Patch{Settings: f.Settings, Frame: f.Frame, Probe: true, X: q.X, Y: q.Y}
+			patch.Samples, patch.Packet, patch.Level = 1, 1, prism.Scalar
 			key := fmt.Sprintf("pixel-%d-%d-%d", f.Frame, q.X, q.Y)
 			run, e := c.rays.WithKey(key).WithInput(patch).Submit(ctx)
 			if e != nil {
@@ -78,10 +97,17 @@ func (c controller) routes() http.Handler {
 				return
 			}
 
-			wait, cancel := context.WithTimeout(ctx, 25*time.Second)
+			wait, cancel := context.WithTimeout(ctx, 5*time.Second)
 			defer cancel()
 
 			tile, e := run.Wait(wait)
+
+			if errors.Is(e, context.DeadlineExceeded) {
+				w.WriteHeader(http.StatusAccepted)
+
+				return
+			}
+
 			respond(w, receipt{Tile: tile, Run: run.ID}, e)
 
 			return
@@ -99,7 +125,9 @@ func (c controller) routes() http.Handler {
 }
 
 func (c controller) page(ctx context.Context, f *frame, after int) error {
-	if f.Issued > f.Finished && time.Now().UnixMilli()-max(f.Started, f.Updated) > 4000 {
+	now := time.Now().UnixMilli()
+
+	if !f.Stopped && now < f.Until && f.Issued > f.Finished && now-max(f.Started, f.Updated) > 4000 {
 		var id string
 
 		if err := c.db.QueryRowContext(ctx, "SELECT run_id FROM tiles WHERE frame=? AND ordinal IS NULL LIMIT 1", f.Frame).Scan(&id); err == nil {
@@ -112,6 +140,33 @@ func (c controller) page(ctx context.Context, f *frame, after int) error {
 				f.Problem = fmt.Sprintf("%s · %s · %.10s", status.State, status.Code, id)
 			}
 		}
+	}
+
+	if !f.Stopped && f.Level != prism.Bands && f.Finished < f.Issued {
+		pending, err := c.db.QueryContext(ctx, "SELECT tile FROM tiles WHERE frame=? AND ordinal IS NULL", f.Frame)
+		if err != nil {
+			return err
+		}
+
+		defer pending.Close()
+
+		var indexes []int
+
+		for pending.Next() {
+			var index int
+
+			if err := pending.Scan(&index); err != nil {
+				return err
+			}
+
+			indexes = append(indexes, index)
+		}
+
+		if err := pending.Err(); err != nil {
+			return err
+		}
+
+		f.PendingPackets = c.broker.Pending(ctx, f.Frame, indexes)
 	}
 
 	if after == f.Finished {

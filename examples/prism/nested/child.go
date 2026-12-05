@@ -48,6 +48,15 @@ func (c *Child[I, O]) Serve(
 // Run uses the parent step, not the attempt or replica, as the child identity.
 // Never hold a scheduler slot indefinitely while waiting for its own outbox.
 func (c *Child[I, O]) Run(call relay.Call, name string, input I) (O, string, error) {
+	ctx, cancel := context.WithTimeout(call.Context(), 2*time.Second)
+	defer cancel()
+
+	return c.RunContext(ctx, call, name, input)
+}
+
+// RunContext lets a band wait for its next packet while retaining a
+// reserved dispatch slot. Stop interrupts this wait at the caller.
+func (c *Child[I, O]) RunContext(ctx context.Context, call relay.Call, name string, input I) (O, string, error) {
 	var zero O
 	run, err := c.client.ForTenant(call.Tenant()).
 		WithKey(call.OperationKey(name)).
@@ -77,14 +86,15 @@ func (c *Child[I, O]) Run(call relay.Call, name string, input I) (O, string, err
 		}
 	}
 
-	ctx, cancel := context.WithTimeout(call.Context(), 2*time.Second)
-	defer cancel()
-
 	out, err := run.Wait(ctx)
 	if err != nil {
 		var failure *relay.RunError
 
 		if errors.As(err, &failure) {
+			if failure.State.Terminal() {
+				return zero, run.ID, relay.Reject("child_" + string(failure.State))
+			}
+
 			return zero, run.ID, relay.Attention("child_" + string(failure.State))
 		}
 

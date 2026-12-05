@@ -9,12 +9,10 @@ import (
 	"github.com/stremovskyy/relay/examples/prism"
 )
 
-type Reflect func(prism.Reflection) (prism.Reflection, error)
-
 type path struct {
-	inspect Reflect
-	ray     *prism.Reflection
-	err     error
+	yield func(*request) bool
+
+	inspect, stopped bool
 
 	*scene
 
@@ -34,71 +32,106 @@ func (p *path) random() float64 {
 
 // Trace seeds by absolute pixel so moving a tile to another worker or
 // changing its size produces the same samples.
-func Trace(ctx context.Context, b prism.Band, reflect Reflect) (prism.Plane, error) {
-	if !b.Patch.Valid() || b.Channel < 0 || b.Channel > 2 {
+func Trace(ctx context.Context, b prism.Band, run Transform) (prism.Plane, error) {
+	if !b.Patch.Valid() || b.Channel < 0 || b.Channel > 2 || b.Level != prism.Bands && run == nil {
 		return prism.Plane{}, relay.Reject("invalid_band")
 	}
 
 	set := stage(b.Scene)
-	p := path{scene: &set, channel: b.Channel, limit: b.Bounces, sample: b.Mode == "sample"}
 	box := b.Bounds()
-	result := prism.Plane{Band: b, Data: make([]byte, 0, box.Dx()*box.Dy()*4)}
+	count := box.Dx() * box.Dy()
+	result := prism.Plane{Band: b, Data: make([]byte, count*4)}
 	scale := .638 / float64(b.Height())
+	draw := func(i int, p *path) {
+		x, y := box.Min.X+i%box.Dx(), box.Min.Y+i/box.Dx()
+		p.scene, p.channel, p.limit, p.sample = &set, b.Channel, b.Bounces, b.Mode == "sample"
+		p.seed = uint32(y*b.Width+x+1) * 2654435761
+		var sum float64
 
-	for y := box.Min.Y; y < box.Max.Y; y++ {
-		if err := ctx.Err(); err != nil {
-			return prism.Plane{}, err
+		for sample := range b.Samples {
+			// Only the receipt is sampled. Every ray uses the selected level.
+			p.inspect = b.Channel == 1 && sample == 0 && x == box.Min.X+box.Dx()/2 && y == box.Min.Y+box.Dy()/2
+			u := (float64(x-b.Width/2) + p.random()) * scale
+			v := (float64(b.Height()/2-y) - p.random()) * scale
+			sum += p.cast(vec{0, 1.84, 6}, vec{u, v - .116, -1 - .116*v}, 0, 1)
+
+			if p.stopped {
+				return
+			}
 		}
 
-		for x := box.Min.X; x < box.Max.X; x++ {
-			p.seed = uint32(y*b.Width+x+1) * 2654435761
-			p.rays, p.depth = 0, 0
-			var sum float64
-
-			// Deep mode delegates the centre ray of every tile. A probe selects one exact pixel.
-			if b.Channel == 1 && (b.Probe || b.Deep) && x == box.Min.X+box.Dx()/2 && y == box.Min.Y+box.Dy()/2 {
-				p.inspect = reflect
+		result.Rays += int64(p.rays)
+		value := min(65535., sum*4096/float64(b.Samples)+.5)
+		binary.LittleEndian.PutUint16(result.Data[4*i:], uint16(value))
+		result.Data[4*i+2] = byte(p.depth)
+		result.Data[4*i+3] = byte(min(255, (p.rays+b.Samples/2)/b.Samples))
+	}
+	if b.Level == prism.Bands {
+		for i := range count {
+			if err := ctx.Err(); err != nil {
+				return prism.Plane{}, err
 			}
 
-			for range b.Samples {
-				u := (float64(x-b.Width/2) + p.random()) * scale
-				v := (float64(b.Height()/2-y) - p.random()) * scale
-				dir := vec{u, v - .116, -1 - .116*v}.unit()
-				sum += p.cast(vec{0, 1.84, 6}, dir, 0, 1)
-				p.inspect = nil
-
-				if p.err != nil {
-					return prism.Plane{}, p.err
-				}
+			draw(i, &path{})
+		}
+	} else {
+		for first := 0; first < count; first += b.Packet {
+			if err := wave(ctx, b, &result, first, min(b.Packet, count-first), draw, run); err != nil {
+				return prism.Plane{}, err
 			}
-
-			result.Rays += int64(p.rays)
-			value := min(65535., sum*4096/float64(b.Samples)+.5)
-			result.Data = binary.LittleEndian.AppendUint16(result.Data, uint16(value))
-			result.Data = append(result.Data, byte(p.depth), byte(min(255, (p.rays+b.Samples/2)/b.Samples)))
 		}
 	}
-
-	result.Ray = p.ray
 
 	return result, nil
 }
 
-func (p *path) reflection(d, n vec, depth int) vec {
-	if depth == 0 && p.inspect != nil {
-		r, err := p.inspect(prism.Reflection{Incident: prism.XYZ{d.x, d.y, d.z}, Normal: prism.XYZ{n.x, n.y, n.z}})
-		p.ray, p.err = &r, err
+func (p *path) transform(d, n vec, unit, inspect bool) vec {
+	r := request{
+		unit:    unit,
+		inspect: inspect,
+		lane:    prism.Lane{Incident: prism.XYZ{d.x, d.y, d.z}, Normal: prism.XYZ{n.x, n.y, n.z}},
+	}
 
-		if err == nil {
-			return vec{r.Out[0], r.Out[1], r.Out[2]}
-		}
+	if p.stopped || !p.yield(&r) {
+		p.stopped = true
+
+		return vec{}
+	}
+
+	return vec{r.lane.Out[0], r.lane.Out[1], r.lane.Out[2]}
+}
+
+func (p *path) direction(d vec) vec {
+	p.rays++
+
+	if p.yield != nil {
+		return p.transform(d, d, true, false)
+	}
+
+	length := math.Sqrt(d.dot(d))
+
+	return vec{d.x / length, d.y / length, d.z / length}
+}
+
+func (p *path) reflection(d, n vec, depth int) vec {
+	if p.yield != nil {
+		return p.transform(d, n, false, depth == 0 && p.inspect)
 	}
 
 	return d.sub(n.mul(2 * n.dot(d)))
 }
 
 func (p *path) cast(o, d vec, depth int, weight float64) float64 {
-	p.rays++
+	if p.stopped {
+		return 0
+	}
+
+	d = p.direction(d)
+
+	if p.stopped {
+		return 0
+	}
+
 	p.depth = max(p.depth, depth)
 	c := p.channel
 
@@ -216,15 +249,14 @@ func (p *path) illumination(pos, n vec) float64 {
 
 	for _, lamp := range [...]vec{{-3, 5, 2}, {3, 3, -2}} {
 		d := lamp.sub(pos)
-		dist := math.Sqrt(d.dot(d))
-		d = d.mul(1 / dist)
-		v := max(0., n.dot(d))
 
-		if v == 0 {
+		if n.dot(d) <= 0 {
 			continue
 		}
 
-		p.rays++
+		dist := math.Sqrt(d.dot(d))
+		d = p.direction(d)
+		v := n.dot(d)
 
 		for _, b := range p.objects {
 			if b.hit(pos, d) < dist {
