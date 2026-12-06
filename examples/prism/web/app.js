@@ -51,6 +51,127 @@ function warn(message) {
   dismiss = setTimeout(() => ($('#error').hidden = true), 5000);
 }
 
+const fields = {
+  preset:
+    'Loads a combination of settings. It leaves the scene and glass paths unchanged. Click Render frame to apply it.',
+  Scene:
+    'The five geometry scenes quadruple the number of spheres at each step. Keep the other settings fixed to compare the number of intersection tests.',
+  Mode: 'Recursive follows both reflection and transmission through glass until their contribution fades. Monte Carlo chooses one path per hit. It usually traces fewer rays but can look noisy at low sample counts.',
+  Width:
+    'Image dimensions in pixels. Doubling both sides launches four times as many primary rays. Try 16 × 9 or smaller for remote arithmetic.',
+  Size: 'Tile edge in pixels, from 1 to 96. Smaller tiles spread work across more workers and update sooner. Larger tiles need fewer workflows. A frame can hold up to 65,536 tiles.',
+  Samples:
+    '1–1,024 camera samples per pixel in each colour. More samples smooth jagged edges and reduce noise. Doubling samples doubles primary rays.',
+  Bounces:
+    'Each ray can continue for 1–24 steps. Increase this to see deeper reflections and paths through glass. Dim paths end early.',
+  Level:
+    'Bands traces RGB locally. Mirror handles every ray direction and reflection. Vector splits those into three ordered stages. Scalar runs the individual arithmetic columns. Each level adds calls and journal writes.',
+  Packet:
+    'Group 1–256 paths from one band per math call. Larger packets usually save calls. With Scalar and size 1 each arithmetic operation is a separate call. Bands uses local math.',
+  Window:
+    'Admit 1–32 tiles across all callers. Each can offer three bands at once. Raise this if Trace workers are idle. More concurrent tiles also use more memory and journal space.',
+  Seconds:
+    'Wall-clock budget of 1–3,600 seconds from the start, including pauses. At expiry Trace stops and saved tiles remain visible. Use equal budgets to compare stress runs.',
+};
+const roles = {
+  caller:
+    'Admits tiles and saves results. All callers share one active tile limit. Adding replicas helps recovery.',
+  camera:
+    'Each tile opens one exposure. Camera fans out to independent red, green and blue bands, then sends their combined result to Film.',
+  trace:
+    'One handler traces one colour band. Each replica reserves one slot for dispatch in remote math modes. Add replicas to run more bands at once.',
+  mirror:
+    'Processes packets from independent bands concurrently. In Vector and Scalar modes it waits for the three ordered vector stages.',
+  vector:
+    'Dot, factor and apply run in sequence per packet. Different packets can overlap. In Scalar mode each stage can send independent axes together.',
+  scalar:
+    'Up to three independent axes in a batch can run together. Each column applies the same operation across its packet. Reductions wait for their inputs.',
+  film: 'Joins three completed colour bands and develops one tile. Different tiles can be developed in parallel.',
+};
+const hint = $('#hint');
+let activeHelp, pinned;
+function hideHelp() {
+  hint.hidden = true;
+  activeHelp?.setAttribute('aria-expanded', 'false');
+  activeHelp = null;
+  pinned = false;
+}
+function help(host, label, text) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'help';
+  button.textContent = '?';
+  button.ariaLabel = 'About ' + label;
+  button.setAttribute('aria-expanded', 'false');
+  button.setAttribute('aria-controls', 'hint');
+  button.setAttribute('aria-description', text);
+  const open = () => {
+    hideHelp();
+    activeHelp = button;
+    button.setAttribute('aria-expanded', 'true');
+    hint.textContent = text;
+    hint.hidden = false;
+    const r = button.getBoundingClientRect();
+    hint.style.left = Math.max(10, Math.min(innerWidth - hint.offsetWidth - 10, r.left - 18)) + 'px';
+    hint.style.top =
+      (r.bottom + hint.offsetHeight + 18 < innerHeight ? r.bottom + 8 : r.top - hint.offsetHeight - 8) + 'px';
+  };
+  button.onpointerenter = (e) => {
+    if (e.pointerType === 'mouse' && !pinned) open();
+  };
+  button.onpointerleave = (e) => {
+    if (e.pointerType === 'mouse' && activeHelp === button && !pinned) hideHelp();
+  };
+  button.onclick = () => {
+    if (activeHelp === button && pinned) return hideHelp();
+    open();
+    pinned = true;
+  };
+  button.onblur = () => {
+    if (activeHelp === button) hideHelp();
+  };
+  if (host.closest('.stats')) host.firstChild.after(button);
+  else host.append(button);
+}
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') hideHelp();
+});
+document.addEventListener('pointerdown', (e) => {
+  if (e.target !== activeHelp) hideHelp();
+});
+window.addEventListener('scroll', hideHelp);
+window.addEventListener('resize', hideHelp);
+
+for (const label of form.querySelectorAll('label')) {
+  const input = label.querySelector('select,input');
+  const key = input.name || input.id;
+  input.id ||= 'setting-' + key;
+  const field = document.createElement('div');
+  field.className = 'field';
+  label.before(field);
+  label.htmlFor = input.id;
+  field.append(label, input);
+  help(field, label.textContent, fields[key]);
+}
+const metrics = {
+  state: 'The scene and state of the displayed frame. Editing settings affects the next frame.',
+  resolution: 'Width and height of the displayed frame. Saving a PNG uses this resolution.',
+  tiles: 'Tiles received by this browser out of all tiles in the frame. Each saved tile contains three bands.',
+  rays: 'Actual rays in saved tiles across RGB, including shadow, reflected and transmitted rays. Compare with the primary rays estimated in settings.',
+  time: 'Time from admission to the last saved tile or Stop, including queueing, child workflows and pauses.',
+  remaining:
+    'A sphere test checks whether one ray hits one sphere. More tests mean more geometry work on Trace, even if the ray count stays similar. Packet samples come from unfinished tiles. In flight counts tiles issued but not yet saved. The countdown includes pauses.',
+  overlap:
+    'Peak overlap of successful Trace handlers for the last tile shown. Durations include child waits. These bars measure elapsed time, not CPU usage.',
+  bands:
+    'Each band counts once for the worker that finished it. The bar shows the split of completed bands. Similar counts can hide different ray costs.',
+};
+for (const [id, text] of Object.entries(metrics)) {
+  const el = $('#' + id);
+  const host = el.closest('h2') || el.parentNode;
+  help(host, host.firstChild.textContent.trim(), text);
+}
+
 const presets = {
   preview: { Level: 'bands', Width: 960, Size: 96, Samples: 4, Bounces: 8, Packet: 128, Window: 10, Seconds: 300 },
   lab: { Level: 'scalar', Width: 16, Size: 8, Samples: 1, Bounces: 3, Packet: 128, Window: 6, Seconds: 150 },
@@ -89,6 +210,8 @@ function estimate() {
   const s = settings();
   $('#preset').value =
     Object.keys(presets).find((key) => Object.entries(presets[key]).every(([k, v]) => s[k] === v)) || 'custom';
+  $('#presetNote').textContent = $('#preset').selectedOptions[0].dataset.note;
+  $('#sceneNote').textContent = form.elements.Scene.selectedOptions[0].dataset.note;
   form.elements.Packet.disabled = s.Level === 'bands';
   const height = Math.floor((s.Width * 9) / 16);
   const tiles = Math.ceil(s.Width / s.Size) * Math.ceil(height / s.Size);
@@ -96,12 +219,15 @@ function estimate() {
   const hot = primary > 1e9 || (s.Level !== 'bands' && primary > 10000) || (s.Level === 'scalar' && s.Packet === 1);
   $('#estimate').classList.toggle('hot', hot);
   form.elements.Size.setCustomValidity(tiles > 65536 ? 'Increase tile size to stay within 65,536 tiles.' : '');
-  const tip =
-    s.Level === 'bands'
-      ? 'Local ray math.'
-      : s.Level === 'scalar' && s.Packet === 1
+  const tip = {
+    bands: 'Trace computes each colour band locally.',
+    mirror: 'Mirror handles directions and reflections for every ray.',
+    vector: 'Each packet runs dot → factor → apply in order.',
+    scalar:
+      s.Packet === 1
         ? 'One call per scalar operation.'
-        : 'All rays, up to ' + s.Packet + ' per packet.';
+        : 'Scalar batches arithmetic for up to ' + s.Packet + ' paths.',
+  }[s.Level];
   $('#estimate').textContent =
     fmt(primary) +
     ' primary rays · ' +
@@ -133,6 +259,9 @@ function workload(f) {
 
 function begin(f) {
   cursor = rays = 0;
+  totals = { Units: 0, Reflections: 0, Scalars: 0, Tests: 0, Packets: 0, VectorCalls: 0, ScalarCalls: 0 };
+  timeline();
+  capacity();
   tiles.clear();
   workers.clear();
   for (const id of activeTrace) worker(id).live = true;
@@ -205,25 +334,84 @@ function paint(t) {
   }
 }
 
+// Successful attempts are timestamped on the same Docker host.
+function timeline(tile) {
+  const plot = $('#timing');
+  plot.replaceChildren();
+  $('#overlap').textContent = '';
+  $('#timingNote').textContent = 'Camera sends three independent bands to Trace. Film waits for all three.';
+  if (!tile?.Bands.every((b) => b.StartedMicros)) return;
+  const bands = tile.Bands;
+  const first = Math.min(...bands.map((b) => b.StartedMicros));
+  const span = Math.max(...bands.map((b) => b.StartedMicros + b.Micros)) - first || 1;
+  let peak = 0;
+  for (const [i, b] of bands.entries()) {
+    const start = b.StartedMicros;
+    const simultaneous = bands.filter(
+      (other) => other.StartedMicros <= start && start < other.StartedMicros + other.Micros
+    ).length;
+    peak = Math.max(peak, simultaneous);
+    const row = document.createElement('div');
+    row.innerHTML = '<b></b><code></code><div><i></i></div><span></span>';
+    row.querySelector('b').textContent = 'RGB'[i];
+    row.querySelector('code').textContent = b.Worker.slice(0, 8);
+    const bar = row.querySelector('i');
+    bar.style.left = (100 * (start - first)) / span + '%';
+    bar.style.width = (100 * b.Micros) / span + '%';
+    row.querySelector('span').textContent = (b.Micros / 1000).toFixed(2) + ' ms';
+    row.title = 'Starts ' + ((start - first) / 1000).toFixed(2) + ' ms after the first band';
+    plot.append(row);
+  }
+  $('#overlap').textContent = 'Tile ' + (tile.Index + 1) + ' · ' + peak + ' of 3 concurrent';
+  $('#timingNote').textContent =
+    'Camera → RGB in parallel → Film. Bars share a ' +
+    (span / 1000).toFixed(2) +
+    ' ms timeline. Overlap includes waits for child runs.';
+}
+
+function capacity() {
+  if (!frame?.Slots) return;
+  const slots = frame.Slots.trace - (frame.Level === 'bands' ? 0 : 1);
+  const limit = Math.min(frame.Window, frame.Total);
+  const max = Math.min(limit * 3, activeTrace.length * slots);
+  $('#capacity').textContent =
+    limit +
+    ' active tile' +
+    (limit === 1 ? '' : 's') +
+    ' × 3 colours → up to ' +
+    max +
+    ' concurrent bands on ' +
+    activeTrace.length +
+    ' Trace replica' +
+    (activeTrace.length === 1 ? '' : 's') +
+    '.' +
+    (frame.Level === 'bands' ? '' : ' Each reserves one slot for child runs.');
+  for (const role of Object.keys(roles)) {
+    const row = $('#' + role);
+    const replicas = Number(row.querySelector('.step span').textContent);
+    row.querySelector('.slots').textContent = replicas * frame.Slots[role];
+    row.querySelector('.slots').title =
+      replicas + (replicas === 1 ? ' replica × ' : ' replicas × ') + frame.Slots[role] + ' slots per replica';
+    row.classList.toggle('unused', levels.indexOf(role) > levels.indexOf(frame.Level));
+  }
+}
+
+let totals = {};
 function distribution() {
   $('#shares').replaceChildren();
   $('#workers').replaceChildren();
   const n = tiles.size;
-  const counts = { caller: n, camera: n, trace: 0, mirror: 0, vector: 0, scalar: 0, film: n };
-  let units = 0,
-    reflections = 0,
-    scalars = 0;
-  for (const tile of tiles.values()) {
-    for (const b of tile.Bands) {
-      counts.trace++;
-      counts.mirror += b.Packets;
-      counts.vector += b.VectorCalls;
-      counts.scalar += b.ScalarCalls;
-      units += b.Units;
-      reflections += b.Reflections;
-      scalars += b.Scalars;
-    }
-  }
+  const counts = {
+    caller: n,
+    camera: n,
+    trace: n * 3,
+    mirror: totals.Packets || 0,
+    vector: totals.VectorCalls || 0,
+    scalar: totals.ScalarCalls || 0,
+    film: n,
+  };
+  const { Units: units = 0, Reflections: reflections = 0, Scalars: scalars = 0, Tests: tests = 0 } = totals;
+  $('#intersections').textContent = fmt(tests) + ' ray–sphere tests in saved tiles';
   $('#operations').textContent =
     frame?.Level === 'bands'
       ? 'Per-band tracing · math runs on Trace workers'
@@ -272,12 +460,16 @@ async function refresh() {
       for (const b of t.Bands) {
         worker(b.Worker).count++;
         rays += b.Rays;
+        for (const k of Object.keys(totals)) totals[k] += b[k] || 0;
       }
       tiles.set(t.Index, t);
       paint(t);
       cursor++;
     }
-    if (f.Tiles) distribution();
+    if (f.Tiles?.length) {
+      distribution();
+      timeline(f.Tiles.at(-1));
+    }
     const done = cursor === f.Total;
     $('#state').textContent = done
       ? 'Complete'
@@ -366,16 +558,24 @@ $('#save').onclick = () => {
 };
 $('#expand').onclick = () => $('#screen').requestFullscreen();
 
+const columnNotes = [
+  'Completed calls in the tiles shown. Retries and separate pixel probes are excluded. Hover a count for the exact value.',
+  'Total configured concurrency for this group. Slots can also be occupied by dispatch or waiting on another service.',
+  'Running instances of the service. Change the count from 1 to 8. Replicas share the same queue and compete for tasks.',
+];
+document
+  .querySelectorAll('.columns span:not(:first-child)')
+  .forEach((el, i) => help(el, el.textContent, columnNotes[i]));
 const tree = { caller: 0, camera: 1, trace: 2, mirror: 3, vector: 4, scalar: 5, film: 2 };
 for (const [role, level] of Object.entries(tree)) {
   const row = document.createElement('div');
   row.className = 'role';
-  row.style.setProperty('--indent', level * 8 + 'px');
+  row.style.setProperty('--indent', level * 4 + 'px');
   row.innerHTML =
-    '<i></i>' +
+    '<div class="roleName"><i></i>' +
     role[0].toUpperCase() +
     role.slice(1) +
-    '<small></small><div class="step"><button>−</button><span>·</span><button>+</button></div>';
+    '</div><small></small><small class="slots">–</small><div class="step"><button>−</button><span>·</span><button>+</button></div>';
   row.id = role;
   row.querySelector('i').style.background = colours[level];
   row.querySelectorAll('button').forEach((b, i) => {
@@ -395,6 +595,7 @@ for (const [role, level] of Object.entries(tree)) {
       }
     };
   });
+  help(row.querySelector('.roleName'), role, roles[role]);
   $('#roles').append(row);
 }
 
@@ -402,8 +603,8 @@ function showCluster(nodes) {
   let count = 0;
   for (const [role, ids] of Object.entries(nodes)) {
     const row = $('#' + role),
-      buttons = row.querySelectorAll('button');
-    row.title = ids.join(', ');
+      buttons = row.querySelectorAll('.step button');
+    row.querySelector('.step span').title = ids.join(', ');
     row.querySelector('span').textContent = ids.length;
     buttons[0].disabled = ids.length <= 1;
     buttons[1].disabled = ids.length >= 8;
@@ -411,6 +612,7 @@ function showCluster(nodes) {
   }
   for (const w of workers.values()) w.live = false;
   activeTrace = nodes.trace;
+  capacity();
   for (const id of activeTrace) worker(id).live = true;
   distribution();
   $('#count').textContent = count + ' instances';

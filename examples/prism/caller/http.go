@@ -29,7 +29,10 @@ func (c controller) routes() http.Handler {
 			err = c.page(r.Context(), &f, after)
 		}
 
-		respond(w, f, err)
+		respond(w, struct {
+			frame
+			Slots map[string]int
+		}{f, prism.Slots}, err)
 	})
 	mux.HandleFunc("POST /api/{action}", func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()

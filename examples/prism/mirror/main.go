@@ -42,7 +42,7 @@ func main() {
 		Then(prism.Apply).
 		MustBuild()
 
-	if err := vectors.Serve(service, 8, plan); err != nil {
+	if err := vectors.Serve(service, prism.Slots[service.Name], plan); err != nil {
 		log.Fatal(err)
 	}
 }

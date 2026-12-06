@@ -22,6 +22,12 @@ const (
 	chrome
 	matte
 	gold
+	obsidian
+	planet
+	jade
+	ice
+	rose
+	amber
 )
 
 type sphere struct {
@@ -31,12 +37,17 @@ type sphere struct {
 }
 
 type scene struct {
+	name                   string
 	objects                []sphere
 	zenith, horizon, light colour
 	studio                 bool
 }
 
 func stage(name string) scene {
+	if name != "afterglow" && name != "studio" && name != "ion" {
+		return gallery(name)
+	}
+
 	s := scene{
 		objects: []sphere{
 			{vec{0, 1.29, 0}, 1.08, glass},
@@ -104,30 +115,34 @@ func (s *scene) sky(o, d vec, c int) float64 {
 	if d.z < -.01 {
 		x := d.x / (-d.z)
 		y := d.y / (-d.z)
-		r := math.Hypot(x, y+.078)
-		edge := math.Abs(r - .239)
-		v += s.light[c] * (8*math.Exp(-square(edge/.003)) + .92*math.Exp(-edge*78) + .21*math.Exp(-r*r*17))
+		if s.name != "" {
+			v += s.backdrop(x, y, c)
+		} else {
+			r := math.Hypot(x, y+.078)
+			edge := math.Abs(r - .239)
+			v += s.light[c] * (8*math.Exp(-square(edge/.003)) + .92*math.Exp(-edge*78) + .21*math.Exp(-r*r*17))
 
-		if !s.studio {
-			v += colour{.026, .006, .145}[c] * math.Exp(-square((h-.08)*14))
-			v += stars(x, y) * .57
+			if !s.studio {
+				v += colour{.026, .006, .145}[c] * math.Exp(-square((h-.08)*14))
+				v += stars(x, y) * .57
 
-			// Three receding ridges. Haze preserves the colour of the horizon.
-			for i := range 3 {
-				a := float64(i)
-				x := x * (1 + .27*a)
-				ridge := .013 + .011*a + .011*math.Sin(
-					27*x+7*a,
-				) + .006*math.Sin(
-					73*x+23*a,
-				) + .003*math.Sin(
-					162*x+21*a,
-				) + .001*math.Sin(
-					648*x,
-				)
+				// Three receding ridges. Haze preserves the colour of the horizon.
+				for i := range 3 {
+					a := float64(i)
+					x := x * (1 + .27*a)
+					ridge := .013 + .011*a + .011*math.Sin(
+						27*x+7*a,
+					) + .006*math.Sin(
+						73*x+23*a,
+					) + .003*math.Sin(
+						162*x+21*a,
+					) + .001*math.Sin(
+						648*x,
+					)
 
-				if h < ridge {
-					return s.zenith[c] + v*(.03+.09*a)*math.Exp(-50*h)
+					if h < ridge {
+						return s.zenith[c] + v*(.03+.09*a)*math.Exp(-50*h)
+					}
 				}
 			}
 		}

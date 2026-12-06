@@ -13,7 +13,7 @@
     <img src="prism.svg" alt="" width="36">
     <h1>Prism</h1><span class="subtitle">Relay light laboratory</span>
     <span id="live">Connecting</span>
-    <button id="save" disabled><svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>Save PNG</button>
+    <button id="save" title="Download the selected layer after every tile is saved." disabled><svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>Save PNG</button>
   </header>
   <main>
     <div class="workspace">
@@ -43,6 +43,12 @@
         <h2>Ray workload <small id="remaining"></small></h2>
         <div id="flow"></div>
         <div id="operations"></div>
+        <div id="intersections"></div>
+      </section>
+      <section class="parallel">
+        <h2>RGB parallelism <small id="overlap"></small></h2>
+        <div id="timing"></div>
+        <p id="timingNote" class="note">Camera sends three bands to Trace. Film waits for all three.</p>
       </section>
       <section class="distribution">
         <h2>Trace workers <small id="bands"></small></h2>
@@ -53,10 +59,32 @@
     <aside>
       <form>
         <h2><svg viewBox="0 0 24 24"><path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2"/><circle cx="15" cy="17" r="2"/></svg>Render settings</h2>
-        <label>Preset<select id="preset"><option value="custom">Custom</option><option value="preview">Preview</option><option value="lab">Scalar lab</option><option value="atomic">One by one</option><option value="cinema">Cinema</option><option value="stress">8K stress</option></select></label>
-        <label>Scene<select name="Scene"><option value="afterglow">Afterglow</option><option value="ion">Ion</option><option value="studio">Studio</option></select></label>
+        <label>Preset<select id="preset" aria-describedby="presetNote">
+          <option value="custom" data-note="Your own mix. Change one setting at a time and compare elapsed time, rays and calls.">Custom</option>
+          <option value="preview" data-note="Start here. Check the composition, then open Workers to see how the RGB bands were shared.">Preview</option>
+          <option value="lab" data-note="Follow every ray through all seven services. Compare scalar operations with calls to see how much work fits in a packet.">Scalar lab</option>
+          <option value="atomic" data-note="One arithmetic operation per Scalar call. The two counts should match, even on this tiny 4 × 2 image.">One by one</option>
+          <option value="cinema" data-note="Inspect glass and fine edges at 1080p. More samples reduce grain. Compare elapsed time with Preview.">Cinema</option>
+          <option value="stress" data-note="A 60-second CPU run at 8K. Compare tiles saved in the same time as you scale Trace. A partial frame is expected.">8K stress</option>
+        </select></label>
+        <p id="presetNote" class="note" aria-live="polite"></p>
+        <label>Scene<select name="Scene" aria-describedby="sceneNote">
+          <optgroup label="Classic">
+            <option value="afterglow" data-note="5 spheres · Watch the sunset bend through the glass. Compare Beauty and Depth.">Afterglow</option>
+            <option value="ion" data-note="6 spheres · Look for the smaller lenses reflected in the chrome centre.">Ion</option>
+            <option value="studio" data-note="3 spheres · A checkerboard reveals refraction and edge noise.">Studio</option>
+          </optgroup>
+          <optgroup label="Geometry · ×4 per step">
+            <option value="eclipse" data-note="8 spheres · A solar corona and seven satellites. Use this as the geometry baseline.">Eclipse</option>
+            <option value="aurora" data-note="32 spheres · Two arcs frame a lens. Look for the northern lights inside the glass.">Aurora</option>
+            <option value="helix" data-note="128 spheres · Two luminous strands. Check the crossings for depth and reflections.">Helix</option>
+            <option value="orrery" data-note="512 spheres · Three tilted rings pass behind a striped planet. Add samples to resolve individual beads.">Orrery</option>
+            <option value="bloom" data-note="2,048 spheres · Golden-angle spirals form a flower. Compare sphere tests with Eclipse at the same resolution.">Bloom</option>
+          </optgroup>
+        </select></label>
+        <p id="sceneNote" class="note" aria-live="polite"></p>
         <label>Glass paths<select name="Mode"><option value="split">Recursive</option><option value="sample">Monte Carlo</option></select></label>
-        <label>Resolution<select name="Width"><option value="4">4 × 2</option><option value="16">16 × 9</option><option value="64">64 × 36</option><option value="256">256 × 144</option><option value="960">960 × 540</option><option value="1280">1280 × 720</option><option value="1920">1920 × 1080</option><option value="3840">3840 × 2160</option><option value="7680">7680 × 4320</option></select></label>
+        <label>Resolution<select name="Width"><option value="4">4 × 2</option><option value="16">16 × 9</option><option value="64">64 × 36</option><option value="256">256 × 144</option><option value="512">512 × 288</option><option value="960">960 × 540</option><option value="1280">1280 × 720</option><option value="1920">1920 × 1080</option><option value="3840">3840 × 2160</option><option value="7680">7680 × 4320</option></select></label>
         <label>Tile size<input type="number" name="Size" min="1" max="96" value="96" required></label>
         <label>Samples / pixel<input type="number" name="Samples" min="1" max="1024" required value="4"></label>
         <label>Max bounces<input type="number" name="Bounces" min="1" max="24" required value="8"></label>
@@ -68,18 +96,21 @@
         <label>Time limit (s)<input type="number" name="Seconds" min="1" max="3600" value="300" required></label>
         <output id="estimate"></output>
         <div class="actions">
-          <button id="render" disabled><svg viewBox="0 0 24 24"><path fill="currentColor" d="M6 3v18l14-9z"/></svg>Render frame</button>
-          <button type="button" id="pause" hidden>Pause</button>
-          <button type="button" id="stop" hidden>Stop</button>
+          <button id="render" title="Replace the current frame in all open tabs with these settings." disabled><svg viewBox="0 0 24 24"><path fill="currentColor" d="M6 3v18l14-9z"/></svg>Render frame</button>
+          <button type="button" id="pause" title="Pause new tiles or resume them. Active tiles and the deadline keep running." hidden>Pause</button>
+          <button type="button" id="stop" title="Interrupt this frame and keep completed tiles. Start a new frame to render again." hidden>Stop</button>
         </div>
       </form>
       <section class="cluster">
         <h2><svg viewBox="0 0 24 24"><path d="M9 2h6v6H9zM2 16h6v6H2zM16 16h6v6h-6zM12 8v4m-7 4v-4h14v4"/></svg>Cluster<small id="count"></small></h2>
+        <p id="capacity" class="note"></p>
+        <div class="columns"><span>Service</span><span>Calls</span><span>Slots</span><span>Replicas</span></div>
         <div id="roles"></div>
-        <small>Completed calls · replicas</small>
+        <p class="note">Calls count saved tiles and their work. Slots show configured capacity across replicas. Dimmed services sit out this frame.</p>
       </section>
     </aside>
   </main>
+  <div id="hint" role="tooltip" hidden></div>
   <div id="error" role="alert" hidden></div>
   <dialog>
     <div class="top"><h2>Ray inspector</h2><button id="close" aria-label="Close">×</button></div>

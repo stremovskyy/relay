@@ -18,6 +18,11 @@ var (
 	Develop = relay.NewOperation[[]Plane, Tile]("film", "develop").ReadOnly()
 )
 
+// Slots is the per-replica concurrency used by both Relay and the broker.
+var Slots = map[string]int{
+	"caller": 4, "camera": 16, "trace": 4, "mirror": 8, "vector": 8, "scalar": 3, "film": 2,
+}
+
 type Settings struct {
 	Level                         Level
 	Packet, Window, Seconds       int
@@ -26,8 +31,13 @@ type Settings struct {
 }
 
 func (s Settings) Valid() bool {
-	return (s.Scene == "afterglow" || s.Scene == "ion" || s.Scene == "studio") &&
-		(s.Mode == "split" || s.Mode == "sample") &&
+	switch s.Scene {
+	case "afterglow", "ion", "studio", "eclipse", "aurora", "helix", "orrery", "bloom":
+	default:
+		return false
+	}
+
+	return (s.Mode == "split" || s.Mode == "sample") &&
 		s.Level.Valid() && s.Packet >= 1 && s.Packet <= 256 &&
 		(s.Width == 4 || s.Width >= 16 && s.Width <= 7680 && s.Width%16 == 0) &&
 		s.Size >= 1 && s.Size <= 96 && s.Count() <= 65536 &&
@@ -72,10 +82,11 @@ type Band struct {
 type Stats struct {
 	Work
 
-	Worker  string
-	Rays    int64
-	Micros  int64
-	Attempt int
+	StartedMicros, Tests int64
+	Worker               string
+	Rays                 int64
+	Micros               int64
+	Attempt              int
 }
 
 type Plane struct {

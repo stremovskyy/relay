@@ -28,7 +28,7 @@ func main() {
 
 	// Leave capacity for child dispatch for the entire band, including the
 	// gaps between packets. Rechecking halfway would replay the whole prefix.
-	const slots = 4
+	slots := prism.Slots[service.Name]
 	busy := make(chan struct{}, slots-1)
 	prism.Trace.On(service).Bind(func(call relay.Call, b prism.Band) (prism.Plane, error) {
 		start := time.Now()
@@ -85,6 +85,7 @@ func main() {
 			return prism.Plane{}, relay.Reject("render_stopped")
 		}
 
+		result.StartedMicros = start.UnixMicro()
 		result.Worker = name
 		result.Attempt = call.Attempt()
 		result.Micros = time.Since(start).Microseconds()

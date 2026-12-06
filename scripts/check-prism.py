@@ -156,7 +156,23 @@ def check():
     assert expired['Updated'] >= expired['Until']
     reset()
     assert render(10)[0] == reference
-    print('Verified caller recovery, all ray levels, scalar granularity, Stop and timeout.')
+    images = set()
+    previous = 0
+    for number, scene in enumerate(('eclipse', 'aurora', 'helix', 'orrery', 'bloom'), 11):
+        reset(Scene=scene)
+        pixels, tiles = render(number)
+        images.add(bytes(pixels))
+        saved, _ = frame(number)
+        assert saved['Slots']['trace'] == 4 and saved['Slots']['scalar'] == 3
+        tests = 0
+        for tile in tiles.values():
+            for band in tile['Bands']:
+                assert band['StartedMicros'] > 0 and band['Micros'] > 0
+                tests += band['Tests']
+        assert tests > previous
+        previous = tests
+    assert len(images) == 5
+    print('Verified recovery, all ray levels, scalar calls, Stop, timeout, five scenes and Trace timings.')
 
 
 if __name__ == '__main__':

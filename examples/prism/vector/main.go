@@ -36,7 +36,7 @@ func main() {
 	bind(prism.Apply, "apply")
 	plan := relay.Pipe[[]prism.Columns, []prism.Values]("arithmetic").Each(prism.Calculate).MustBuild()
 
-	if err := scalar.Serve(service, 8, plan); err != nil {
+	if err := scalar.Serve(service, prism.Slots[service.Name], plan); err != nil {
 		log.Fatal(err)
 	}
 }

@@ -34,7 +34,7 @@ func main() {
 		Then(prism.Develop).
 		MustBuild()
 
-	if err := exposure.Serve(service, 16, plan); err != nil {
+	if err := exposure.Serve(service, prism.Slots[service.Name], plan); err != nil {
 		log.Fatal(err)
 	}
 }

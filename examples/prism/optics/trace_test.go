@@ -221,8 +221,11 @@ func checkBand(t *testing.T, b prism.Band, baseline prism.Plane) {
 		t.Fatal(err)
 	}
 
-	if !bytes.Equal(got.Data, baseline.Data) || got.Rays != baseline.Rays || m.units != got.Rays ||
-		m.hits != got.Reflections || m.packets != got.Packets || m.hits == 0 {
+	if !bytes.Equal(got.Data, baseline.Data) || got.Rays != baseline.Rays || got.Tests != baseline.Tests {
+		t.Fatalf("%s: %s band %d disagrees with the local render", b.Scene, b.Level, b.Channel)
+	}
+
+	if m.units != got.Rays || m.hits != got.Reflections || m.packets != got.Packets || m.hits == 0 {
 		t.Fatalf(
 			"%s %d %s %d: %d rays, %d normalized, %d reflected",
 			b.Mode,
@@ -265,5 +268,42 @@ func TestCancelBetweenPackets(t *testing.T) {
 
 	if !errors.Is(err, context.Canceled) || m.packets != 1 {
 		t.Fatalf("cancel returned %v after %d packets", err, m.packets)
+	}
+}
+
+func TestGallery(t *testing.T) {
+	var previous int64
+
+	for i, name := range []string{"eclipse", "aurora", "helix", "orrery", "bloom"} {
+		p := testPatch()
+		p.Scene, p.Width, p.Size, p.Samples, p.Bounces = name, 16, 16, 1, 3
+
+		if !p.Valid() {
+			t.Fatalf("unknown scene %s", name)
+		}
+
+		if got, want := len(stage(name).objects), 8<<(2*i); got != want {
+			t.Fatalf("%s has %d spheres, want %d", name, got, want)
+		}
+
+		var tests int64
+
+		for channel := range 3 {
+			b := prism.Band{Patch: p, Channel: channel}
+			local, err := Trace(t.Context(), b, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			tests += local.Tests
+			b.Level = prism.Scalar
+			checkBand(t, b, local)
+		}
+
+		if tests <= previous {
+			t.Fatalf("%s took %d tests after %d", name, tests, previous)
+		}
+
+		previous = tests
 	}
 }

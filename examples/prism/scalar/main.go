@@ -24,7 +24,7 @@ func main() {
 		return result, err
 	})
 
-	if err := worker.ServeWith(service, 3, 5*time.Millisecond); err != nil {
+	if err := worker.ServeWith(service, prism.Slots[service.Name], 5*time.Millisecond); err != nil {
 		log.Fatal(err)
 	}
 }

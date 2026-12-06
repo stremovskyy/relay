@@ -17,6 +17,56 @@ Ctrl+C removes the private stack, journals and signing keys. Save a PNG
 before stopping. Large renders keep tile data in several journals and can
 use substantial disk space.
 
+## What to try first
+
+Choose a preset, then click **Render frame**. Presets keep the selected
+scene and glass mode. The notes under both menus describe what to look
+for. Hover or tap **?** for the effect of a control or metric. With the
+keyboard, focus a help button, press Enter to open it and Escape to close.
+
+| Preset | Experiment | What to compare |
+| --- | --- | --- |
+| Preview | Render a 960 × 540 frame, then select Workers. | Which replicas finished each RGB band? |
+| Scalar lab | Render a 16 × 9 frame through all seven groups. | How many arithmetic operations shared each Scalar call? |
+| One by one | Use 4 × 2 pixels and packets of one. | Scalar calls and scalar operations should match. |
+| Cinema | Look at the edges of the glass and the rings at 1080p. | Do the extra samples justify the longer frame time? |
+| 8K stress | Run the same scene for 60 seconds with different Trace counts. | How many tiles were saved before the deadline? |
+
+## Compare geometry
+
+Choose **Bands**, keep the resolution, samples, glass paths and bounce limit
+fixed, and advance through the five [geometry scenes](optics/gallery.go).
+Each step has four times as many spheres. Trace counts actual ray–sphere
+intersection tests, including shadow tests. Reflections, occlusion and
+early exits also affect the total, so elapsed time can vary.
+
+| Scene | Spheres | What to look for |
+| --- | ---: | --- |
+| Eclipse | 8 | The solar corona mirrored by seven satellites. |
+| Aurora | 32 | Polar lights refracted through a lens between two arcs. |
+| Helix | 128 | Two coloured strands crossing at different depths. |
+| Orrery | 512 | Three rings passing in front of and behind a striped planet. |
+| Bloom | 2,048 | Eleven curled petals formed by golden-angle spirals. |
+
+## Read the cluster
+
+**Replicas** are running containers. **Slots** are their combined configured
+concurrency. **Calls** count completed work in the displayed tiles. A high
+call count can come from one busy replica. Dimmed groups are outside the
+current frame's path.
+
+Camera starts three independent Trace bands per tile. Film joins them.
+**RGB parallelism** puts the successful handlers of the last displayed
+tile on a shared timeline using the Docker host clock. Bars that overlap
+include time spent waiting for children. The peak describes this tile
+only. The **Trace workers** bar below it covers all displayed tiles.
+
+The active tile window sets a second limit. For example, four active tiles
+can offer twelve bands. Three Trace replicas have twelve slots, but reserve
+one each for dispatch in remote math modes, leaving room for nine bands.
+Vector stages run in order within each packet. Independent axes in a
+scalar batch and packets from different bands can run concurrently.
+
 ## Choose how far each ray travels
 
 Select **Scalar lab** and click **Render frame**. This tiny 16 × 9 image
@@ -134,4 +184,5 @@ Reloading the page reads completed tiles in commit order.
 Run `make check-prism` to compare the image and diagnostic bytes across
 tile sizes and all four levels, recover after losing a caller, inspect a
 reflection and verify single-operation calls, progress, Stop and timeout.
+The same check renders all five geometry scenes and checks timing metadata.
 Run `go -C examples/prism test -race ./...` for the local optics tests.

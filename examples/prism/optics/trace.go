@@ -20,6 +20,7 @@ type path struct {
 	sample         bool
 	seed           uint32
 	rays, depth    int
+	tests          int64
 }
 
 func (p *path) random() float64 {
@@ -60,6 +61,7 @@ func Trace(ctx context.Context, b prism.Band, run Transform) (prism.Plane, error
 			}
 		}
 
+		result.Tests += p.tests
 		result.Rays += int64(p.rays)
 		value := min(65535., sum*4096/float64(b.Samples)+.5)
 		binary.LittleEndian.PutUint16(result.Data[4*i:], uint16(value))
@@ -147,6 +149,8 @@ func (p *path) cast(o, d vec, depth int, weight float64) float64 {
 
 	var hit *sphere
 
+	p.tests += int64(len(p.objects))
+
 	for i, b := range p.objects {
 		if t := b.hit(o, d); t < dist {
 			dist = t
@@ -201,6 +205,15 @@ func (p *path) cast(o, d vec, depth int, weight float64) float64 {
 	reflected := p.reflection(d, n, depth)
 
 	switch hit.kind {
+	case obsidian, planet, jade, ice, rose, amber:
+		shimmer := .23
+
+		if hit.kind == obsidian || hit.kind == planet {
+			shimmer = .035
+		}
+
+		return p.surface(hit.kind, n, d, c) + shimmer*p.cast(pos, reflected, depth+1, weight*shimmer)
+
 	case matte:
 		return colour{.81, .025, .046}[c]*p.illumination(pos, n) + .035*p.cast(pos, reflected, depth+1, weight*.035)
 
@@ -259,6 +272,8 @@ func (p *path) illumination(pos, n vec) float64 {
 		v := n.dot(d)
 
 		for _, b := range p.objects {
+			p.tests++
+
 			if b.hit(pos, d) < dist {
 				v = 0
 				break
