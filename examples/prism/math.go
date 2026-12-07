@@ -28,6 +28,7 @@ type XYZ [3]float64
 // A packet contains either unit vectors or reflections. The inspector keeps
 // one derivation and the renderer consumes every output lane.
 type Packet struct {
+	Frame                             int64
 	VectorCalls, ScalarCalls, Scalars int64
 	Level                             Level
 	Unit                              bool
@@ -67,8 +68,9 @@ type Number struct {
 // Columns carries the same primitive across independent lanes. With one
 // lane every scalar task performs exactly one arithmetic operation.
 type Columns struct {
-	Op   string
-	A, B []float64
+	Frame int64
+	Op    string
+	A, B  []float64
 }
 type Values struct {
 	Data   []float64

@@ -6,6 +6,7 @@ import (
 
 	"github.com/stremovskyy/relay"
 	"github.com/stremovskyy/relay/examples/prism"
+	"github.com/stremovskyy/relay/examples/prism/control"
 	"github.com/stremovskyy/relay/examples/prism/nested"
 )
 
@@ -16,15 +17,20 @@ func main() {
 	}
 
 	service := relay.NewService("camera")
+	activity := control.Track(service.Name, name)
+	defer activity.Close()
+
 	var exposure nested.Child[[]prism.Band, prism.Tile]
 	prism.Expose.On(service).Bind(func(call relay.Call, patch prism.Patch) (prism.Tile, error) {
+		defer activity.Begin(patch.Frame, call.RunID(), "expose", 1)()
+
 		bands := make([]prism.Band, 3)
 
 		for c := range bands {
 			bands[c] = prism.Band{Patch: patch, Channel: c}
 		}
 
-		tile, id, err := exposure.Run(call, "exposure", bands)
+		tile, id, err := exposure.Run(call, patch.Frame, "exposure", bands)
 		tile.Camera, tile.Exposure = name, id
 
 		return tile, err
@@ -34,7 +40,7 @@ func main() {
 		Then(prism.Develop).
 		MustBuild()
 
-	if err := exposure.Serve(service, prism.Slots[service.Name], plan); err != nil {
+	if err := exposure.Serve(service, activity, plan); err != nil {
 		log.Fatal(err)
 	}
 }

@@ -26,8 +26,23 @@ func serve() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	name, err := os.Hostname()
+	if err != nil {
+		return err
+	}
+
 	service := relay.NewService("caller")
-	save := relay.NewOperation[prism.Tile, int](service, "save").BindAtomic(commit)
+	activity := control.Track(service.Name, name)
+	defer activity.Close()
+
+	save := relay.NewOperation[prism.Tile, int](
+		service,
+		"save",
+	).BindAtomic(func(tx relay.Transaction, t prism.Tile) (int, error) {
+		defer activity.Begin(t.Frame, tx.Call.RunID(), "save", 1)()
+
+		return commit(tx, t)
+	})
 	render := relay.Pipe[prism.Patch, int]("render-tile").
 		Then(prism.Expose).
 		Then(save).
@@ -56,7 +71,15 @@ func serve() error {
 	broker := control.Open()
 	defer broker.Close()
 
-	c := controller{broker: broker, db: db, node: node, tiles: tiles.ForTenant("demo"), rays: rays.ForTenant("demo")}
+	c := controller{
+		queues:   &control.Queues{},
+		activity: activity,
+		broker:   broker,
+		db:       db,
+		node:     node,
+		tiles:    tiles.ForTenant("demo"),
+		rays:     rays.ForTenant("demo"),
+	}
 	initial := prism.Settings{
 		Scene: "afterglow", Mode: "split", Level: prism.Bands, Packet: 128, Window: 10, Seconds: 300,
 		Width: 960, Size: 96, Samples: 4, Bounces: 8,

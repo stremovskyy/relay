@@ -8,6 +8,7 @@ import (
 	"github.com/stremovskyy/relay"
 	"github.com/stremovskyy/relay/examples/prism"
 	"github.com/stremovskyy/relay/examples/prism/algebra"
+	"github.com/stremovskyy/relay/examples/prism/control"
 	"github.com/stremovskyy/relay/examples/prism/nested"
 )
 
@@ -18,14 +19,23 @@ func main() {
 	}
 
 	service := relay.NewService("vector")
+	activity := control.Track(service.Name, name)
+	defer activity.Close()
+
 	var scalar nested.Child[[]prism.Columns, []prism.Values]
 	bind := func(op relay.Operation[prism.Packet, prism.Packet], stage string) {
 		op.On(service).Bind(func(call relay.Call, p prism.Packet) (prism.Packet, error) {
+			defer activity.Begin(p.Frame, call.RunID(), stage, 1)()
+
 			batch := 0
 			err := algebra.Step(&p, stage, name, func(input []prism.Columns) ([]prism.Values, string, error) {
 				batch++
 
-				return scalar.Run(call, "batch-"+strconv.Itoa(batch), input)
+				for i := range input {
+					input[i].Frame = p.Frame
+				}
+
+				return scalar.Run(call, p.Frame, "batch-"+strconv.Itoa(batch), input)
 			})
 
 			return p, err
@@ -36,7 +46,7 @@ func main() {
 	bind(prism.Apply, "apply")
 	plan := relay.Pipe[[]prism.Columns, []prism.Values]("arithmetic").Each(prism.Calculate).MustBuild()
 
-	if err := scalar.Serve(service, prism.Slots[service.Name], plan); err != nil {
+	if err := scalar.Serve(service, activity, plan); err != nil {
 		log.Fatal(err)
 	}
 }

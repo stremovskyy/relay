@@ -82,6 +82,17 @@ def reset(level='bands', **options):
     request('reset', {**settings, **options}, 204)
 
 
+def activity(number, ready):
+    end = time.monotonic() + 12
+    while time.monotonic() < end:
+        f = request(f'frame?live=1&frame={number}')
+        assert f['Frame'] == number
+        if f['Live'] and ready(f):
+            return f
+        time.sleep(.1)
+    raise RuntimeError(f'no activity for frame {number}')
+
+
 def check():
     first, tiles = render(1)
     assert len({b['Worker'] for t in tiles.values() for b in t['Bands']}) > 1
@@ -104,6 +115,7 @@ def check():
     assert all(recovered[i] == tile for i, tile in saved.items())
 
     request('scale', {'role': 'trace', 'count': 3})
+    request('scale', {'role': 'scalar', 'count': 2})
     reset()
     reference, _ = render(3)
     for number, level in enumerate(('mirror', 'vector', 'scalar'), 4):
@@ -116,6 +128,23 @@ def check():
                 assert b['VectorCalls'] == (0 if level == 'mirror' else 3*b['Packets'])
                 count = 9*b['Units'] + 12*b['Reflections']
                 assert b['Scalars'] == (count if level == 'scalar' else 0)
+
+    roles = request('cluster')
+    live = activity(6, lambda f: {r['Role'] for r in f['Live'].values()} == set(roles)
+                    and all(r['Active'] == 0 for r in f['Live'].values()))['Live']
+    for worker, data in live.items():
+        assert worker in roles[data['Role']]
+        assert not data.get('Waiting') and not data.get('Runs')
+        assert 0 <= data['WaitMicros'] <= data['BusyMicros']
+        if data['Role'] in ('camera', 'mirror', 'vector'):
+            assert data['Waits'] > 0 and data['WaitMicros'] > 0
+        history = base64.b64decode(data['History'], validate=True)
+        assert len(history) == 100 and 0 < max(history) <= data['Peak'] <= data['Calls']
+    scalars = [v for v in live.values() if v['Role'] == 'scalar']
+    assert len(scalars) == 2 and all(v['Number']['Op'] in v['Items'] for v in scalars)
+    assert set().union(*(v['Items'] for v in scalars)) == {'+', '-', '*', '/', 'sqrt'}
+    assert sum(sum(v['Items'].values()) for v in scalars) >= sum(
+        b['Scalars'] for t in tiles.values() for b in t['Bands'])
 
     pixel = dict(Frame=6, X=8, Y=4)
     probe = None
@@ -146,7 +175,18 @@ def check():
             assert b['ScalarCalls'] == b['Scalars'] > 0 and b['Units'] == b['Rays']
 
     reset('scalar', Packet=1, Window=1, Samples=4)
-    frame(8, lambda f: f['PendingPackets'] > 0)
+    early = activity(8, lambda f: f['PendingPackets'] > 0 and any(
+        r['Role'] == 'scalar' and r.get('Number') for r in f['Live'].values()))
+    assert early['Finished'] == 0 and any(r['Active'] for r in early['Live'].values())
+    def linked(f):
+        live = f['Live'].values()
+        children = {run for row in live if row['Role'] == 'trace' for run in row.get('Runs', {})}
+        return f['Queues'] and 'scalar' in f['Queues'] and any(
+            key.split('/')[0] in children for row in live if row['Role'] == 'camera'
+            for key in row.get('Waiting', {}))
+
+    linked_frame = activity(8, linked)
+    assert linked_frame['Queues']['scalar']['Pending'] >= 0
     request('stop', {'Frame': 8}, 204)
     stopped, _ = frame(8, lambda f: f['Stopped'])
     reset('mirror', Packet=1, Window=1, Samples=8, Seconds=1)
@@ -156,6 +196,8 @@ def check():
     assert expired['Updated'] >= expired['Until']
     reset()
     assert render(10)[0] == reference
+    clean = activity(10, lambda f: any(v['Role'] == 'film' for v in f['Live'].values()))
+    assert all(v['Role'] in ('caller', 'camera', 'trace', 'film') for v in clean['Live'].values())
     images = set()
     previous = 0
     for number, scene in enumerate(('eclipse', 'aurora', 'helix', 'orrery', 'bloom'), 11):

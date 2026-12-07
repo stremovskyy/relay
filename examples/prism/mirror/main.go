@@ -7,6 +7,7 @@ import (
 	"github.com/stremovskyy/relay"
 	"github.com/stremovskyy/relay/examples/prism"
 	"github.com/stremovskyy/relay/examples/prism/algebra"
+	"github.com/stremovskyy/relay/examples/prism/control"
 	"github.com/stremovskyy/relay/examples/prism/nested"
 )
 
@@ -17,11 +18,22 @@ func main() {
 	}
 
 	service := relay.NewService("mirror")
+	activity := control.Track(service.Name, name)
+	defer activity.Close()
+
 	var vectors nested.Child[prism.Packet, prism.Packet]
 	prism.Transform.On(service).Bind(func(call relay.Call, r prism.Packet) (prism.Packet, error) {
 		if !r.Valid() {
 			return r, relay.Reject("invalid_packet")
 		}
+
+		op := "reflect"
+
+		if r.Unit {
+			op = "normalize"
+		}
+
+		defer activity.Begin(r.Frame, call.RunID(), op, 1)()
 
 		if r.Level == prism.Mirror {
 			algebra.Local(&r)
@@ -30,7 +42,7 @@ func main() {
 			return r, nil
 		}
 
-		result, id, err := vectors.Run(call, "vectors", r)
+		result, id, err := vectors.Run(call, r.Frame, "vectors", r)
 		result.Mirror, result.VectorRun = name, id
 
 		return result, err
@@ -42,7 +54,7 @@ func main() {
 		Then(prism.Apply).
 		MustBuild()
 
-	if err := vectors.Serve(service, prism.Slots[service.Name], plan); err != nil {
+	if err := vectors.Serve(service, activity, plan); err != nil {
 		log.Fatal(err)
 	}
 }

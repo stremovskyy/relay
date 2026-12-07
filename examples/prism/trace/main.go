@@ -24,6 +24,9 @@ func main() {
 	defer broker.Close()
 
 	service := relay.NewService("trace")
+	activity := control.Track(service.Name, name)
+	defer activity.Close()
+
 	var mirror nested.Child[prism.Packet, prism.Packet]
 
 	// Leave capacity for child dispatch for the entire band, including the
@@ -31,6 +34,12 @@ func main() {
 	slots := prism.Slots[service.Name]
 	busy := make(chan struct{}, slots-1)
 	prism.Trace.On(service).Bind(func(call relay.Call, b prism.Band) (prism.Plane, error) {
+		if b.Channel < 0 || b.Channel > 2 {
+			return prism.Plane{}, relay.Reject("invalid_band")
+		}
+
+		defer activity.Begin(b.Frame, call.RunID(), []string{"red", "green", "blue"}[b.Channel], 1)()
+
 		start := time.Now()
 
 		if b.Level != prism.Bands {
@@ -70,8 +79,9 @@ func main() {
 		nextReport := start.Add(500 * time.Millisecond)
 		result, err := optics.Trace(ctx, b, func(p prism.Packet) (prism.Packet, string, error) {
 			seq++
+			p.Frame = b.Frame
 
-			result, id, err := mirror.RunContext(ctx, call, "packet-"+strconv.Itoa(seq), p)
+			result, id, err := mirror.RunContext(ctx, call, b.Frame, "packet-"+strconv.Itoa(seq), p)
 
 			if !b.Probe && err == nil && time.Now().After(nextReport) {
 				broker.Report(ctx, b.Frame, b.Index, b.Channel, seq)
@@ -94,7 +104,7 @@ func main() {
 	})
 	plan := relay.Pipe[prism.Packet, prism.Packet]("ray-math").Then(prism.Transform).MustBuild()
 
-	if err := mirror.Serve(service, slots, plan); err != nil {
+	if err := mirror.Serve(service, activity, plan); err != nil {
 		log.Fatal(err)
 	}
 }

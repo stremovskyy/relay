@@ -48,6 +48,51 @@ early exits also affect the total, so elapsed time can vary.
 | Orrery | 512 | Three rings passing in front of and behind a striped planet. |
 | Bloom | 2,048 | Eleven curled petals formed by golden-angle spirals. |
 
+## Find what is holding up a frame
+
+Start **Scalar lab**. Under **Live activity**, click **Freeze** while the
+image is still rendering. The frame keeps running. Use **All groups** to
+focus on one service, then select a replica for its operation counts.
+For Scalar you can compare the five operators and see one sampled result.
+Switch between the last five and twenty seconds without restarting.
+
+**Wait map** shows who is waiting. Follow **Waiting replicas** from the
+parent on the left to the worker on the right. The match uses the child
+Run ID. Several workers can share that ID during fan-out. A child may
+finish between samples, sit in a queue or be committing a result. In
+those cases the panel can name the plan but may have no sampled handler.
+Submitting a tile is asynchronous. Caller waits explicitly for pixel
+probes. Camera waits for the RGB workflow including Film.
+
+| Reading | Interpretation |
+| --- | --- |
+| Active / Peak / Starts | Latest open calls, maximum overlap and total starts on one replica. Counts include retries, rechecks and probes. Each bar records peak overlap within 200 ms relative to configured slots. |
+| Waiting | Calls currently inside a child run’s `Wait`. A parent released for a recheck has no active wait. |
+| Wait % | Fraction of cumulative handler time spent inside child waits. Concurrent waits add together, so their sum can exceed frame time. |
+| Local % | Handler time outside child waits divided by elapsed time and configured slots across observed replicas. Includes I/O. Changing replica counts mid-frame makes this estimate less precise. |
+| Queued / Oldest | Pending broker deliveries and age of the oldest pending message for that service, including replies across the whole demo. The journal has its own scheduling delays. A dash means no sample or no pending message. |
+
+**Which group should I scale?** Follow high wait percentages downstream.
+For example, if Camera waits on Trace and Trace spends most slot time
+locally, try one more Trace replica. If Trace mostly waits on Mirror,
+continue down the chain. Hold the scene, resolution and active tile
+window constant. Change only one group and compare repeated runs.
+
+The panel suggests a test after one second when local occupancy reaches
+75% with less than 25% of handler time in child waits. It also flags
+pending broker deliveries aged at least 500 ms. These are demo heuristics.
+Low occupancy with long waits can warrant checking delivery, SQL and
+journal work before adding replicas. The suggestion never changes the
+cluster automatically.
+
+Each replica publishes a bounded [activity snapshot](control/activity.go)
+to Redis at most five times per second while busy. Snapshots use the
+shared Docker host clock and expire after 15 minutes without an update
+to the frame. Broker observations refresh about once per second while
+the dashboard is open. **Left** marks a departed container and **Stale**
+marks an active report older than two seconds. Samples are approximate.
+The saved tile counters below exclude probes and repeated attempts.
+
 ## Read the cluster
 
 **Replicas** are running containers. **Slots** are their combined configured

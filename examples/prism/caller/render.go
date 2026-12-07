@@ -15,11 +15,13 @@ import (
 )
 
 type controller struct {
-	broker control.Broker
-	db     *sql.DB
-	node   *relay.Node
-	tiles  relay.WorkflowClient[prism.Patch, int]
-	rays   relay.WorkflowClient[prism.Patch, prism.Tile]
+	queues   *control.Queues
+	activity *control.Activity
+	broker   control.Broker
+	db       *sql.DB
+	node     *relay.Node
+	tiles    relay.WorkflowClient[prism.Patch, int]
+	rays     relay.WorkflowClient[prism.Patch, prism.Tile]
 }
 
 type frame struct {
@@ -166,6 +168,8 @@ func (c controller) schedule(ctx context.Context) {
 }
 
 func (c controller) issue(ctx context.Context, f frame) error {
+	defer c.activity.Begin(f.Frame, "", "submit", 1)()
+
 	patch := prism.Patch{Settings: f.Settings, Frame: f.Frame, Until: f.Until, Index: f.Issued}
 	key := fmt.Sprintf("frame-%d-tile-%d", f.Frame, f.Issued)
 	_, err := c.tiles.WithKey(key).WithInput(patch).SubmitAtomic(ctx, func(tx relay.Transaction) error {

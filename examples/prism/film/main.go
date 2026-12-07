@@ -8,6 +8,7 @@ import (
 	"github.com/stremovskyy/relay"
 	"github.com/stremovskyy/relay/examples/infra/worker"
 	"github.com/stremovskyy/relay/examples/prism"
+	"github.com/stremovskyy/relay/examples/prism/control"
 	"github.com/stremovskyy/relay/examples/prism/optics"
 )
 
@@ -18,7 +19,14 @@ func main() {
 	}
 
 	service := relay.NewService("film")
-	prism.Develop.On(service).Bind(func(_ relay.Call, planes []prism.Plane) (prism.Tile, error) {
+	activity := control.Track(service.Name, name)
+	defer activity.Close()
+
+	prism.Develop.On(service).Bind(func(call relay.Call, planes []prism.Plane) (prism.Tile, error) {
+		if len(planes) > 0 {
+			defer activity.Begin(planes[0].Frame, call.RunID(), "develop", 1)()
+		}
+
 		result, err := optics.Develop(planes)
 		result.Film = name
 

@@ -5,7 +5,7 @@ import cluster
 def gateway(port):
     return cluster.gateway(port, 'prism',
                            ('caller', 'camera', 'trace', 'film', 'mirror', 'vector', 'scalar'),
-                           ('app.js', 'style.css', 'prism.svg'),
+                           ('app.js', 'activity.js', 'style.css', 'prism.svg'),
                            ('run', 'pause', 'reset', 'probe', 'stop'))
 
 

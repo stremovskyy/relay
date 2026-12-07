@@ -12,6 +12,7 @@ import (
 
 	"github.com/stremovskyy/relay"
 	"github.com/stremovskyy/relay/examples/prism"
+	"github.com/stremovskyy/relay/examples/prism/control"
 )
 
 func (c controller) routes() http.Handler {
@@ -29,10 +30,20 @@ func (c controller) routes() http.Handler {
 			err = c.page(r.Context(), &f, after)
 		}
 
+		var live map[string]json.RawMessage
+		var queues map[string]control.Queue
+
+		if err == nil && r.URL.Query().Get("live") == "1" {
+			live = c.broker.Activity(r.Context(), f.Frame)
+			queues = c.queues.Read(c.broker)
+		}
+
 		respond(w, struct {
 			frame
-			Slots map[string]int
-		}{f, prism.Slots}, err)
+			Slots  map[string]int
+			Live   map[string]json.RawMessage
+			Queues map[string]control.Queue
+		}{f, prism.Slots, live, queues}, err)
 	})
 	mux.HandleFunc("POST /api/{action}", func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
@@ -93,6 +104,8 @@ func (c controller) routes() http.Handler {
 			patch := prism.Patch{Settings: f.Settings, Frame: f.Frame, Probe: true, X: q.X, Y: q.Y}
 			patch.Samples, patch.Packet, patch.Level = 1, 1, prism.Scalar
 			key := fmt.Sprintf("pixel-%d-%d-%d", f.Frame, q.X, q.Y)
+			defer c.activity.Begin(f.Frame, "", "probe", 1)()
+
 			run, e := c.rays.WithKey(key).WithInput(patch).Submit(ctx)
 			if e != nil {
 				respond(w, nil, e)
@@ -102,6 +115,8 @@ func (c controller) routes() http.Handler {
 
 			wait, cancel := context.WithTimeout(ctx, 5*time.Second)
 			defer cancel()
+
+			defer c.activity.Wait(f.Frame, run.ID)()
 
 			tile, e := run.Wait(wait)
 

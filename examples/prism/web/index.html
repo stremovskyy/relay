@@ -39,6 +39,35 @@
         <div><small>Rays traced</small><strong id="rays">—</strong></div>
         <div><small>Elapsed</small><strong id="time">—</strong></div>
       </section>
+      <section class="activity" aria-label="Live activity by service and replica">
+        <div class="chartTitle">
+          <h2>Live activity <small id="activityState">Connecting</small></h2>
+          <select id="group" aria-label="Service group"><option value="">All groups</option></select>
+          <select id="windowSize" aria-label="History window"><option value="100">20 s</option><option value="25">5 s</option></select>
+          <button id="freeze" type="button" title="Freeze the chart while the render continues">Freeze</button>
+        </div>
+        <div class="chartLabels"><span>Service</span><span>Replica</span><span><span id="scaleStart">−20s</span><span id="scaleEnd">Now</span></span><span>Active</span><span>Peak</span><span>Starts</span><span>Latest</span></div>
+        <div id="replicas"></div>
+        <p class="note">Each bar shows peak overlap in 200 ms. Starts include retries and probes. Select a group or replica for its operations.</p>
+        <div class="opDetail"><div class="opHead"><strong id="scope">All scalar replicas</strong><button id="clearScope" hidden>All replicas</button></div>
+          <div id="breakdown"></div><code id="example"></code>
+        </div>
+        <div class="waitMap">
+          <h2>Wait map <small id="waitState"></small></h2>
+          <p id="suggestion"></p>
+          <div class="waitScroll">
+            <table aria-label="Waits and queue depth by service">
+              <thead><tr><th>Service</th><th>Child plan</th><th>Waiting</th><th>Wait %</th><th>Local %</th><th>Queued</th><th>Oldest</th></tr></thead>
+              <tbody id="waitRows"></tbody>
+            </table>
+          </div>
+          <p class="note">Wait is the share of handler time spent on child runs. Local is slot time outside child waits. Queued and Oldest refer to broker deliveries.</p>
+          <details id="paths" open>
+            <summary id="pathTitle">Waiting replicas</summary>
+            <div id="edges"></div>
+          </details>
+        </div>
+      </section>
       <section class="work">
         <h2>Ray workload <small id="remaining"></small></h2>
         <div id="flow"></div>

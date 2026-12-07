@@ -168,3 +168,69 @@ h2 small {order:1}
   .stats strong {font-size:15px}
 
 }
+
+.activity {padding:20px 0;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}
+.chartTitle,.opHead,#breakdown {display:flex;align-items:center;gap:8px}
+.chartTitle {margin-bottom:15px;flex-wrap:wrap}
+.chartTitle h2 {margin-right:auto}
+.chartTitle button:not(.help),.chartTitle select,.opHead button {width:auto;height:28px;padding:0 9px;font-size:12px}
+#activityState {padding-left:7px}
+#activityState.working {color:#65e3ba}
+.chartLabels,.replica {display:grid;grid-template-columns:76px 74px minmax(64px,1fr) 48px 42px 77px 80px;gap:8px;align-items:center;padding:0 9px}
+.chartLabels {color:var(--muted);font-size:12px;margin-bottom:7px}
+.chartLabels>span:nth-child(3) {display:flex;justify-content:space-between}
+.replica {width:100%;height:32px;background:none;border:none;border-radius:5px;font-size:13px;text-align:left;font-weight:400;margin:1px 0}
+.replica:enabled:hover {background:#1c1b29}
+.replica[aria-pressed=true] {background:#252039;outline:1px solid #554578}
+.chartLabels>span:nth-child(n+4),.replica span {text-align:right}
+.replica .roleLabel,.opHead strong {text-transform:capitalize;text-align:left}
+.replica .roleLabel {display:flex;gap:7px;align-items:center}
+.replica .roleLabel:before {content:"";width:7px;height:7px;border-radius:50%;background:var(--shade)}
+.working .roleLabel:before {box-shadow:0 0 9px var(--shade)}
+.replica code,.replica .last {color:#bbb8d1;font-size:12px}
+.replica .busy {color:var(--muted)}
+.replica.working .busy {color:#6ce2b5;font-weight:600}
+.replica.quiet {color:var(--muted)}
+.replica svg {height:24px;width:100%;stroke:none;fill:var(--shade);background:repeating-linear-gradient(to right,#262535 0 1px,transparent 1px 25%),#161620;border-bottom:1px solid #2d2d3c}
+.opDetail {padding:12px 14px;background:#161621;border:1px solid var(--line);border-radius:9px}
+.opHead {justify-content:space-between}
+.opHead strong {font-size:14px;letter-spacing:0;margin:0;font-family:inherit}
+#breakdown {flex-wrap:wrap;gap:6px 18px;font-size:14px}
+#breakdown:not(:empty) {margin:10px 0 5px}
+#breakdown b {font-size:15px;color:var(--accent);font-weight:500}
+#example {display:block;color:#c3bfd7;overflow-wrap:anywhere}
+@media (max-width:700px) {
+  .replica,.chartLabels {grid-template-columns:68px 63px 1fr 41px 34px 56px;padding:0;gap:4px;font-size:12px}
+  .replica .roleLabel {gap:4px}
+  .replica span:last-child,.chartLabels>span:last-child {display:none}
+  .replica .starts {overflow-wrap:anywhere}
+  .chartLabels {font-size:11px}
+}
+@media (max-width:480px) {
+  .replica,.chartLabels {grid-template-columns:62px minmax(55px,1fr) 34px 30px 61px}
+  .replica {height:44px;grid-template-rows:1fr 1fr}
+  .replica code {font-size:11px;grid-column:1;grid-row:2;line-height:1}
+  .replica :nth-child(n+3) {grid-row:1 / span 2}
+  .chartLabels>span:nth-child(2) {display:none}
+  .chartTitle h2 {width:100%}
+  .opHead {flex-wrap:wrap}
+}
+.waitMap {margin-top:21px}
+#suggestion {padding-left:10px;border-left:2px solid #b69aff;color:#d8d0ed;line-height:1.5;font-size:14px}
+.waitScroll {overflow-x:auto}
+.waitMap table {border-collapse:collapse;width:100%;white-space:nowrap;font-size:13px}
+.waitMap :is(th,td) {padding:7px 6px;border-bottom:1px solid var(--line);text-align:right}
+.waitMap :is(th,td):nth-child(-n+2) {text-align:left}
+.waitMap th {font-weight:500;color:var(--muted)}
+.waitMap tr.blocked td:nth-child(3),.waitMap tr.blocked td:nth-child(4) {color:#ffc187}
+#paths summary {color:#d1c0f9;font-size:14px}
+#edges {margin-top:10px;max-height:200px;overflow:auto;color:var(--muted);font-size:13px}
+#edges div {display:grid;grid-template-columns:130px 1fr 80px 82px;gap:6px;padding:5px 0}
+#edges span:nth-child(2) {color:#69ddc7}
+#edges .unmatched span:nth-child(2) {color:var(--muted)}
+#edges span:last-child {text-align:right}
+@media(max-width:660px){
+ #edges div {grid-template-columns:1fr auto}
+ #edges span:nth-child(2) {grid-row:2;grid-column:1}
+ #edges span:nth-child(3) {grid-row:1;grid-column:2;text-align:right}
+}

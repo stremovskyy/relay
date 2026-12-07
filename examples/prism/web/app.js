@@ -1,3 +1,5 @@
+import { activity } from './activity.js';
+let instances;
 const $ = (selector) => document.querySelector(selector);
 const form = $('form'),
   canvas = $('canvas'),
@@ -161,6 +163,10 @@ const metrics = {
   time: 'Time from admission to the last saved tile or Stop, including queueing, child workflows and pauses.',
   remaining:
     'A sphere test checks whether one ray hits one sphere. More tests mean more geometry work on Trace, even if the ray count stays similar. Packet samples come from unfinished tiles. In flight counts tiles issued but not yet saved. The countdown includes pauses.',
+  waitState:
+    'Waiting counts current run.Wait calls. The table covers the frame, including retries and probes. Local includes submission and I/O. Its denominator is elapsed time × observed replicas × slots. Broker queues include replies across the demo. Only matching Run IDs identify workers. Freeze to inspect individual waits.',
+  activityState:
+    'Active shows the latest handler count. Peak is the most simultaneous handlers on that replica so far. Bar height is relative to its slots. Starts include rechecks and pixel probes. Scalar totals count individual arithmetic lanes. Freeze holds only this chart.',
   overlap:
     'Peak overlap of successful Trace handlers for the last tile shown. Durations include child waits. These bars measure elapsed time, not CPU usage.',
   bands:
@@ -446,10 +452,11 @@ function distribution() {
 async function refresh() {
   let delay = 900;
   try {
-    const f = await api('frame?frame=' + (frame?.Frame || 0) + '&after=' + cursor);
+    const f = await api('frame?live=1&frame=' + (frame?.Frame || 0) + '&after=' + cursor);
     const changed = f.Frame !== frame?.Frame;
     frame = f;
     if (changed) begin(f);
+    activity(f, instances);
     for (const t of f.Tiles || []) {
       if (t.Ordinal !== cursor + 1 || t.Frame !== f.Frame) throw new Error('Frame changed');
       const cols = Math.ceil(t.Width / t.Size);
@@ -505,7 +512,7 @@ async function refresh() {
     $('#stop').hidden = $('#pause').hidden = f.Stopped || f.Finished === f.Total;
     $('#pause').textContent = f.Paused ? 'Resume' : 'Pause';
     if (f.Problem) warn(f.Problem);
-    if (!done && !f.Paused && !f.Stopped) delay = 200;
+    if ((!done && !f.Stopped && (!f.Paused || f.Issued !== f.Finished)) || $('dialog').open) delay = 200;
     if (cursor < f.Finished) delay = 0;
   } catch (err) {
     $('#state').textContent = 'Reconnecting';
@@ -600,6 +607,8 @@ for (const [role, level] of Object.entries(tree)) {
 }
 
 function showCluster(nodes) {
+  instances = nodes;
+  activity(frame, instances);
   let count = 0;
   for (const [role, ids] of Object.entries(nodes)) {
     const row = $('#' + role),
