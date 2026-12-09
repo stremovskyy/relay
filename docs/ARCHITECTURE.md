@@ -35,7 +35,11 @@ workflow name or downstream routing instructions.
 The provider verifies the signature, routing and binding before accepting
 work. Replies go only to the caller. The caller checks the provider, step
 and command ID before applying progress. Revisions protect against late
-reports. A duplicate delivery receives another acknowledgment.
+reports. For a single read-only call, the first accepted progress report
+or result from a running worker also acknowledges the command. The caller
+removes it from the outbox in the transaction that applies the report.
+If a report is delayed or lost, a duplicate delivery receives an explicit
+acknowledgment. The provider keeps retrying the report independently.
 
 The sender keeps each message in a [transactional outbox](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html)
 until the receiver acknowledges it. A broker may accept a message before

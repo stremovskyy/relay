@@ -54,10 +54,14 @@ func Connect(service *relay.Service, slots int, poll time.Duration) (*relay.Node
 		return nil, nil, nil, err
 	}
 
-	db, err := sql.Open("mysql", string(dsn))
+	// init.sh writes a bare DSN. Avoid preparing each one-shot journal query.
+	db, err := sql.Open("mysql", string(dsn)+"?interpolateParams=true")
 	if err != nil {
 		return nil, nil, nil, err
 	}
+
+	db.SetMaxIdleConns(min(12, max(4, slots)))
+	db.SetConnMaxIdleTime(time.Minute)
 
 	redis := asynq.RedisClientOpt{Addr: os.Getenv("REDIS_ADDR")}
 	client := asynq.NewClient(redis)
@@ -122,12 +126,14 @@ func configure(
 	}
 
 	return relay.Config{
-		Namespace:    namespace,
-		Store:        journal,
-		Transport:    transport,
-		Auth:         auth,
-		Concurrency:  slots,
-		PollInterval: poll,
+		Namespace:   namespace,
+		Store:       journal,
+		Transport:   transport,
+		Auth:        auth,
+		Concurrency: slots,
+		// Local commits wake Relay immediately. Scans also catch work
+		// scheduled for later or left by another replica.
+		PollInterval: max(poll, 50*time.Millisecond),
 	}, nil
 }
 

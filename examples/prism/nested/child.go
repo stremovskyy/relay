@@ -34,7 +34,7 @@ func (c *Child[I, O]) Serve(
 
 	c.activity = activity
 	slots := prism.Slots[service.Name]
-	node, _, closeConnections, err := worker.Connect(service, slots, 5*time.Millisecond)
+	node, _, closeConnections, err := worker.Connect(service, slots, prism.BrokerPoll)
 	if err != nil {
 		return err
 	}

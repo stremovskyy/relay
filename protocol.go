@@ -180,11 +180,9 @@ func (n *Node) Receive(ctx context.Context, body []byte) error {
 		}
 	}
 
-	// Read-only batches usually reply before the first redelivery. The
-	// caller can retire the invocation once all items have reported.
-	// A duplicate still gets an explicit ACK even if handlers are slow.
+	// Read-only progress or results acknowledge the invocation. A duplicate
+	// still gets an explicit ACK if the first report is slow or lost.
 	if !receipt.duplicate && n.worker.Load() != nil && m.Kind == "invoke" && m.Invoke != nil &&
-		len(m.Invoke.Batch) > 0 &&
 		m.Invoke.Operation.ReadOnly {
 		return nil
 	}

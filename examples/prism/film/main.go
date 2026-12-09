@@ -3,7 +3,6 @@ package main
 import (
 	"log"
 	"os"
-	"time"
 
 	"github.com/stremovskyy/relay"
 	"github.com/stremovskyy/relay/examples/infra/worker"
@@ -33,7 +32,7 @@ func main() {
 		return result, err
 	})
 
-	if err := worker.ServeWith(service, prism.Slots[service.Name], 4*time.Millisecond); err != nil {
+	if err := worker.ServeWith(service, prism.Slots[service.Name], prism.BrokerPoll); err != nil {
 		log.Fatal(err)
 	}
 }

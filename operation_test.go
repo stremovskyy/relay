@@ -385,6 +385,79 @@ func TestRemoteEachSharesClaimsAndRetainsSentResults(t *testing.T) {
 	}
 }
 
+func TestReadOnlyReplyAcknowledgesInvocation(t *testing.T) {
+	for _, drop := range []bool{false, true} {
+		ctx := context.Background()
+		svc := NewService("worker")
+		calls := 0
+		op := NewOperation[int, int](svc, "double").ReadOnly().BindFunc(func(i int) int {
+			calls++
+
+			return i * 2
+		})
+		c := newCluster(t, nil, NewService("caller"), svc)
+		caller, provider := c.nodes[0], c.nodes[1]
+		provider.worker.Store(&worker{})
+		flow := Pipe[int, int]("test").Then(op).MustBuild()
+		run, err := registered(t, caller, flow).ForTenant("t").WithInput(4).Submit(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		deliver := func(n *Node) {
+			t.Helper()
+
+			if count, err := c.bus.Drain(ctx, n.Service(), n.Receive, 1); err != nil || count != 1 {
+				t.Fatalf("delivery to %s: %d, %v", n.Service(), count, err)
+			}
+		}
+
+		if err := caller.Tick(ctx); err != nil {
+			t.Fatal(err)
+		}
+
+		deliver(provider)
+
+		if c.bus.Pending() != 0 {
+			t.Fatal("unexpected separate invocation acknowledgement")
+		}
+
+		if err := provider.Tick(ctx); err != nil {
+			t.Fatal(err)
+		}
+
+		if drop {
+			// Lose the report. A duplicate invocation must still elicit an ACK.
+			if count, err := c.bus.Drain(ctx, caller.Service(), func(context.Context, []byte) error { return nil }, 1); err != nil ||
+				count != 1 {
+				t.Fatal(count, err)
+			}
+
+			c.clock.Advance(time.Second)
+
+			if err := caller.Tick(ctx); err != nil {
+				t.Fatal(err)
+			}
+
+			deliver(provider)
+		}
+
+		deliver(caller)
+		state, _, err := caller.readRun(ctx, run.Tenant, run.ID)
+
+		if err != nil || len(state.Outbox) != 0 {
+			t.Fatalf("invocation still pending after acknowledgement, dropped report=%v: %v", drop, err)
+		}
+
+		c.pump(t, 6)
+		view, err := run.Snapshot(ctx)
+
+		if err != nil || view.State != Succeeded || string(view.Result) != "8" || calls != 1 {
+			t.Fatalf("dropped report=%v, calls=%d, result=%+v, err=%v", drop, calls, view, err)
+		}
+	}
+}
+
 func TestPublishOnlyAfterCommit(t *testing.T) {
 	ctx := context.Background()
 	c := newCluster(t, nil, NewService("provider"))

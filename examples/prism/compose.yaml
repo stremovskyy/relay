@@ -3,7 +3,7 @@ x-build: &build
   dockerfile: examples/infra/Dockerfile
 
 x-node: &node
-  environment:
+  environment: &worker-env
     REDIS_ADDR: redis:6379
     RELAY_NAMESPACE: prism
   depends_on:
@@ -77,6 +77,9 @@ services:
 
   trace:
     <<: *node
+    environment:
+      <<: *worker-env
+      GOMAXPROCS: "${PRISM_TRACE_PROCS:-3}"
     build:
       <<: *build
       args:

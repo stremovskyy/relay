@@ -129,8 +129,15 @@ func (s *scene) sky(o, d vec, c int) float64 {
 				// Three receding ridges. Haze preserves the colour of the horizon.
 				for i := range 3 {
 					a := float64(i)
+					base := .013 + .011*a
+
+					// The four waves together rise at most .021 above the base.
+					if h > base+.022 {
+						continue
+					}
+
 					x := x * (1 + .27*a)
-					ridge := .013 + .011*a + .011*math.Sin(
+					ridge := base + .011*math.Sin(
 						27*x+7*a,
 					) + .006*math.Sin(
 						73*x+23*a,

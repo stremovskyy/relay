@@ -18,9 +18,15 @@ var (
 	Develop = relay.NewOperation[[]Plane, Tile]("film", "develop").ReadOnly()
 )
 
+// BrokerPoll controls how often an idle Prism replica checks its Redis queue.
+const BrokerPoll = 10 * time.Millisecond
+
+const maxWindow = 32
+
 // Slots is the per-replica concurrency used by both Relay and the broker.
+// Camera can wait for a full window and still dispatch its children.
 var Slots = map[string]int{
-	"caller": 4, "camera": 16, "trace": 4, "mirror": 8, "vector": 8, "scalar": 3, "film": 2,
+	"caller": 4, "camera": maxWindow + 1, "trace": 4, "mirror": 8, "vector": 8, "scalar": 3, "film": 2,
 }
 
 type Settings struct {
@@ -42,7 +48,7 @@ func (s Settings) Valid() bool {
 		(s.Width == 4 || s.Width >= 16 && s.Width <= 7680 && s.Width%16 == 0) &&
 		s.Size >= 1 && s.Size <= 96 && s.Count() <= 65536 &&
 		s.Samples >= 1 && s.Samples <= 1024 && s.Bounces >= 1 && s.Bounces <= 24 &&
-		s.Window >= 1 && s.Window <= 32 && s.Seconds >= 1 && s.Seconds <= 3600
+		s.Window >= 1 && s.Window <= maxWindow && s.Seconds >= 1 && s.Seconds <= 3600
 }
 
 func (s Settings) Height() int  { return s.Width * 9 / 16 }

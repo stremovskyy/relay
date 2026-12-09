@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"math"
+	"runtime"
 
 	"github.com/stremovskyy/relay"
 	"github.com/stremovskyy/relay/examples/prism"
@@ -75,6 +76,12 @@ func Trace(ctx context.Context, b prism.Band, run Transform) (prism.Plane, error
 			}
 
 			draw(i, &path{})
+
+			// A dense band can occupy a CPU for seconds. Let journal and
+			// broker goroutines run between scanlines.
+			if (i+1)%box.Dx() == 0 {
+				runtime.Gosched()
+			}
 		}
 	} else {
 		for first := 0; first < count; first += b.Packet {

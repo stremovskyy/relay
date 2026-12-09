@@ -51,7 +51,7 @@ func serve() error {
 		Then(prism.Expose).
 		MustBuild()
 
-	node, db, closeConnections, err := worker.Connect(service, prism.Slots[service.Name], 6*time.Millisecond)
+	node, db, closeConnections, err := worker.Connect(service, prism.Slots[service.Name], prism.BrokerPoll)
 	if err != nil {
 		return err
 	}

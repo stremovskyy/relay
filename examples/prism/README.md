@@ -78,6 +78,25 @@ locally, try one more Trace replica. If Trace mostly waits on Mirror,
 continue down the chain. Hold the scene, resolution and active tile
 window constant. Change only one group and compare repeated runs.
 
+On the 8K preset, compare **Local %** across Trace replicas before comparing
+their band counts. Four busy slots per replica can compete for the same
+Docker CPUs. Check `docker stats` alongside the wait map. If the CPUs are
+already busy, adding replicas on that host may only increase contention.
+
+Each of the three Trace replicas defaults to `GOMAXPROCS=3`. This gave
+the best throughput of the settings tested on a six-CPU Docker host.
+Try `make prism PRISM_TRACE_PROCS=4` on a larger host.
+This controls how many goroutines can execute Go code simultaneously
+per replica. The four Relay slots also cover time spent waiting for I/O.
+
+Camera can wait for all 32 active tiles and still has one slot for dispatch.
+It yields a long wait after 15 seconds and resumes the same child run.
+
+Idle replicas check Redis every 10 ms. A local journal commit wakes Relay
+when work is due. A separate 50 ms MySQL scan picks up scheduled work and
+work left by other replicas. These intervals affect delivery latency and
+idle traffic. A successful submission still requires a journal commit.
+
 The panel suggests a test after one second when local occupancy reaches
 75% with less than 25% of handler time in child waits. It also flags
 pending broker deliveries aged at least 500 ms. These are demo heuristics.

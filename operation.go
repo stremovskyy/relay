@@ -309,7 +309,15 @@ func (n *Node) acceptReport(s *runState, m message, now int64) error {
 	}
 
 	if !spec.Each {
-		return n.applyReport(s, root, *o, now)
+		if err := n.applyReport(s, root, *o, now); err != nil {
+			return err
+		}
+
+		if spec.Operation.ReadOnly && root.Revision > 0 {
+			delete(s.Outbox, m.Reply)
+		}
+
+		return nil
 	}
 
 	if len(o.Children) > len(root.Children) || len(o.Children) == 0 {

@@ -1,8 +1,10 @@
 package main
 
 import (
+	"context"
 	"log"
 	"os"
+	"time"
 
 	"github.com/stremovskyy/relay"
 	"github.com/stremovskyy/relay/examples/prism"
@@ -30,7 +32,10 @@ func main() {
 			bands[c] = prism.Band{Patch: patch, Channel: c}
 		}
 
-		tile, id, err := exposure.Run(call, patch.Frame, "exposure", bands)
+		ctx, cancel := context.WithTimeout(call.Context(), 15*time.Second)
+		defer cancel()
+
+		tile, id, err := exposure.RunContext(ctx, call, patch.Frame, "exposure", bands)
 		tile.Camera, tile.Exposure = name, id
 
 		return tile, err
