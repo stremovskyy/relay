@@ -55,6 +55,25 @@ type Store interface {
 	Due(context.Context, string, string, int) ([]Key, error)
 }
 
+// Change updates one existing record in a batch. Apply runs at most once,
+// without access to application SQL. Err reports an individual rejection.
+type Change struct {
+	Key Key
+
+	Apply func(Transaction) error
+
+	Err error
+}
+
+// BatchUpdater groups independent journal writes for distinct runs of one
+// tenant and service. A missing run gets ErrNotFound. A callback error skips
+// that change including its pages. A caller may acknowledge a change only
+// when both UpdateBatch and that change succeeded. A batch error can mean
+// an uncertain commit. There is no cross-run atomicity guarantee.
+type BatchUpdater interface {
+	UpdateBatch(context.Context, []Change) error
+}
+
 // RunCursor identifies the last record read within a namespace and service.
 type RunCursor struct{ Tenant, ID string }
 

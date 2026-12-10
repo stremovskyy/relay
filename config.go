@@ -27,6 +27,7 @@ type Config struct {
 
 	TenantConcurrency int           // Shared active handler limit per service and tenant. Zero disables admission control.
 	Concurrency       int           // Worker slots across runs, default 8.
+	ResultBatchDelay  time.Duration // Collect independent results for up to this long. Zero commits immediately.
 	PollInterval      time.Duration // Journal scan interval, default 100 ms.
 	Lease             time.Duration // Renewable ownership interval, default 30 s.
 	DrainTimeout      time.Duration // Grace for in-flight handlers after Serve stops claiming. Zero cancels immediately.
@@ -94,6 +95,7 @@ func (c *Config) prepare(clientOnly bool) error {
 	}
 
 	if c.Concurrency < 1 || c.Concurrency > 1024 || c.PollInterval <= 0 || c.Lease < 30*time.Millisecond ||
+		c.ResultBatchDelay < 0 || c.ResultBatchDelay > c.Lease/3 ||
 		c.DrainTimeout < 0 || c.AttemptTimeout <= 0 ||
 		c.RetryMin <= 0 ||
 		c.RetryMax < c.RetryMin ||

@@ -96,6 +96,9 @@ Idle replicas check Redis every 10 ms. A local journal commit wakes Relay
 when work is due. A separate 50 ms MySQL scan picks up scheduled work and
 work left by other replicas. These intervals affect delivery latency and
 idle traffic. A successful submission still requires a journal commit.
+The shared demo worker sets `ResultBatchDelay` to 250 µs. Independent
+results can share a MySQL commit. [Result commits](../../docs/ARCHITECTURE.md#result-commits)
+explains which writes are eligible and when Relay acknowledges them.
 
 The panel suggests a test after one second when local occupancy reaches
 75% with less than 25% of handler time in child waits. It also flags

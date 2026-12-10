@@ -90,6 +90,24 @@ func (s *Store) Update(ctx context.Context, key store.Key, fn func(store.Transac
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	return s.update(ctx, key, fn)
+}
+
+// UpdateBatch implements store.BatchUpdater.
+func (s *Store) UpdateBatch(ctx context.Context, changes []store.Change) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return s.records.UpdateBatch(changes, func(k store.Key, apply func(store.Transaction) error) error {
+		return s.update(ctx, k, apply)
+	})
+}
+
+func (s *Store) update(ctx context.Context, key store.Key, fn func(store.Transaction) error) error {
 	load := func(id uint64) ([]byte, error) { return s.readPage(key, id) }
 	r, batch, err := s.records.Stage(ctx, key, s.clock(), load, fn)
 	if err != nil {

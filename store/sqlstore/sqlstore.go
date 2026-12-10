@@ -154,13 +154,7 @@ func (s *Store) appendPages(ctx context.Context, tx *sql.Tx, k store.Key, b *pag
 }
 
 func (s *Store) Update(ctx context.Context, k store.Key, fn func(store.Transaction) error) error {
-	isolation := sql.LevelReadCommitted
-
-	if s.dialect == SQLite {
-		isolation = sql.LevelSerializable
-	}
-
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: isolation})
+	tx, err := s.begin(ctx)
 	if err != nil {
 		return err
 	}
@@ -204,37 +198,66 @@ func (s *Store) Update(ctx context.Context, k store.Key, fn func(store.Transacti
 		return err
 	}
 
-	revision := r.Revision
-	var ms int64
-
-	if err = tx.QueryRowContext(ctx, s.nowQuery()).Scan(&ms); err != nil {
+	now, err := s.clock(ctx, tx)
+	if err != nil {
 		return err
 	}
+
+	batch := s.pages(ctx, tx, r)
 
 	// Never retry fn in the adapter: it may execute business SQL.
-	batch := &pages.Batch{
-		Count: r.PageCount,
-		Load:  func(id uint64) ([]byte, error) { return s.readPage(ctx, tx, k, id) },
-	}
-
-	if err = records.Apply(ctx, &r, batch, time.UnixMilli(ms), tx, fn); err != nil {
+	if err = records.Apply(ctx, &r, batch, now, tx, fn); err != nil {
 		return err
 	}
 
+	if err = s.save(ctx, tx, &r, batch); err != nil {
+		return err
+	}
+
+	return tx.Commit()
+}
+
+func (s *Store) begin(ctx context.Context) (*sql.Tx, error) {
+	isolation := sql.LevelReadCommitted
+
+	if s.dialect == SQLite {
+		isolation = sql.LevelSerializable
+	}
+
+	return s.db.BeginTx(ctx, &sql.TxOptions{Isolation: isolation})
+}
+
+func (s *Store) clock(ctx context.Context, tx *sql.Tx) (time.Time, error) {
+	var ms int64
+	err := tx.QueryRowContext(ctx, s.nowQuery()).Scan(&ms)
+
+	return time.UnixMilli(ms), err
+}
+
+func (s *Store) pages(ctx context.Context, tx *sql.Tx, r store.Record) *pages.Batch {
+	return &pages.Batch{
+		Count: r.PageCount,
+		Load:  func(id uint64) ([]byte, error) { return s.readPage(ctx, tx, r.Key, id) },
+	}
+}
+
+func (s *Store) save(ctx context.Context, tx *sql.Tx, r *store.Record, batch *pages.Batch) error {
+	k := r.Key
+
 	if batch.Discarded > 0 {
-		if _, err = tx.ExecContext(ctx, s.query("DELETE FROM relay_pages"+recordWhere), keyArgs(k)...); err != nil {
+		if _, err := tx.ExecContext(ctx, s.query("DELETE FROM relay_pages"+recordWhere), keyArgs(k)...); err != nil {
 			return err
 		}
 	}
 
-	if err = s.appendPages(ctx, tx, k, batch); err != nil {
+	if err := s.appendPages(ctx, tx, k, batch); err != nil {
 		return err
 	}
 
 	update := "UPDATE relay_state SET revision=?, page_count=?, wake_at=?, data=? WHERE namespace=? AND service=? AND tenant=? AND run_id=? AND revision=?"
 	args := []any{r.Revision, r.PageCount, r.WakeAt, r.Data}
 	args = append(args, keyArgs(k)...)
-	args = append(args, revision)
+	args = append(args, r.Revision-1)
 	result, err := tx.ExecContext(ctx, s.query(update), args...)
 	if err != nil {
 		return err
@@ -249,7 +272,7 @@ func (s *Store) Update(ctx context.Context, k store.Key, fn func(store.Transacti
 		return store.ErrConflict
 	}
 
-	return tx.Commit()
+	return nil
 }
 
 func (s *Store) Due(ctx context.Context, ns, service string, limit int) ([]store.Key, error) {

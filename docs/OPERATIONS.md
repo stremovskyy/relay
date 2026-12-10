@@ -23,6 +23,7 @@ can have its own polling, lease and timeout settings.
 | `TenantConcurrency` across replicas | Disabled |
 | `DrainTimeout` | 0 (immediate cancellation) |
 | `PollInterval` | 100 ms |
+| `ResultBatchDelay` | 0 (commit immediately) |
 | `Lease` | 30 s |
 | `AttemptTimeout` | 20 s |
 | `RetryMin` / `RetryMax` | 1 s / 1 min |
@@ -59,6 +60,20 @@ A reserved `ReadOnly` child can appear ready until the worker commits a
 managed action or result. The concurrency limit applies to running handlers.
 The number of commits depends on handler latency, available slots, other
 workers and any managed operations.
+
+Set `ResultBatchDelay` on a worker to collect journal writes from up to
+eight different runs of the same tenant. Try `250 * time.Microsecond` and
+compare commit counts and end-to-end latency under the same load. The first
+result starts the timer. A full batch, another tenant or a second write for
+the same run closes the group early. A sparse workload can pay the delay
+without saving a commit. The configured delay must be between zero and
+one third of `Lease`. Time spent writing the batch is additional.
+
+All built-in stores support this option. A single worker slot, enabled
+`TenantConcurrency` or a custom store without `store.BatchUpdater` keeps
+individual commits. `BindAtomic` commits successful handlers with their own
+business SQL. `Tick` without a running worker still executes inline.
+See [result commits](ARCHITECTURE.md#result-commits) for failure semantics.
 
 Set provider rate limits in the application. Broker retries and workflow
 retries have separate budgets. The outbox entry survives even when a

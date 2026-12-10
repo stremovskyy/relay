@@ -317,7 +317,7 @@ func (n *Node) transact(
 ) error {
 	var due bool
 	var result Snapshot
-	err := n.cfg.Store.Update(ctx, key, func(tx store.Transaction) error {
+	apply := func(tx store.Transaction) error {
 		r := tx.Record()
 		var s *runState
 		if len(r.Data) == 0 {
@@ -364,7 +364,16 @@ func (n *Node) transact(
 		due = r.WakeAt <= s.UpdatedAt
 
 		return nil
-	})
+	}
+
+	// Only the worker's result and reply path can join a shared commit.
+	// Admission, claims and application transactions retain their own locks.
+	var err error
+	if batch != nil && init == nil && n.cfg.ResultBatchDelay > 0 && n.cfg.TenantConcurrency == 0 {
+		err = n.commitResult(ctx, key, apply)
+	} else {
+		err = n.cfg.Store.Update(ctx, key, apply)
+	}
 
 	if err == errUnchanged {
 		return nil

@@ -86,6 +86,7 @@ func TestWriterLockAndRollback(t *testing.T) {
 			conditional := key
 			conditional.Run = "conditional"
 			storetest.CheckConditionalRead(t, ctx, journal, conditional)
+			storetest.CheckBatch(t, ctx, journal, key)
 			// Race the initial insert as well as subsequent row locks.
 			var wg sync.WaitGroup
 			errs := make(chan error, 20)

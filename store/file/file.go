@@ -188,6 +188,37 @@ func (s *Store) Update(ctx context.Context, key store.Key, fn func(store.Transac
 		return errors.New("relay/file: closed")
 	}
 
+	if err := s.update(ctx, key, fn); err != nil {
+		return err
+	}
+
+	return s.dir.Sync()
+}
+
+// UpdateBatch implements store.BatchUpdater.
+func (s *Store) UpdateBatch(ctx context.Context, changes []store.Change) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.closed {
+		return errors.New("relay/file: closed")
+	}
+
+	err := s.records.UpdateBatch(changes, func(k store.Key, apply func(store.Transaction) error) error {
+		return s.update(ctx, k, apply)
+	})
+	if err != nil {
+		return err
+	}
+
+	return s.dir.Sync()
+}
+
+func (s *Store) update(ctx context.Context, key store.Key, fn func(store.Transaction) error) error {
 	load := func(id uint64) ([]byte, error) { return s.readPage(key, id) }
 	r, batch, err := s.records.Stage(ctx, key, time.Now(), load, fn)
 	if err != nil {
@@ -237,7 +268,7 @@ func (s *Store) Update(ctx context.Context, key store.Key, fn func(store.Transac
 		}
 	}
 
-	return s.dir.Sync()
+	return nil
 }
 
 // The root's PageCount publishes new pages only after the files and

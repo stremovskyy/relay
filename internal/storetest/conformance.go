@@ -10,10 +10,11 @@ import (
 	"github.com/stremovskyy/relay/store"
 )
 
-// Journal requires both read optimizations on the built-in stores under test.
+// Journal requires the capabilities shared by all built-in stores.
 type Journal interface {
 	store.ChangeReader
 	store.PrefixReader
+	store.BatchUpdater
 }
 
 // CheckConditionalRead verifies revision checks on every shipped journal.
@@ -151,6 +152,9 @@ func Run(t *testing.T, factory func(*testing.T) Journal) {
 
 	t.Run("pages", func(t *testing.T) {
 		CheckPages(t, context.Background(), factory(t), key)
+	})
+	t.Run("batch", func(t *testing.T) {
+		CheckBatch(t, context.Background(), factory(t), key)
 	})
 	t.Run("unchanged-read", func(t *testing.T) {
 		CheckConditionalRead(t, context.Background(), factory(t), key)

@@ -183,6 +183,28 @@ exceptions to first-attempt success. `Snapshot` expands this description
 on request. `Inspect` also reads the archived pages for local details.
 `Wait` can observe completion from the run record alone.
 
+### Result commits
+
+Within one run, the scheduler already groups completed siblings. With
+[`ResultBatchDelay`](OPERATIONS.md) enabled, a worker can also share a
+commit across independent runs. Handler results, incoming reports and
+acknowledgments join before the journal update. Each run checks its own
+revision, lease and inbox as applicable. Submissions, claims and business
+SQL use their original transactions.
+
+SQL stores lock the existing rows in key order and use one database
+transaction. A rejected callback discards only its own staged changes.
+A database write failure rolls back the transaction. The memory store
+holds one lock. The file store renames individual files and shares the
+final directory sync. A crash can leave a subset of those files visible.
+There is no atomic dependency between different runs.
+
+The node waits for the store to return before notifying waiters, sending
+reports or acknowledging delivery. A batch failure releases no success
+notifications. A retry checks the durable state again, including when the
+commit succeeded but the reply was lost. No background buffer survives
+the worker or owns a result after its handler slot is released.
+
 ## Status reads
 
 For run records of at least 16 KiB before compression the writer prepends

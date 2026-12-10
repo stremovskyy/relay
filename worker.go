@@ -12,6 +12,7 @@ import (
 // A worker belongs to one start, including its cancellation and final error.
 // Closing done publishes err to all callers waiting for that start to finish.
 type worker struct {
+	results    resultQueue
 	pending    chan struct{}
 	deliveries chan []message
 	cancel     context.CancelFunc

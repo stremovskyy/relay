@@ -571,3 +571,51 @@ func TestLocalReplayAndTypeConflict(t *testing.T) {
 		t.Fatalf("calls = %d, revision = %d, err = %v", calls, row.Revision, err)
 	}
 }
+
+func TestResultBatchRollsBackAllSQLWritesOnFailure(t *testing.T) {
+	db, journal := sqlDatabase(t)
+	ctx := context.Background()
+	var changes []store.Change
+
+	for _, id := range []string{"first", "second"} {
+		key := store.Key{Namespace: "ns", Service: "worker", Tenant: "tenant", Run: id}
+
+		if err := journal.Update(ctx, key, func(tx store.Transaction) error {
+			tx.Record().Data = []byte("old")
+
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		changes = append(changes, store.Change{Key: key, Apply: func(tx store.Transaction) error {
+			tx.AppendPage([]byte("result"))
+			tx.Record().Data = []byte("done")
+
+			return nil
+		}})
+	}
+
+	if _, err := db.Exec(`CREATE TRIGGER fail_second BEFORE UPDATE ON relay_state
+		WHEN NEW.run_id='second' BEGIN SELECT RAISE(ABORT,'injected write failure'); END`); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := journal.UpdateBatch(ctx, changes); err == nil {
+		t.Fatal("accepted failed write")
+	}
+
+	for _, c := range changes {
+		row, err := journal.Get(ctx, c.Key)
+
+		if err != nil || row.Revision != 1 || row.PageCount != 0 || string(row.Data) != "old" {
+			t.Fatal(row, err)
+		}
+	}
+
+	var count int
+
+	if err := db.QueryRow("SELECT COUNT(*) FROM relay_pages").Scan(&count); err != nil || count != 0 {
+		t.Fatal(count, err)
+	}
+}

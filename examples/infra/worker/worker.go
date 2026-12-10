@@ -126,11 +126,12 @@ func configure(
 	}
 
 	return relay.Config{
-		Namespace:   namespace,
-		Store:       journal,
-		Transport:   transport,
-		Auth:        auth,
-		Concurrency: slots,
+		Namespace:        namespace,
+		Store:            journal,
+		Transport:        transport,
+		Auth:             auth,
+		Concurrency:      slots,
+		ResultBatchDelay: 250 * time.Microsecond,
 		// Local commits wake Relay immediately. Scans also catch work
 		// scheduled for later or left by another replica.
 		PollInterval: max(poll, 50*time.Millisecond),
