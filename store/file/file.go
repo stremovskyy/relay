@@ -177,6 +177,15 @@ func (s *Store) readPage(key store.Key, id uint64) ([]byte, error) {
 }
 
 func (s *Store) Update(ctx context.Context, key store.Key, fn func(store.Transaction) error) error {
+	return s.writeRecord(ctx, key, fn, false)
+}
+
+// UpdateDue implements store.DueUpdater.
+func (s *Store) UpdateDue(ctx context.Context, key store.Key, fn func(store.Transaction) error) error {
+	return s.writeRecord(ctx, key, fn, true)
+}
+
+func (s *Store) writeRecord(ctx context.Context, key store.Key, fn func(store.Transaction) error, dueOnly bool) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -186,6 +195,12 @@ func (s *Store) Update(ctx context.Context, key store.Key, fn func(store.Transac
 
 	if s.closed {
 		return errors.New("relay/file: closed")
+	}
+
+	if dueOnly {
+		if r, ok := s.records[key]; !ok || r.WakeAt > time.Now().UnixMilli() {
+			return nil
+		}
 	}
 
 	if err := s.update(ctx, key, fn); err != nil {

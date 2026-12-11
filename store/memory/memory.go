@@ -83,12 +83,27 @@ func (s *Store) readPage(key store.Key, id uint64) ([]byte, error) {
 }
 
 func (s *Store) Update(ctx context.Context, key store.Key, fn func(store.Transaction) error) error {
+	return s.writeRecord(ctx, key, fn, false)
+}
+
+// UpdateDue implements store.DueUpdater.
+func (s *Store) UpdateDue(ctx context.Context, key store.Key, fn func(store.Transaction) error) error {
+	return s.writeRecord(ctx, key, fn, true)
+}
+
+func (s *Store) writeRecord(ctx context.Context, key store.Key, fn func(store.Transaction) error, dueOnly bool) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+
+	if dueOnly {
+		if r, ok := s.records[key]; !ok || r.WakeAt > s.clock().UnixMilli() {
+			return nil
+		}
+	}
 
 	return s.update(ctx, key, fn)
 }

@@ -154,6 +154,16 @@ func (s *Store) appendPages(ctx context.Context, tx *sql.Tx, k store.Key, b *pag
 }
 
 func (s *Store) Update(ctx context.Context, k store.Key, fn func(store.Transaction) error) error {
+	return s.update(ctx, k, fn, false)
+}
+
+// UpdateDue implements store.DueUpdater. Claims may skip a busy row, but
+// ordinary writes and result commits must always wait for its owner.
+func (s *Store) UpdateDue(ctx context.Context, k store.Key, fn func(store.Transaction) error) error {
+	return s.update(ctx, k, fn, true)
+}
+
+func (s *Store) update(ctx context.Context, k store.Key, fn func(store.Transaction) error, dueOnly bool) error {
 	tx, err := s.begin(ctx)
 	if err != nil {
 		return err
@@ -163,7 +173,16 @@ func (s *Store) Update(ctx context.Context, k store.Key, fn func(store.Transacti
 
 	q := selectRecord
 
-	if s.dialect != SQLite {
+	if dueOnly {
+		q += " AND wake_at<=(" + s.nowQuery() + ")"
+		if s.dialect == SQLite {
+			if err := reserveWriter(ctx, tx); err != nil {
+				return err
+			}
+		} else {
+			q += " FOR UPDATE SKIP LOCKED"
+		}
+	} else if s.dialect != SQLite {
 		q += " FOR UPDATE"
 	}
 
@@ -174,11 +193,15 @@ func (s *Store) Update(ctx context.Context, k store.Key, fn func(store.Transacti
 
 	// Lock existing rows directly. SQLite needs a write before the first
 	// read. On a cold key the upsert also serializes competing creators.
-	if s.dialect != SQLite {
+	if s.dialect != SQLite || dueOnly {
 		err = lock()
 	}
 
-	if s.dialect == SQLite || errors.Is(err, sql.ErrNoRows) {
+	if dueOnly && errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+
+	if !dueOnly && (s.dialect == SQLite || errors.Is(err, sql.ErrNoRows)) {
 		insert := "INSERT INTO relay_state (namespace,service,tenant,run_id,revision,page_count,wake_at,data) VALUES (?,?,?,?,0,0,?,?)"
 		if s.dialect == MySQL {
 			insert += " ON DUPLICATE KEY UPDATE run_id=run_id"
@@ -210,7 +233,11 @@ func (s *Store) Update(ctx context.Context, k store.Key, fn func(store.Transacti
 		return err
 	}
 
-	if err = s.save(ctx, tx, &r, batch); err != nil {
+	if err = s.savePages(ctx, tx, k, batch); err != nil {
+		return err
+	}
+
+	if err = s.writeRecords(ctx, tx, []store.Record{r}); err != nil {
 		return err
 	}
 
@@ -241,38 +268,14 @@ func (s *Store) pages(ctx context.Context, tx *sql.Tx, r store.Record) *pages.Ba
 	}
 }
 
-func (s *Store) save(ctx context.Context, tx *sql.Tx, r *store.Record, batch *pages.Batch) error {
-	k := r.Key
-
+func (s *Store) savePages(ctx context.Context, tx *sql.Tx, k store.Key, batch *pages.Batch) error {
 	if batch.Discarded > 0 {
 		if _, err := tx.ExecContext(ctx, s.query("DELETE FROM relay_pages"+recordWhere), keyArgs(k)...); err != nil {
 			return err
 		}
 	}
 
-	if err := s.appendPages(ctx, tx, k, batch); err != nil {
-		return err
-	}
-
-	update := "UPDATE relay_state SET revision=?, page_count=?, wake_at=?, data=? WHERE namespace=? AND service=? AND tenant=? AND run_id=? AND revision=?"
-	args := []any{r.Revision, r.PageCount, r.WakeAt, r.Data}
-	args = append(args, keyArgs(k)...)
-	args = append(args, r.Revision-1)
-	result, err := tx.ExecContext(ctx, s.query(update), args...)
-	if err != nil {
-		return err
-	}
-
-	count, err := result.RowsAffected()
-	if err != nil {
-		return err
-	}
-
-	if count != 1 {
-		return store.ErrConflict
-	}
-
-	return nil
+	return s.appendPages(ctx, tx, k, batch)
 }
 
 func (s *Store) Due(ctx context.Context, ns, service string, limit int) ([]store.Key, error) {

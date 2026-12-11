@@ -126,7 +126,13 @@ func (n *Node) process(ctx context.Context, key store.Key, slots int, released c
 	var tasks []attempt
 	var messages []message
 	claimStart := time.Now()
-	err := n.update(ctx, key, nil, func(s *runState, tx store.Transaction) error {
+	claim := n.cfg.Store.Update
+
+	if journal, ok := n.cfg.Store.(store.DueUpdater); ok {
+		claim = journal.UpdateDue
+	}
+
+	err := n.transact(ctx, key, nil, func(s *runState, tx store.Transaction) error {
 		now := tx.Now().UnixMilli()
 
 		if tx.Record().WakeAt > now || (s.Manifest != nil && n.definition(s.Manifest.Hash) == nil) {
@@ -168,7 +174,7 @@ func (n *Node) process(ctx context.Context, key store.Key, slots int, released c
 		}
 
 		return err
-	})
+	}, nil, claim)
 
 	// Tick runs a single pass inline. Serve returns unused capacity promptly
 	// and gives back each occupied slot only after its work has settled.

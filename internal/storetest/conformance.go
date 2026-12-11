@@ -15,6 +15,7 @@ type Journal interface {
 	store.ChangeReader
 	store.PrefixReader
 	store.BatchUpdater
+	store.DueUpdater
 }
 
 // CheckConditionalRead verifies revision checks on every shipped journal.
@@ -152,6 +153,9 @@ func Run(t *testing.T, factory func(*testing.T) Journal) {
 
 	t.Run("pages", func(t *testing.T) {
 		CheckPages(t, context.Background(), factory(t), key)
+	})
+	t.Run("claim", func(t *testing.T) {
+		CheckClaim(t, context.Background(), factory(t), key)
 	})
 	t.Run("batch", func(t *testing.T) {
 		CheckBatch(t, context.Background(), factory(t), key)
@@ -319,4 +323,46 @@ func Run(t *testing.T, factory func(*testing.T) Journal) {
 			t.Fatal(keys, err)
 		}
 	})
+}
+
+// CheckClaim verifies that stale scan results neither create nor rewrite a run.
+func CheckClaim(t *testing.T, ctx context.Context, s Journal, key store.Key) {
+	t.Helper()
+	key.Service += "-claim"
+	calls := 0
+	claim := func(tx store.Transaction) error {
+		calls++
+		tx.Record().WakeAt = store.Idle
+
+		return nil
+	}
+
+	if err := s.UpdateDue(ctx, key, claim); err != nil || calls != 0 {
+		t.Fatal("claimed missing run", err)
+	}
+
+	if _, err := s.Get(ctx, key); !errors.Is(err, store.ErrNotFound) {
+		t.Fatal("created missing run", err)
+	}
+
+	if err := s.Update(ctx, key, func(tx store.Transaction) error {
+		tx.Record().Data = []byte("pending")
+		tx.Record().WakeAt = 1
+
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	for range 2 {
+		if err := s.UpdateDue(ctx, key, claim); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	row, err := s.Get(ctx, key)
+
+	if err != nil || calls != 1 || row.Revision != 2 || row.WakeAt != store.Idle {
+		t.Fatal("stale claim", calls, row, err)
+	}
 }

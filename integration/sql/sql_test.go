@@ -87,6 +87,7 @@ func TestWriterLockAndRollback(t *testing.T) {
 			conditional.Run = "conditional"
 			storetest.CheckConditionalRead(t, ctx, journal, conditional)
 			storetest.CheckBatch(t, ctx, journal, key)
+			storetest.CheckClaim(t, ctx, journal, key)
 			// Race the initial insert as well as subsequent row locks.
 			var wg sync.WaitGroup
 			errs := make(chan error, 20)
@@ -148,6 +149,49 @@ func TestWriterLockAndRollback(t *testing.T) {
 
 			if err != nil || string(row.Data) != "20" {
 				t.Fatal("rollback failed", err)
+			}
+		})
+	}
+}
+
+func TestClaimSkipsBusyRun(t *testing.T) {
+	for _, tc := range databases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, journal := tc.open(t)
+			ctx := t.Context()
+			key := store.Key{
+				Namespace: "claim",
+				Service:   "queue",
+				Tenant:    "t",
+				Run:       time.Now().Format("150405.000000000"),
+			}
+
+			if err := journal.Update(ctx, key, func(tx store.Transaction) error {
+				tx.Record().Data = []byte("pending")
+				tx.Record().WakeAt = 1
+
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+
+			calls := 0
+
+			claim := func(tx store.Transaction) error { calls++; tx.Record().WakeAt = store.Idle; return nil }
+			// A second connection must skip the lock while the first still holds it.
+			err := journal.Update(ctx, key, func(store.Transaction) error {
+				quick, cancel := context.WithTimeout(ctx, 2*time.Second)
+				defer cancel()
+
+				return journal.UpdateDue(quick, key, claim)
+			})
+
+			if err != nil || calls != 0 {
+				t.Fatal("blocked or double claimed", calls, err)
+			}
+
+			if err := journal.UpdateDue(ctx, key, claim); err != nil || calls != 1 {
+				t.Fatal("lost work after unlock", calls, err)
 			}
 		})
 	}

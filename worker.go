@@ -158,7 +158,7 @@ func (n *Node) submit(
 	select {
 	case w.pending <- struct{}{}:
 		var batch []message
-		err := n.transact(ctx, key, init, fn, &batch)
+		err := n.transact(ctx, key, init, fn, &batch, n.cfg.Store.Update)
 		if err != nil || len(batch) == 0 {
 			<-w.pending
 		} else {

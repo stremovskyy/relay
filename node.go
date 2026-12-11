@@ -263,7 +263,7 @@ func (n *Node) update(
 	init func(int64) *runState,
 	fn func(*runState, store.Transaction) error,
 ) error {
-	return n.transact(ctx, key, init, fn, nil)
+	return n.transact(ctx, key, init, fn, nil, n.cfg.Store.Update)
 }
 
 // Claim due deliveries in the same commit that produced them. Only a
@@ -280,7 +280,14 @@ func (n *Node) updateAndPublish(
 
 	var batch []message
 
-	if err := n.transact(ctx, key, init, fn, &batch); err != nil {
+	write := n.cfg.Store.Update
+
+	// Only the worker's result and reply path can join a shared commit.
+	if init == nil && n.cfg.ResultBatchDelay > 0 && n.cfg.TenantConcurrency == 0 {
+		write = n.commitResult
+	}
+
+	if err := n.transact(ctx, key, init, fn, &batch, write); err != nil {
 		return err
 	}
 
@@ -314,6 +321,7 @@ func (n *Node) transact(
 	init func(int64) *runState,
 	fn func(*runState, store.Transaction) error,
 	batch *[]message,
+	write func(context.Context, store.Key, func(store.Transaction) error) error,
 ) error {
 	var due bool
 	var result Snapshot
@@ -366,14 +374,7 @@ func (n *Node) transact(
 		return nil
 	}
 
-	// Only the worker's result and reply path can join a shared commit.
-	// Admission, claims and application transactions retain their own locks.
-	var err error
-	if batch != nil && init == nil && n.cfg.ResultBatchDelay > 0 && n.cfg.TenantConcurrency == 0 {
-		err = n.commitResult(ctx, key, apply)
-	} else {
-		err = n.cfg.Store.Update(ctx, key, apply)
-	}
+	err := write(ctx, key, apply)
 
 	if err == errUnchanged {
 		return nil

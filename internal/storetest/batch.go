@@ -20,6 +20,7 @@ func CheckBatch(t *testing.T, ctx context.Context, s Journal, key store.Key) {
 		return nil
 	}
 	rejected := errors.New("rejected")
+	deadlines := map[string]int64{"batch-a": 1, "batch-b": 2, "batch-c": 3}
 	calls := 0
 	apply := func(tx store.Transaction) error {
 		calls++
@@ -34,8 +35,9 @@ func CheckBatch(t *testing.T, ctx context.Context, s Journal, key store.Key) {
 			t.Fatal(first, err)
 		}
 
-		tx.Record().Data = []byte(tx.Record().Key.Run)
-		tx.Record().WakeAt = 1
+		run := tx.Record().Key.Run
+		tx.Record().Data = append([]byte{0, 255}, run...)
+		tx.Record().WakeAt = deadlines[run]
 		tx.AppendPage([]byte("two"))
 
 		if tx.Record().Key.Run == "batch-b" {
@@ -79,8 +81,9 @@ func CheckBatch(t *testing.T, ctx context.Context, s Journal, key store.Key) {
 			}
 
 		default:
-			if change.Err != nil || err != nil || row.Revision != 2 || row.PageCount != 2 || row.WakeAt != 1 ||
-				string(row.Data) != change.Key.Run {
+			if change.Err != nil || err != nil || row.Revision != 2 || row.PageCount != 2 ||
+				row.WakeAt != deadlines[change.Key.Run] ||
+				string(row.Data) != "\x00\xff"+change.Key.Run {
 				t.Fatalf("missing result: %+v %v %v", row, err, change.Err)
 			}
 

@@ -38,6 +38,8 @@ func (s *Store) UpdateBatch(ctx context.Context, changes []store.Change) error {
 		return err
 	}
 
+	accepted := make([]store.Record, 0, len(locked))
+
 	for i := range changes {
 		c := &changes[i]
 		r, ok := locked[c.Key.Run]
@@ -54,9 +56,27 @@ func (s *Store) UpdateBatch(ctx context.Context, changes []store.Change) error {
 			continue
 		}
 
-		if err := s.save(ctx, tx, &r, batch); err != nil {
+		if err := s.savePages(ctx, tx, r.Key, batch); err != nil {
 			return err
 		}
+
+		accepted = append(accepted, r)
+	}
+
+	// Bound parameters and packet size even for direct callers with large batches.
+	for len(accepted) > 0 {
+		count, size := 1, len(accepted[0].Data)
+
+		for count < len(accepted) && count < 64 && size+len(accepted[count].Data) <= 4<<20 {
+			size += len(accepted[count].Data)
+			count++
+		}
+
+		if err := s.writeRecords(ctx, tx, accepted[:count]); err != nil {
+			return err
+		}
+
+		accepted = accepted[count:]
 	}
 
 	return tx.Commit()
@@ -75,8 +95,7 @@ func (s *Store) lockBatch(ctx context.Context, tx *sql.Tx, changes []store.Chang
 		len(changes)-1,
 	) + ") ORDER BY run_id"
 	if s.dialect == SQLite {
-		// Acquire SQLite's writer lock before reading, without creating any rows.
-		if _, err := tx.ExecContext(ctx, "UPDATE relay_state SET revision=revision WHERE 0"); err != nil {
+		if err := reserveWriter(ctx, tx); err != nil {
 			return nil, err
 		}
 	} else {
@@ -102,4 +121,84 @@ func (s *Store) lockBatch(ctx context.Context, tx *sql.Tx, changes []store.Chang
 	}
 
 	return locked, rows.Err()
+}
+
+// Acquire SQLite's writer lock before reading, without creating any rows.
+func reserveWriter(ctx context.Context, tx *sql.Tx) error {
+	_, err := tx.ExecContext(ctx, "UPDATE relay_state SET revision=revision WHERE 0")
+
+	return err
+}
+
+func (s *Store) writeRecords(ctx context.Context, tx *sql.Tx, rows []store.Record) error {
+	q, args := updateSQL(rows)
+	result, err := tx.ExecContext(ctx, s.query(q), args...)
+	if err != nil {
+		return err
+	}
+
+	count, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+
+	if count != int64(len(rows)) {
+		return store.ErrConflict
+	}
+
+	return nil
+}
+
+func updateSQL(rows []store.Record) (string, []any) {
+	first := rows[0]
+	k := first.Key
+
+	if len(rows) == 1 {
+		return "UPDATE relay_state SET revision=?, page_count=?, wake_at=?, data=?" + recordWhere + " AND revision=?",
+			[]any{
+				first.Revision,
+				first.PageCount,
+				first.WakeAt,
+				first.Data,
+				k.Namespace,
+				k.Service,
+				k.Tenant,
+				k.Run,
+				first.Revision - 1,
+			}
+	}
+
+	// CASE works on all three dialects. The ELSE column gives PostgreSQL
+	// a concrete type for the bound values, including binary payloads.
+	var q strings.Builder
+	q.WriteString("UPDATE relay_state SET revision=revision+1")
+	args := make([]any, 0, 8*len(rows)+3)
+	column := func(name string, value func(*store.Record) any) {
+		q.WriteString(", " + name + "=CASE run_id")
+
+		for i := range rows {
+			q.WriteString(" WHEN ? THEN ?")
+			args = append(args, rows[i].Key.Run, value(&rows[i]))
+		}
+
+		q.WriteString(" ELSE " + name + " END")
+	}
+	column("page_count", func(r *store.Record) any { return r.PageCount })
+	column("wake_at", func(r *store.Record) any { return r.WakeAt })
+	column("data", func(r *store.Record) any { return r.Data })
+	q.WriteString(" WHERE namespace=? AND service=? AND tenant=? AND (")
+	args = append(args, k.Namespace, k.Service, k.Tenant)
+
+	for i, r := range rows {
+		if i > 0 {
+			q.WriteString(" OR ")
+		}
+
+		q.WriteString("(run_id=? AND revision=?)")
+		args = append(args, r.Key.Run, r.Revision-1)
+	}
+
+	q.WriteByte(')')
+
+	return q.String(), args
 }

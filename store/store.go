@@ -55,6 +55,13 @@ type Store interface {
 	Due(context.Context, string, string, int) ([]Key, error)
 }
 
+// DueUpdater is an optional scheduler fast path. It behaves like Update
+// for due runs. Missing, rescheduled or locked runs may be skipped without
+// calling fn or returning an error. A later Due scan will retry pending work.
+type DueUpdater interface {
+	UpdateDue(context.Context, Key, func(Transaction) error) error
+}
+
 // Change updates one existing record in a batch. Apply runs at most once,
 // without access to application SQL. Err reports an individual rejection.
 type Change struct {

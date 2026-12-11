@@ -618,4 +618,18 @@ func TestResultBatchRollsBackAllSQLWritesOnFailure(t *testing.T) {
 	if err := db.QueryRow("SELECT COUNT(*) FROM relay_pages").Scan(&count); err != nil || count != 0 {
 		t.Fatal(count, err)
 	}
+
+	if _, err := db.Exec("DROP TRIGGER fail_second"); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := journal.UpdateBatch(ctx, changes); err != nil {
+		t.Fatal(err)
+	}
+
+	// This database uses a single connection. changes() counts only the
+	// last DML statement, so two separate UPDATEs would report one.
+	if err := db.QueryRow("SELECT changes()").Scan(&count); err != nil || count != len(changes) {
+		t.Fatalf("last UPDATE changed %d rows: %v", count, err)
+	}
 }
