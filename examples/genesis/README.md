@@ -14,6 +14,10 @@ on a local Docker host. From the repository root, run
 make genesis
 ```
 
+For [random worker failures](../../docs/TESTING.md#worker-failure-drills), run
+`CHAOS=1 CHAOS_SERVICE=gravity make genesis` with Python 3.9+.
+Press Run and watch the block assignments across replicas.
+
 Open [Genesis](http://127.0.0.1:8090). Use `GENESIS_PORT=9090 make genesis`
 if that port is busy. The first run builds the Go programs. The launcher
 prepares temporary Ed25519 keys, using Docker if Go is unavailable.

@@ -7,6 +7,7 @@ services=caller,camera,trace,film,mirror,vector,scalar
 source scripts/compose-demo.sh
 
 docker compose --progress quiet up --build --quiet-build --detach
+start_chaos
 trap 'exit 0' INT
 if [[ ${1:-} == --check ]]; then
   python3 "$root/scripts/check-prism.py" || {

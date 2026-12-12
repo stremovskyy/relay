@@ -12,6 +12,7 @@ import (
 	"github.com/stremovskyy/relay/examples/genesis"
 	"github.com/stremovskyy/relay/examples/genesis/model"
 	"github.com/stremovskyy/relay/examples/genesis/snapshots"
+	"github.com/stremovskyy/relay/examples/infra/chaos"
 	"github.com/stremovskyy/relay/examples/infra/worker"
 )
 
@@ -32,7 +33,7 @@ func serve() error {
 
 	local := solver{name: name, cache: cache}
 	service := relay.NewService(genesis.Gravity)
-	genesis.Compute.On(service).Bind(local.compute)
+	genesis.Compute.On(service).Bind(chaos.Wrap(local.compute))
 
 	// Each replica claims one block at a time from the shared journal.
 	return worker.ServeWith(service, 1, 3*time.Millisecond)

@@ -8,6 +8,8 @@ from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import urlopen
 
+import chaos
+
 host = sys.argv[1]
 
 
@@ -80,6 +82,15 @@ for attempt in range(50):
         time.sleep(.2)
 
 assert len(levels) == 13
+if chaos.checking:
+    def calculate(key):
+        runs, workers, trace = execute(9, levels[8]['Program'], '169', key=key)
+        assert len(workers) == 10 and sum(runs.values()) >= 2000
+        assert trace[-1]['R0'] == '169'
+
+    chaos.verify('xor', calculate)
+    sys.exit(0)
+
 # No XOR worker means the first depth cannot complete. Watch the broker
 # receive the command before restarting that service.
 compose('stop', 'xor')

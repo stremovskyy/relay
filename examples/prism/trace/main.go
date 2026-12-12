@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/stremovskyy/relay"
+	"github.com/stremovskyy/relay/examples/infra/chaos"
 	"github.com/stremovskyy/relay/examples/prism"
 	"github.com/stremovskyy/relay/examples/prism/control"
 	"github.com/stremovskyy/relay/examples/prism/nested"
@@ -33,7 +34,7 @@ func main() {
 	// gaps between packets. Rechecking halfway would replay the whole prefix.
 	slots := prism.Slots[service.Name]
 	busy := make(chan struct{}, slots-1)
-	prism.Trace.On(service).Bind(func(call relay.Call, b prism.Band) (prism.Plane, error) {
+	prism.Trace.On(service).Bind(chaos.Wrap(func(call relay.Call, b prism.Band) (prism.Plane, error) {
 		if b.Channel < 0 || b.Channel > 2 {
 			return prism.Plane{}, relay.Reject("invalid_band")
 		}
@@ -101,7 +102,7 @@ func main() {
 		result.Micros = time.Since(start).Microseconds()
 
 		return result, err
-	})
+	}))
 	plan := relay.Pipe[prism.Packet, prism.Packet]("ray-math").Then(prism.Transform).MustBuild()
 
 	if err := mirror.Serve(service, activity, plan); err != nil {

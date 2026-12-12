@@ -10,6 +10,10 @@ and Docker Compose v2 (including `up --wait`).
 make virtualcpu
 ```
 
+For [random worker failures](../../docs/TESTING.md#worker-failure-drills), run
+`CHAOS=1 CHAOS_SERVICE=xor make virtualcpu` with Python 3.9+.
+Run a fresh program and watch the retry counters.
+
 Open [Virtual CPU](http://127.0.0.1:8091) and press **Run program**.
 Use `make virtualcpu CPU_PORT=9091` if the port is busy.
 The dashboard starts at level 9 with [squares.asm](programs/squares.asm).

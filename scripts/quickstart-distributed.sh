@@ -12,6 +12,7 @@ if [[ ${1:-} == --check ]]; then
 fi
 
 docker compose --progress quiet up --build --quiet-build --detach
+start_chaos
 if [[ ${1:-} == --check ]]; then
   python3 ../../scripts/check-callers.py || {
     docker compose logs --no-color caller-a caller-b square sum

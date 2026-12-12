@@ -6,6 +6,7 @@ import (
 	"strconv"
 
 	"github.com/stremovskyy/relay"
+	"github.com/stremovskyy/relay/examples/infra/chaos"
 	"github.com/stremovskyy/relay/examples/prism"
 	"github.com/stremovskyy/relay/examples/prism/algebra"
 	"github.com/stremovskyy/relay/examples/prism/control"
@@ -24,7 +25,7 @@ func main() {
 
 	var scalar nested.Child[[]prism.Columns, []prism.Values]
 	bind := func(op relay.Operation[prism.Packet, prism.Packet], stage string) {
-		op.On(service).Bind(func(call relay.Call, p prism.Packet) (prism.Packet, error) {
+		op.On(service).Bind(chaos.Wrap(func(call relay.Call, p prism.Packet) (prism.Packet, error) {
 			defer activity.Begin(p.Frame, call.RunID(), stage, 1)()
 
 			batch := 0
@@ -39,7 +40,7 @@ func main() {
 			})
 
 			return p, err
-		})
+		}))
 	}
 	bind(prism.Dot, "dot")
 	bind(prism.Factor, "factor")

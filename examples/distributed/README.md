@@ -12,6 +12,10 @@ From the repository root, with Docker Compose and Make installed, run
 make quickstart-distributed
 ```
 
+For [random worker failures](../../docs/TESTING.md#worker-failure-drills), run
+`CHAOS=1 CHAOS_SERVICE=sum make quickstart-distributed` with Python 3.9+.
+Submit several different keys and compare the results on both callers.
+
 Leave this terminal open to see the worker logs. The first run builds the
 Go binaries. The launcher handles credentials and also works without local Go.
 Only the two HTTP ports are published, both on loopback. If they are busy,

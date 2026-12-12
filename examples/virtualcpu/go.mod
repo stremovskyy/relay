@@ -8,6 +8,7 @@ require (
 	github.com/redis/go-redis/v9 v9.14.1
 	github.com/stremovskyy/relay v0.1.0-rc.3
 	github.com/stremovskyy/relay/adapters/asynq v0.1.0-rc.3
+	github.com/stremovskyy/relay/examples/infra v0.1.0-rc.3
 )
 
 require (
@@ -29,3 +30,5 @@ require (
 replace github.com/stremovskyy/relay => ../..
 
 replace github.com/stremovskyy/relay/adapters/asynq => ../../adapters/asynq
+
+replace github.com/stremovskyy/relay/examples/infra => ../infra

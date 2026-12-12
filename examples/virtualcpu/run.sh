@@ -2,6 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 export COMPOSE_PROJECT_NAME="relay-virtualcpu-$$"
+source ../../scripts/chaos.sh
 random_key() { od -An -N32 -tx1 /dev/urandom | tr -d ' \n'; }
 DB_PASSWORD=$(random_key)
 RELAY_SECRET=$(random_key)
@@ -15,6 +16,7 @@ scale_gates() {
   while request=$(docker compose --progress quiet exec -T redis redis-cli --raw BLPOP virtualcpu:scale 0); do
     read -r gate replicas ticket <<< "${request##*$'\n'}"
     case "$gate" in
+      stop) return 0 ;;
       and|or|xor|not|nand|nor|xnor|mux|shift|reg) ;;
       *) continue ;;
     esac
@@ -28,7 +30,13 @@ scale_gates() {
 }
 
 cleanup() {
-  if [[ -n ${scaler:-} ]]; then kill "$scaler" 2>/dev/null || true; fi
+  stop_chaos
+  if [[ -n ${scaler:-} ]]; then
+    # Wake BLPOP and let redis-cli exit before removing the Redis container.
+    docker compose --progress quiet exec -T redis redis-cli LPUSH virtualcpu:scale stop >/dev/null ||
+      kill "$scaler" 2>/dev/null || true
+    wait "$scaler" || true
+  fi
   docker compose --progress quiet down --volumes
   docker image rm "$COMPOSE_PROJECT_NAME-cpu" "$COMPOSE_PROJECT_NAME-assembler" >/dev/null 2>&1 || true
 }
@@ -36,11 +44,12 @@ trap cleanup EXIT
 trap 'exit 0' INT TERM
 docker compose --progress quiet build cpu assembler
 docker compose --progress quiet up --no-build --detach --wait
+start_chaos
 address=$(docker compose port cpu 8080)
 scale_gates &
 scaler=$!
 if [[ ${1:-} == --check ]]; then
-  python3 check.py "http://$address" || {
+  PYTHONPATH=../../scripts python3 check.py "http://$address" || {
     docker compose logs --tail 10
     exit 1
   }

@@ -2,10 +2,12 @@
 # Source from a demo launcher in the repository root.
 # The project gets a private directory for its short-lived signing keys.
 root=$PWD
+source scripts/chaos.sh
 RELAY_KEYS_DIR=$(mktemp -d)
 export RELAY_KEYS_DIR
 cleanup() {
   local status=$?
+  stop_chaos
   cd "$root"
   docker compose -f "$root/$demo/compose.yaml" --progress quiet down --volumes --rmi local || status=1
   rm -f "${RELAY_KEYS_DIR:?}"/*.key "$RELAY_KEYS_DIR/trusted.json"

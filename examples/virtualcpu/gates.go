@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/stremovskyy/relay"
+	"github.com/stremovskyy/relay/examples/infra/chaos"
 )
 
 // One Each item computes one output bit. No worker receives an opcode or a word.
@@ -44,9 +45,9 @@ func operation(kind string) relay.Operation[pins, signal] {
 
 func bind(service *relay.Service, kind, id string) {
 	eval := gates[kind]
-	operation(kind).On(service).BindFunc(func(p pins) signal {
-		return signal{Bit: eval(p), Worker: id}
-	})
+	operation(kind).On(service).Bind(chaos.Wrap(func(_ relay.Call, p pins) (signal, error) {
+		return signal{Bit: eval(p), Worker: id}, nil
+	}))
 }
 
 type dispatch func(context.Context, string, string, []pins) ([]signal, string, bool, error)

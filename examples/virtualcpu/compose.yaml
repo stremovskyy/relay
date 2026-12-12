@@ -2,6 +2,7 @@ x-node: &node
   image: ${COMPOSE_PROJECT_NAME}-cpu
   pull_policy: never
   environment:
+    RELAY_DEMO_CHAOS: "${RELAY_DEMO_CHAOS:-0}"
     DATABASE_URL: postgres://cpu:${DB_PASSWORD:?use run.sh}@postgres/cpu?sslmode=disable
     RELAY_SECRET: ${RELAY_SECRET:?use run.sh}
   depends_on:

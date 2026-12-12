@@ -8,6 +8,7 @@ import threading
 import time
 from http.client import HTTPConnection
 
+import chaos
 from cluster import compose
 from prism import gateway
 
@@ -95,6 +96,17 @@ def activity(number, ready):
 
 def check():
     first, tiles = render(1)
+    if chaos.checking:
+        reset()
+        reference, _ = render(2)
+
+        def calculate(kind):
+            reset()
+            pixels, _ = render(3 + chaos.FAULTS.index(kind))
+            assert pixels == reference
+        chaos.verify('camera', calculate)
+        return
+
     assert len({b['Worker'] for t in tiles.values() for b in t['Bands']}) > 1
     request('reset', {'Width': -1}, 400)
     request('scale', {'role': 'mysql', 'count': 3}, 400)

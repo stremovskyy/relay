@@ -4,6 +4,7 @@ x-build: &build
 
 x-node: &node
   environment: &worker-env
+    RELAY_DEMO_CHAOS: "${RELAY_DEMO_CHAOS:-0}"
     REDIS_ADDR: redis:6379
     RELAY_NAMESPACE: prism
   depends_on:

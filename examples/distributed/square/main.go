@@ -7,12 +7,13 @@ import (
 
 	"github.com/stremovskyy/relay"
 	"github.com/stremovskyy/relay/examples/distributed/contracts"
+	"github.com/stremovskyy/relay/examples/infra/chaos"
 	"github.com/stremovskyy/relay/examples/infra/worker"
 )
 
 func main() {
 	service := relay.NewService(contracts.SquareService)
-	contracts.Square.On(service).BindFunc(squareNumber)
+	contracts.Square.On(service).Bind(chaos.Wrap(relay.Func(squareNumber)))
 
 	if err := worker.Serve(service); err != nil {
 		log.Fatal(err)

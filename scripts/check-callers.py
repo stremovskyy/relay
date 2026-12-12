@@ -6,20 +6,22 @@ import subprocess
 import time
 from http.client import HTTPConnection
 
+import chaos
+
 
 def compose(*args):
     return subprocess.check_output(['docker', 'compose', '--progress', 'quiet', *args],
                                    text=True, timeout=30).strip()
 
 
-def request(host, path, expected, numbers=None):
+def request(host, path, expected, numbers=None, key='calculation-1'):
     conn = HTTPConnection(host, timeout=5)
     try:
         if numbers is None:
             conn.request('GET', path)
         else:
             conn.request('POST', path, json.dumps(numbers),
-                         {'Idempotency-Key': 'calculation-1', 'Content-Type': 'application/json'})
+                         {'Idempotency-Key': key, 'Content-Type': 'application/json'})
         resp = conn.getresponse()
         data = resp.read()
         if resp.status != expected:
@@ -34,7 +36,7 @@ def request(host, path, expected, numbers=None):
 
 
 def wait_for(description, ready):
-    deadline = time.monotonic() + 30
+    deadline = time.monotonic() + (70 if chaos.checking else 30)
     while time.monotonic() < deadline:
         if ready():
             return
@@ -53,6 +55,16 @@ def online(host):
 def check():
     a, b = (compose('port', service, '8080') for service in ('caller-a', 'caller-b'))
     wait_for('both callers', lambda: online(a) and online(b))
+
+    if chaos.checking:
+        def calculate(key):
+            run = request(a, '/runs', 202, [5, 12], key)
+            path = '/runs/' + run['id']
+            wait_for('original sum', lambda: request(b, path, 200).get('result') == 169)
+            assert request(b, '/runs', 202, [5, 12], key) == run
+            assert request(a, path, 200)['state'] == 'SUCCEEDED'
+        chaos.verify('sum', calculate)
+        return
 
     # Keep the final operation queued until both squares are durable.
     compose('stop', 'sum')

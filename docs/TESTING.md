@@ -15,8 +15,41 @@ Start in the repository root. Use the smallest check that covers your change.
 | `make genesis` | [Interactive 3D simulation](../examples/genesis/README.md) with independently scalable caller, tree and gravity services | Docker Compose, Bash, Make and Python 3.9+ |
 | `make check-genesis` | Lose a cached octree mid-step, recover, rescale all three services and compare trajectories | Same as Genesis |
 | `make prism` | [Interactive ray tracing](../examples/prism/README.md) with nested workflows and seven scalable worker groups | Same as Genesis |
+| `make check-chaos` | Inject four worker faults into each distributed example and verify the results | Docker Compose v2 with Linux containers, Bash, Make and Python 3.9+ |
 | `make check-prism` | Compare all four ray levels, recover from caller loss and check scalar calls, Stop and timeout | Same as Genesis |
 | `make external` | Integration tests with the race detector, rejecting skipped backend tests | [Four disposable services](#external-modules) |
+
+## Worker failure drills
+
+Start one demo with `CHAOS=1` and keep it busy. The first fault is scheduled
+after eight seconds. The launcher then chooses a fault, a role and one running
+replica every 10–19 seconds. `CHAOS_SERVICE` narrows the selection to one role.
+The terminal prints the role and container ID. Ctrl+C removes the stack.
+Omit `CHAOS` for normal operation.
+
+| Command from the repository root | What to observe |
+|---|---|
+| `CHAOS=error CHAOS_SERVICE=sum make quickstart-distributed` | Submit a fresh key. The next handler returns a retryable error and Relay schedules another attempt on the same run. |
+| `CHAOS=crash CHAOS_SERVICE=tree make genesis` | Press Run. A worker exits with code 70 after claiming a task. The launcher restarts the process. Relay can reclaim the task once its 30-second lease expires. |
+| `CHAOS=delay CHAOS_SERVICE=trace make prism` | Start a large render. Docker pauses a replica for 2–4 seconds, then resumes it. Other replicas can still claim work. |
+| `CHAOS=network CHAOS_SERVICE=xor make virtualcpu` | Start a new program. Docker disconnects the replica from its private database and broker network for 2–4 seconds, then reconnects it. |
+
+Eligible workers are `square` and `sum`, `tree` and `gravity`, the six Prism
+roles from `camera` through `scalar` including `film`, and the ten CPU gates in
+lowercase. The [host controller](../scripts/chaos.py) uses only the current
+demo project. Containers receive no Docker socket. Callers, databases,
+brokers and the assembler stay up. The [handler wrapper](../examples/infra/chaos/chaos.go)
+arms at most one pending error or crash per process. An idle worker will
+consume it on its next attempt. A pause or disconnect takes effect immediately.
+
+`make check-chaos` runs a repeatable sequence on one required worker per demo
+(`sum`, `tree`, `camera`, `xor`). For one example, use
+`CHAOS=check make check-prism`. The checks verify a second attempt with the
+same run ID after errors and crashes, and pending Redis work during pauses
+and network loss. They compare the sum, star positions, pixel bytes or CPU
+result. Four lease expirations alone take about two minutes. Repeated random
+failures can still exhaust a deadline or retry budget. A handler that updates
+an external system needs its own idempotency guarantee.
 
 ## Core
 

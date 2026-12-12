@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/stremovskyy/relay"
+	"github.com/stremovskyy/relay/examples/infra/chaos"
 	"github.com/stremovskyy/relay/examples/prism"
 	"github.com/stremovskyy/relay/examples/prism/control"
 	"github.com/stremovskyy/relay/examples/prism/nested"
@@ -23,7 +24,7 @@ func main() {
 	defer activity.Close()
 
 	var exposure nested.Child[[]prism.Band, prism.Tile]
-	prism.Expose.On(service).Bind(func(call relay.Call, patch prism.Patch) (prism.Tile, error) {
+	prism.Expose.On(service).Bind(chaos.Wrap(func(call relay.Call, patch prism.Patch) (prism.Tile, error) {
 		defer activity.Begin(patch.Frame, call.RunID(), "expose", 1)()
 
 		bands := make([]prism.Band, 3)
@@ -39,7 +40,7 @@ func main() {
 		tile.Camera, tile.Exposure = name, id
 
 		return tile, err
-	})
+	}))
 	plan := relay.Pipe[[]prism.Band, prism.Tile]("exposure").
 		Each(prism.Trace).
 		Then(prism.Develop).

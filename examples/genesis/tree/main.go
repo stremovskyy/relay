@@ -10,6 +10,7 @@ import (
 	"github.com/stremovskyy/relay/examples/genesis"
 	"github.com/stremovskyy/relay/examples/genesis/model"
 	"github.com/stremovskyy/relay/examples/genesis/snapshots"
+	"github.com/stremovskyy/relay/examples/infra/chaos"
 	"github.com/stremovskyy/relay/examples/infra/worker"
 )
 
@@ -24,7 +25,7 @@ func serve() error {
 	defer cache.Close()
 
 	service := relay.NewService(genesis.Tree)
-	genesis.BuildTree.On(service).Bind(func(call relay.Call, s genesis.Snapshot) ([]genesis.Block, error) {
+	genesis.BuildTree.On(service).Bind(chaos.Wrap(func(call relay.Call, s genesis.Snapshot) ([]genesis.Block, error) {
 		if s.BlockSize < 1 {
 			return nil, relay.Reject("invalid_block_size")
 		}
@@ -41,7 +42,7 @@ func serve() error {
 		}
 
 		return s.Blocks(ref), nil
-	})
+	}))
 
 	return worker.ServeWith(service, 1, 12*time.Millisecond)
 }

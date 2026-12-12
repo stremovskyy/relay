@@ -1,4 +1,4 @@
-.PHONY: test integration check check-core check-security check-consumer examples quickstart quickstart-distributed check-distributed genesis check-genesis prism check-prism virtualcpu check-virtualcpu external external-compile bootstrap-external release-check package
+.PHONY: test integration check check-core check-security check-consumer examples quickstart quickstart-distributed check-distributed genesis check-genesis prism check-prism virtualcpu check-virtualcpu check-chaos external external-compile bootstrap-external release-check package
 test:
 	go test ./...
 integration:
@@ -28,6 +28,11 @@ virtualcpu:
 	@./examples/virtualcpu/run.sh
 check-virtualcpu:
 	@./examples/virtualcpu/run.sh --check
+check-chaos:
+	CHAOS=check $(MAKE) check-distributed
+	CHAOS=check $(MAKE) check-genesis
+	CHAOS=check $(MAKE) check-prism
+	CHAOS=check $(MAKE) check-virtualcpu
 bootstrap-external:
 	./scripts/bootstrap-external.sh
 external-compile:

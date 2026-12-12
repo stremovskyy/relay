@@ -11,6 +11,10 @@ From the repository root, with Make, Bash, Docker Compose v2 with
 make prism
 ```
 
+For [random worker failures](../../docs/TESTING.md#worker-failure-drills), run
+`CHAOS=1 CHAOS_SERVICE=trace make prism` with Python 3.9+.
+Choose a long render and watch which workers wait for Trace.
+
 Open [the light laboratory](http://127.0.0.1:8092). The first frame
 starts automatically. Use `make prism PRISM_PORT=9092` to change the port.
 Ctrl+C removes the private stack, journals and signing keys. Save a PNG

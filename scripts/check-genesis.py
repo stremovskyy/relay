@@ -5,6 +5,7 @@ import threading
 import time
 from http.client import HTTPConnection
 
+import chaos
 from cluster import compose
 from genesis import gateway
 
@@ -55,6 +56,15 @@ def check():
     assert len(first['positions']) == 1000 and len(first['workers']) == 8
     assert first['nodes'] > 1 and 0 < first['interactions'] < 1000 * 999
     assert set(first['workers']) <= set(initial['gravity'])
+    if chaos.checking:
+        def calculate(_):
+            previous = request('/api/frame')['session']
+            request('/api/reset', {'count': 1000, 'block': 128}, 204)
+            frame = wait_for(lambda f: f['session'] != previous and f['step'] == 1)
+            assert frame['positions'] == first['positions'] and len(frame['workers']) == 8
+        chaos.verify('tree', calculate)
+        return
+
     request('/api/scale', {'role': 'mysql', 'count': 2}, 400)
     request('/api/scale', {'role': 'gravity', 'count': 0}, 400)
     request('/api/scale', {'role': 'caller', 'count': 2}, 403, 'http://invalid.example')

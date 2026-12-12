@@ -69,6 +69,15 @@ the same run closes the group early. A sparse workload can pay the delay
 without saving a commit. The configured delay must be between zero and
 one third of `Lease`. Time spent writing the batch is additional.
 
+SQL journals lock runs in key order and write the accepted states in one
+revision-checked `UPDATE`. Large groups split at 64 rows or 4 MiB of state
+data per statement, keeping the same transaction. A larger individual state
+is written alone. Pages are persisted in that transaction too.
+
+The scheduler rechecks the deadline under the journal lock. MySQL 8 and
+PostgreSQL skip busy rows with `SKIP LOCKED` and reconsider pending work on
+a later scan. Result writers still wait for the lock.
+
 All built-in stores support this option. A single worker slot, enabled
 `TenantConcurrency` or a custom store without `store.BatchUpdater` keeps
 individual commits. `BindAtomic` commits successful handlers with their own

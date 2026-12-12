@@ -171,6 +171,14 @@ Open [the local dashboard](http://127.0.0.1:8091) and press **Run program**.
 Use **−** and **+** under a gate to scale its workers and run again to
 compare times. Run `make check-virtualcpu` to verify all 13 levels.
 
+## Try a worker failure
+
+Run `CHAOS=1 make prism` to inject random faults into the private demo.
+For a specific failure, try `CHAOS=crash CHAOS_SERVICE=gravity make genesis`.
+[Failure drills](docs/TESTING.md#worker-failure-drills) also work with
+Distributed Quickstart and Virtual CPU. Run `make check-chaos` to verify all
+four examples with one fault at a time.
+
 ## Use Relay in a service
 
 To use a local checkout in another Go module, adjust the path below and
