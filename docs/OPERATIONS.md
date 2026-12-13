@@ -24,7 +24,7 @@ can have its own polling, lease and timeout settings.
 | `DrainTimeout` | 0 (immediate cancellation) |
 | `PollInterval` | 100 ms |
 | `ResultBatchDelay` | 0 (commit immediately) |
-| `Lease` | 30 s |
+| `Lease` | 3 s |
 | `AttemptTimeout` | 20 s |
 | `RetryMin` / `RetryMax` | 1 s / 1 min |
 | `MaxAttempts` per step | 100 |
@@ -43,6 +43,14 @@ of the number of worker slots.
 | Named effects per step | 32 |
 | Combined timer and wait names / signal names per step | 32 / 64 |
 
+A worker renews a running task every third of its lease (one second by
+default). After a crash another replica can claim it on the first scan
+after expiry. A process pause or writer outage longer than the lease can
+also cause a retry. Set `Lease` above the longest expected scheduler pause
+and journal write latency, allowing time for renewal. A longer lease costs
+more recovery time but reduces heartbeat writes. The fencing token protects
+the journal. Keep external effects idempotent across attempts.
+
 Valid concurrency is 1–1024. Lease duration must be at least 30 ms,
 `MaxMessageBytes` at least 1024 and `MaxStateBytes` at least
 `MaxMessageBytes`. `RetryMax` must be at least `RetryMin`. These are
@@ -55,7 +63,10 @@ the remaining attempt budget.
 siblings within one `Each`. Handlers that share application state must be
 safe for concurrent use. Set `Concurrency` to 1 to serialize handlers on one
 node. `PollInterval` controls the fallback scan. Locally committed work can
-start sooner. Progress snapshots can reflect several child transitions at once.
+start sooner. Submitting a [remote child](ARCHITECTURE.md#execution)
+does not require a spare handler slot for publication. Parents waiting on
+local children must leave capacity for the children or yield with `Recheck`.
+Progress snapshots can reflect several child transitions at once.
 A reserved `ReadOnly` child can appear ready until the worker commits a
 managed action or result. The concurrency limit applies to running handlers.
 The number of commits depends on handler latency, available slots, other

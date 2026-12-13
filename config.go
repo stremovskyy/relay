@@ -29,7 +29,7 @@ type Config struct {
 	Concurrency       int           // Worker slots across runs, default 8.
 	ResultBatchDelay  time.Duration // Collect independent results for up to this long. Zero commits immediately.
 	PollInterval      time.Duration // Journal scan interval, default 100 ms.
-	Lease             time.Duration // Renewable ownership interval, default 30 s.
+	Lease             time.Duration // Renewable ownership interval, default 3 s.
 	DrainTimeout      time.Duration // Grace for in-flight handlers after Serve stops claiming. Zero cancels immediately.
 	AttemptTimeout    time.Duration // Per-handler context timeout, default 20 s.
 	RetryMin          time.Duration // Initial backoff before jitter, default 1 s.
@@ -75,7 +75,7 @@ func (c *Config) prepare(clientOnly bool) error {
 
 	setDefault(&c.Concurrency, 8)
 	setDefault(&c.PollInterval, 100*time.Millisecond)
-	setDefault(&c.Lease, 30*time.Second)
+	setDefault(&c.Lease, 3*time.Second)
 	setDefault(&c.AttemptTimeout, 20*time.Second)
 	setDefault(&c.RetryMin, time.Second)
 	setDefault(&c.RetryMax, time.Minute)

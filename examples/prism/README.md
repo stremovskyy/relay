@@ -93,8 +93,8 @@ Try `make prism PRISM_TRACE_PROCS=4` on a larger host.
 This controls how many goroutines can execute Go code simultaneously
 per replica. The four Relay slots also cover time spent waiting for I/O.
 
-Camera can wait for all 32 active tiles and still has one slot for dispatch.
-It yields a long wait after 15 seconds and resumes the same child run.
+Camera has 33 slots for a window of up to 32 tiles. After 15 seconds
+of waiting, it yields the slot and later resumes the same child run.
 
 Idle replicas check Redis every 10 ms. A local journal commit wakes Relay
 when work is due. A separate 50 ms MySQL scan picks up scheduled work and
@@ -133,8 +133,9 @@ include time spent waiting for children. The peak describes this tile
 only. The **Trace workers** bar below it covers all displayed tiles.
 
 The active tile window sets a second limit. For example, four active tiles
-can offer twelve bands. Three Trace replicas have twelve slots, but reserve
-one each for dispatch in remote math modes, leaving room for nine bands.
+can offer twelve bands. Three Trace replicas can run all twelve at once,
+including when each band submits packets to Mirror. Waiting for a packet
+occupies the band’s slot. Relay publishes the child request separately.
 Vector stages run in order within each packet. Independent axes in a
 scalar batch and packets from different bands can run concurrently.
 
@@ -242,9 +243,9 @@ is an RGB demonstration of optics and scheduling.
 Redis carries signed commands and replies. Each group owns a separate
 MySQL schema shared only by its replicas. An operation can also become a
 caller. [Child.Run](nested/child.go) submits with a key derived from its
-parent step, so retries observe the same child. Short waits use `relay.Recheck`
-to release scheduler slots. Trace reserves dispatch capacity while it
-waits for a packet. A retry replays the same deterministic packet sequence.
+parent step, so retries observe the same child. When a bounded wait expires,
+`relay.Recheck` releases the handler slot. Trace can wait up to the frame
+deadline. A retry replays the same deterministic packet sequence.
 
 [SubmitAtomic and BindAtomic](caller/render.go) pair admission and
 completion with their respective journal updates. Redis carries a short-lived

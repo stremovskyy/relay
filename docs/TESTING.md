@@ -30,7 +30,7 @@ Omit `CHAOS` for normal operation.
 | Command from the repository root | What to observe |
 |---|---|
 | `CHAOS=error CHAOS_SERVICE=sum make quickstart-distributed` | Submit a fresh key. The next handler returns a retryable error and Relay schedules another attempt on the same run. |
-| `CHAOS=crash CHAOS_SERVICE=tree make genesis` | Press Run. A worker exits with code 70 after claiming a task. The launcher restarts the process. Relay can reclaim the task once its 30-second lease expires. |
+| `CHAOS=crash CHAOS_SERVICE=tree make genesis` | Press Run. A worker exits with code 70 after claiming a task. The launcher restarts the process. Relay can reclaim the task once its 3-second lease expires. |
 | `CHAOS=delay CHAOS_SERVICE=trace make prism` | Start a large render. Docker pauses a replica for 2–4 seconds, then resumes it. Other replicas can still claim work. |
 | `CHAOS=network CHAOS_SERVICE=xor make virtualcpu` | Start a new program. Docker disconnects the replica from its private database and broker network for 2–4 seconds, then reconnects it. |
 
@@ -47,7 +47,7 @@ consume it on its next attempt. A pause or disconnect takes effect immediately.
 `CHAOS=check make check-prism`. The checks verify a second attempt with the
 same run ID after errors and crashes, and pending Redis work during pauses
 and network loss. They compare the sum, star positions, pixel bytes or CPU
-result. Four lease expirations alone take about two minutes. Repeated random
+result. Four default leases span about 12 seconds. Repeated random
 failures can still exhaust a deadline or retry budget. A handler that updates
 an external system needs its own idempotency guarantee.
 

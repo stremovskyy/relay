@@ -60,6 +60,14 @@ continues past full pages even when every run on the first page belongs
 to another version. SQL scans use the wake time, run ID and tenant as the
 cursor. Each pass of `Tick` reads one page.
 
+After a local commit the scheduler can claim a due run by key. A bounded
+queue combines duplicate hints for the same key. If another commit arrives
+during the claim, the scheduler checks that run again. A full queue requests
+a scan. If all slots are still busy at the next poll, the scan replaces
+queued hints that peers may have claimed in the meantime. Periodic scans
+also find deadlines, work from other replicas and missed hints.
+Every claim rechecks the journal under the same transaction rules.
+
 `Serve` shares the node's concurrency budget across due runs. In one transaction
 it can claim several independent tasks from the same run and reserve pending
 outbox deliveries. Handlers start only after commit. Their results can share a
@@ -160,9 +168,17 @@ A stop covers every partition, including records still being created.
 
 A running worker may claim outgoing messages in the transaction that
 accepts a submission, receives a delivery or commits results. Submission
-reserves a bounded queue slot first and leaves delivery to the scheduler
-if no slot is free. Publication starts only after
-commit. On failure the regular scheduler retries the durable outbox.
+reserves capacity in a separate publish queue before the transaction.
+The queue and its in-flight publishes together are bounded by `Concurrency`.
+Publication starts after commit. If the queue is full or publication fails,
+the scheduler retries the durable outbox.
+
+When all handler slots are occupied and a local caller is waiting, one
+periodic scan at a time can resend due messages for awaited runs. This
+pass cannot start another handler. A parent can therefore wait for a
+remote child even on a single-slot node. A child that needs a local
+handler still needs a free slot. Use a bounded wait and `Recheck` to
+release the parent slot, and avoid cycles between waiting services.
 
 A window of ordinary first-attempt successes stores the parent, the starting
 index and parallel arrays of inputs and outputs. A retry, effect, signal,

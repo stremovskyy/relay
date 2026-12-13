@@ -30,10 +30,6 @@ func main() {
 
 	var mirror nested.Child[prism.Packet, prism.Packet]
 
-	// Leave capacity for child dispatch for the entire band, including the
-	// gaps between packets. Rechecking halfway would replay the whole prefix.
-	slots := prism.Slots[service.Name]
-	busy := make(chan struct{}, slots-1)
 	prism.Trace.On(service).Bind(chaos.Wrap(func(call relay.Call, b prism.Band) (prism.Plane, error) {
 		if b.Channel < 0 || b.Channel > 2 {
 			return prism.Plane{}, relay.Reject("invalid_band")
@@ -42,15 +38,6 @@ func main() {
 		defer activity.Begin(b.Frame, call.RunID(), []string{"red", "green", "blue"}[b.Channel], 1)()
 
 		start := time.Now()
-
-		if b.Level != prism.Bands {
-			select {
-			case busy <- struct{}{}:
-				defer func() { <-busy }()
-			default:
-				return prism.Plane{}, relay.Recheck(call, 250*time.Millisecond)
-			}
-		}
 
 		deadline := time.UnixMilli(b.Until)
 

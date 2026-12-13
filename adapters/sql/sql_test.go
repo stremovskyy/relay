@@ -35,6 +35,24 @@ func TestConfiguration(t *testing.T) {
 			t.Fatalf("accepted %+v", bad)
 		}
 	}
+
+	for _, lease := range []time.Duration{0, 17 * time.Second} {
+		cfg.Lease = lease
+		q, err := New(new(sql.DB), MySQL, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		want := lease
+
+		if want == 0 {
+			want = 3 * time.Second
+		}
+
+		if q.cfg.Lease != want {
+			t.Fatalf("delivery lease %v, want %v", q.cfg.Lease, want)
+		}
+	}
 }
 
 func TestTransport(t *testing.T) {
@@ -77,6 +95,35 @@ func TestTransport(t *testing.T) {
 				return q
 			}
 
+			t.Run("interrupted acceptance", func(t *testing.T) {
+				ctx, cancel := context.WithTimeout(t.Context(), 7*time.Second)
+				defer cancel()
+
+				q := newQueue(t, 0)
+
+				if err := q.Publish(ctx, "worker", []byte("pending")); err != nil {
+					t.Fatal(err)
+				}
+
+				// The first receiver disappears after claim, before acceptance.
+				first, ok, err := q.queue.claim(ctx, "worker")
+
+				if err != nil || !ok {
+					t.Fatalf("first claim %v: %v", ok, err)
+				}
+
+				assertEmpty(t, ctx, q, "worker")
+				time.Sleep(3 * time.Second)
+				next, ok, err := q.queue.claim(ctx, "worker")
+
+				if err != nil || !ok || next.id != first.id || next.attempt != first.attempt+1 {
+					t.Fatalf("replacement claim %+v: %v", next, err)
+				}
+
+				if err := q.queue.remove(ctx, next); err != nil {
+					t.Fatal(err)
+				}
+			})
 			t.Run("retry and routing", func(t *testing.T) {
 				ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 				defer cancel()

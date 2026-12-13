@@ -13,6 +13,7 @@ import (
 // Closing done publishes err to all callers waiting for that start to finish.
 type worker struct {
 	results    resultQueue
+	ready      readyQueue
 	pending    chan struct{}
 	deliveries chan []message
 	cancel     context.CancelFunc
@@ -80,6 +81,7 @@ func (n *Node) start(parent context.Context) (*worker, error) {
 	ctx, cancel := context.WithCancel(parent)
 	w := &worker{
 		cancel: cancel, done: make(chan struct{}),
+		ready:   newReadyQueue(n.cfg.Concurrency * 4),
 		pending: make(chan struct{}, n.cfg.Concurrency), deliveries: make(chan []message, n.cfg.Concurrency),
 	}
 
@@ -177,8 +179,12 @@ func (n *Node) schedule(ctx context.Context, keys []store.Key, w *worker) {
 	free := n.cfg.Concurrency
 	released := make(chan int, free)
 	var wg sync.WaitGroup
+	var recovery sync.Mutex
 	ticker := time.NewTicker(n.cfg.PollInterval)
 	defer ticker.Stop()
+
+	local := false
+	var hints []store.Key
 
 	if len(keys) == n.cfg.Concurrency*4 {
 		n.notify()
@@ -196,12 +202,17 @@ func (n *Node) schedule(ctx context.Context, keys []store.Key, w *worker) {
 			slots := max(1, free/len(keys))
 			key := keys[0]
 			keys = keys[1:]
+
+			if !w.ready.begin(key, local) {
+				continue
+			}
+
 			free -= slots
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
 
-				if err := n.process(ctx, key, slots, released); err != nil && ctx.Err() == nil {
+				if err := n.processClaim(ctx, key, slots, released, w); err != nil && ctx.Err() == nil {
 					n.cfg.Logger.ErrorContext(
 						ctx,
 						"relay processing failed",
@@ -217,27 +228,38 @@ func (n *Node) schedule(ctx context.Context, keys []store.Key, w *worker) {
 		}
 
 		var wake <-chan struct{}
-		var deliveries <-chan []message
+		var ready <-chan store.Key
 
 		if free > 0 {
 			wake = n.wake
-			deliveries = w.deliveries
+			ready = w.ready.keys
 		}
 
 		select {
-		case batch := <-deliveries:
-			<-w.pending
-			free--
+		case batch := <-w.deliveries:
+			// A parent may be waiting in the last handler slot. Publication
+			// has its own bounded capacity, reserved before the submit commit.
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
 
 				n.publishCommitted(ctx, batch)
-				released <- 1
+				<-w.pending
 			}()
 		case slots := <-released:
 			free += slots
+		case key := <-ready:
+			// Take only hints we can claim now. Leave any backlog in the
+			// queue so the next periodic scan can refresh it.
+			hints = append(hints[:0], key)
+
+			for range min(free-1, len(ready)) {
+				hints = append(hints, <-ready)
+			}
+
+			keys, local = hints, true
 		case <-wake:
+			local = false
 			var err error
 			keys, err = n.scan(ctx)
 			if err != nil {
@@ -251,9 +273,68 @@ func (n *Node) schedule(ctx context.Context, keys []store.Key, w *worker) {
 			}
 		case <-ctx.Done():
 		case <-ticker.C:
+			if free == 0 {
+				w.ready.discardQueued()
+			}
+
 			n.notify()
+
+			// A lost child delivery must remain retryable even if every
+			// handler is waiting for a remote result.
+			if free == 0 && n.hasWaiters() && recovery.TryLock() {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					defer recovery.Unlock()
+
+					n.retryAwaited(ctx)
+				}()
+			}
 		}
 	}
 
 	wg.Wait()
+}
+
+func (n *Node) hasWaiters() bool {
+	n.waitMu.Lock()
+	defer n.waitMu.Unlock()
+
+	return len(n.waiters) > 0
+}
+
+// One fallback pass can send due envelopes, but cannot claim another
+// handler. The journal still owns delivery deadlines and deduplication.
+func (n *Node) retryAwaited(ctx context.Context) {
+	keys, err := n.scan(ctx)
+	if err != nil {
+		if ctx.Err() == nil {
+			n.cfg.Logger.ErrorContext(ctx, "relay scan failed", "service", n.cfg.Service, "error", err)
+		}
+
+		return
+	}
+
+	for _, key := range keys {
+		n.waitMu.Lock()
+		waiting := len(n.waiters[key]) != 0
+		n.waitMu.Unlock()
+
+		if !waiting {
+			continue
+		}
+
+		if err := n.process(ctx, key, 0, nil); err != nil && ctx.Err() == nil {
+			n.cfg.Logger.ErrorContext(
+				ctx,
+				"relay delivery failed",
+				"service",
+				n.cfg.Service,
+				"run",
+				key.Run,
+				"error",
+				err,
+			)
+		}
+	}
 }

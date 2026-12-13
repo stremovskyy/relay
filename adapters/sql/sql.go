@@ -24,7 +24,7 @@ const (
 	PostgreSQL = sqldialect.PostgreSQL
 )
 
-// Config scopes delivery to a namespace. The default poll interval is 100 ms and the default lease is 30 seconds.
+// Config scopes delivery to a namespace. The default poll interval is 100 ms and the default lease is 3 seconds.
 type Config struct {
 	Namespace    string
 	PollInterval time.Duration
@@ -64,7 +64,7 @@ func New(db *sql.DB, dialect Dialect, cfg Config) (*Transport, error) {
 	}
 
 	if cfg.Lease == 0 {
-		cfg.Lease = 30 * time.Second
+		cfg.Lease = 3 * time.Second
 	}
 
 	if cfg.PollInterval < 0 || cfg.Lease < time.Millisecond {

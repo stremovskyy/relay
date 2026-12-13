@@ -81,7 +81,7 @@ const roles = {
   camera:
     'Each tile opens one exposure. Camera fans out to independent red, green and blue bands, then sends their combined result to Film.',
   trace:
-    'One handler traces one colour band. Each replica reserves one slot for dispatch in remote math modes. Add replicas to run more bands at once.',
+    'One handler traces one colour band. A band keeps its slot while waiting for remote math. Add replicas to run more bands at once.',
   mirror:
     'Processes packets from independent bands concurrently. In Vector and Scalar modes it waits for the three ordered vector stages.',
   vector:
@@ -377,7 +377,7 @@ function timeline(tile) {
 
 function capacity() {
   if (!frame?.Slots) return;
-  const slots = frame.Slots.trace - (frame.Level === 'bands' ? 0 : 1);
+  const slots = frame.Slots.trace;
   const limit = Math.min(frame.Window, frame.Total);
   const max = Math.min(limit * 3, activeTrace.length * slots);
   $('#capacity').textContent =
@@ -390,8 +390,7 @@ function capacity() {
     activeTrace.length +
     ' Trace replica' +
     (activeTrace.length === 1 ? '' : 's') +
-    '.' +
-    (frame.Level === 'bands' ? '' : ' Each reserves one slot for child runs.');
+    '.';
   for (const role of Object.keys(roles)) {
     const row = $('#' + role);
     const replicas = Number(row.querySelector('.step span').textContent);
@@ -567,7 +566,7 @@ $('#expand').onclick = () => $('#screen').requestFullscreen();
 
 const columnNotes = [
   'Completed calls in the tiles shown. Retries and separate pixel probes are excluded. Hover a count for the exact value.',
-  'Total configured concurrency for this group. Slots can also be occupied by dispatch or waiting on another service.',
+  'Total configured concurrency for this group. A handler waiting for another service still occupies its slot.',
   'Running instances of the service. Change the count from 1 to 8. Replicas share the same queue and compete for tasks.',
 ];
 document

@@ -203,7 +203,9 @@ Competing receivers claim a message by advancing its attempt counter before
 calling Relay. No database connection stays reserved during acceptance.
 The adapter deletes an accepted message only if its attempt still owns it.
 An interrupted or failed acceptance becomes eligible again after the lease
-(default 30 seconds). Set `Lease` to cover acceptance and ACK publication.
+(default 3 seconds). Set the SQL transport's `Lease` to cover acceptance
+and ACK publication. This delivery lease is independent of the worker's
+renewable task lease. An expired delivery can be received again.
 Handlers execute later from the journal. The consumer retries recognized
 connection and transaction failures with jittered backoff capped at five
 seconds. The node calls `queue.Check` during startup. Schema, permission

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -514,5 +515,71 @@ func TestPublishOnlyAfterCommit(t *testing.T) {
 
 	if err != nil || deliveries != 1 {
 		t.Fatalf("retry count %d: %v", deliveries, err)
+	}
+}
+
+func TestParentCanWaitWithOneSlotAndLostChildDelivery(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+
+	var child WorkflowClient[int, int]
+	var parents, children atomic.Int32
+	caller := NewService("parent")
+	provider := NewService("child")
+	square := NewOperation[int, int]("child", "square").ReadOnly()
+
+	square.On(provider).BindFunc(func(i int) int { children.Add(1); return i * i })
+	nested := NewOperation[int, int](caller, "nested").ReadOnly().Bind(func(call Call, input int) (int, error) {
+		parents.Add(1)
+		r, err := child.ForTenant(call.Tenant()).
+			WithKey(call.OperationKey("square")).
+			WithInput(input).
+			Submit(call.Context())
+		if err != nil {
+			return 0, err
+		}
+
+		return r.Wait(call.Context())
+	})
+	cluster := newCluster(t, nil, caller, provider)
+	parent := cluster.nodes[0]
+	parent.cfg.Concurrency = 1
+	parent.cfg.PollInterval = 5 * time.Millisecond
+	child = registered(t, parent, Pipe[int, int]("square").Then(square).MustBuild())
+	client := registered(t, parent, Pipe[int, int]("parent").Then(nested).MustBuild()).ForTenant("t")
+	var dropped atomic.Bool
+	cluster.bus.Filter(func(p memory.Packet) (int, error) {
+		if p.Target == "child" && dropped.CompareAndSwap(false, true) {
+			// The first publish succeeded at the sender, but no ACK will arrive.
+			cluster.clock.Advance(20 * time.Millisecond)
+
+			return 0, nil
+		}
+
+		return 1, nil
+	})
+
+	for _, n := range cluster.nodes {
+		if err := n.Start(ctx); err != nil {
+			t.Fatal(err)
+		}
+
+		defer n.Stop()
+	}
+
+	r, err := client.WithInput(7).Submit(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if v, err := r.Wait(ctx); err != nil || v != 49 || !dropped.Load() || parents.Load() != 1 || children.Load() != 1 {
+		t.Fatalf(
+			"result %v parents %d children %d dropped %v: %v",
+			v,
+			parents.Load(),
+			children.Load(),
+			dropped.Load(),
+			err,
+		)
 	}
 }

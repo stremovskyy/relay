@@ -18,7 +18,6 @@ import (
 // Child runs a workflow from a read-only parent operation.
 type Child[I, O any] struct {
 	client   relay.WorkflowClient[I, O]
-	waits    chan struct{}
 	activity *control.Activity
 }
 
@@ -41,7 +40,6 @@ func (c *Child[I, O]) Serve(
 
 	defer closeConnections()
 
-	c.waits = make(chan struct{}, slots-1)
 	c.client, err = relay.Register(node, plan)
 	if err != nil {
 		return err
@@ -51,7 +49,7 @@ func (c *Child[I, O]) Serve(
 }
 
 // Run uses the parent step, not the attempt or replica, as the child identity.
-// Never hold a scheduler slot indefinitely while waiting for its own outbox.
+// Recheck a long wait without changing the identity of the child.
 func (c *Child[I, O]) Run(call relay.Call, frame int64, name string, input I) (O, string, error) {
 	ctx, cancel := context.WithTimeout(call.Context(), 2*time.Second)
 	defer cancel()
@@ -59,8 +57,7 @@ func (c *Child[I, O]) Run(call relay.Call, frame int64, name string, input I) (O
 	return c.RunContext(ctx, call, frame, name, input)
 }
 
-// RunContext lets a band wait for its next packet while retaining a
-// reserved dispatch slot. Stop interrupts this wait at the caller.
+// RunContext lets a band interrupt a packet wait when the frame stops.
 func (c *Child[I, O]) RunContext(
 	ctx context.Context,
 	call relay.Call,
@@ -79,22 +76,6 @@ func (c *Child[I, O]) RunContext(
 		}
 
 		return zero, "", relay.Retry("child_submission", time.Second)
-	}
-
-	// Keep one slot free to dispatch children, including on a single replica.
-	// Under load, suspend the parent and re-open the same child on wake.
-	select {
-	case c.waits <- struct{}{}:
-		defer func() { <-c.waits }()
-	default:
-		status, err := run.Status(call.Context())
-		if err != nil {
-			return zero, run.ID, relay.Retry("child_status", time.Second)
-		}
-
-		if !status.State.Terminal() && status.State != relay.RequiresAttention {
-			return zero, run.ID, relay.Recheck(call, 100*time.Millisecond)
-		}
 	}
 
 	defer c.activity.Wait(frame, run.ID)()

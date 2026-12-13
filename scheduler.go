@@ -123,6 +123,10 @@ func (n *Node) claimFrom(s *runState, now int64, limit int, ids []string) ([]att
 
 // Commit lease tokens and retry deadlines before running handlers or publishing.
 func (n *Node) process(ctx context.Context, key store.Key, slots int, released chan<- int) error {
+	return n.processClaim(ctx, key, slots, released, nil)
+}
+
+func (n *Node) processClaim(ctx context.Context, key store.Key, slots int, released chan<- int, w *worker) error {
 	var tasks []attempt
 	var messages []message
 	claimStart := time.Now()
@@ -140,6 +144,15 @@ func (n *Node) process(ctx context.Context, key store.Key, slots int, released c
 		}
 
 		messages = n.claimMessages(s, now)
+
+		if slots == 0 {
+			if len(messages) == 0 {
+				return errUnchanged
+			}
+
+			return nil
+		}
+
 		limit := slots
 
 		if len(messages) > 0 && limit > 1 {
@@ -175,6 +188,10 @@ func (n *Node) process(ctx context.Context, key store.Key, slots int, released c
 
 		return err
 	}, nil, claim)
+
+	if w != nil && !w.ready.finish(key) {
+		n.notify()
+	}
 
 	// Tick runs a single pass inline. Serve returns unused capacity promptly
 	// and gives back each occupied slot only after its work has settled.

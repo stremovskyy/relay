@@ -459,3 +459,52 @@ func TestWorkerStopsAroundExternalResponse(t *testing.T) {
 		})
 	}
 }
+
+func TestDefaultLeaseReclaimsCrashedAttemptAndFencesLateResult(t *testing.T) {
+	ctx := context.Background()
+	c, run, _ := startSignalTest(t, 2, func(call Call, _ string) (string, error) {
+		if call.Attempt() == 1 {
+			return "old", nil
+		}
+
+		return "new", nil
+	})
+	n := c.nodes[0]
+	n.cfg.Lease = 0
+
+	if err := n.cfg.prepare(false); err != nil {
+		t.Fatal(err)
+	}
+
+	key := n.key(run.Tenant, run.ID)
+	first := claimWindow(t, n, key, 1)[0]
+	late := n.execute(ctx, key, first)
+	c.clock.Advance(3*time.Second - time.Millisecond)
+
+	if keys, err := n.scan(ctx); err != nil || len(keys) != 0 {
+		t.Fatalf("early takeover %v: %v", keys, err)
+	}
+
+	c.clock.Advance(time.Millisecond)
+	next := claimWindow(t, n, key, 1)
+
+	if len(next) != 1 || next[0].task.Token <= first.task.Token {
+		t.Fatal("replacement did not acquire a new token at expiry")
+	}
+
+	if _, err := n.complete(ctx, key, []*taskResult{late}, false); err != nil || !errors.Is(late.err, ErrFenced) {
+		t.Fatalf("stale write: %v, %v", late.err, err)
+	}
+
+	result := n.execute(ctx, key, next[0])
+
+	if _, err := n.complete(ctx, key, []*taskResult{result}, false); err != nil {
+		t.Fatal(err)
+	}
+
+	snap, err := run.Snapshot(ctx)
+
+	if err != nil || snap.State != Succeeded || string(snap.Result) != "\"new\"" {
+		t.Fatalf("replacement result: %+v %v", snap, err)
+	}
+}

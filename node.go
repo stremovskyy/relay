@@ -388,8 +388,11 @@ func (n *Node) transact(
 		n.publishResult(key, result)
 	}
 
-	if due && n.worker.Load() != nil {
-		n.notify()
+	if due {
+		if w := n.worker.Load(); w != nil && !w.ready.offer(key) {
+			// The journal owns the work even if the hint queue is full.
+			n.notify()
+		}
 	}
 
 	return nil
