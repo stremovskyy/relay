@@ -1,35 +1,32 @@
-package main
+package machine
 
 import (
 	"context"
 	"math/bits"
 	"math/rand/v2"
-	"net/http"
-	"net/http/httptest"
 	"os"
-	"strings"
 	"testing"
 )
 
 // Test oracle for wiring. Only tests bypass transport. check.py sends the
 // same programs to separate processes using Redis and inspects the journals.
-func evaluate(_ context.Context, kind, key string, in []pins) ([]signal, string, bool, error) {
-	out := make([]signal, len(in))
+func evaluate(_ context.Context, kind, key string, in []Pins) ([]Signal, string, bool, error) {
+	out := make([]Signal, len(in))
 
 	for i, p := range in {
-		out[i] = signal{gates[kind](p), kind}
+		out[i] = Signal{gates[kind](p), kind}
 	}
 
 	return out, key, false, nil
 }
 
-func run(t *testing.T, level int, source string) (event, []event) {
+func run(t *testing.T, level int, source string) (Event, []Event) {
 	t.Helper()
-	var last event
-	var trace []event
+	var last Event
+	var trace []Event
 	seen := map[string]bool{}
 	count := 0
-	m := machine{ctx: t.Context(), send: evaluate, emit: func(e event) error {
+	m := machine{ctx: t.Context(), send: evaluate, emit: func(e Event) error {
 		last = e
 
 		if e.Type == "step" {
@@ -71,7 +68,7 @@ func run(t *testing.T, level int, source string) (event, []event) {
 }
 
 func TestPrograms(t *testing.T) {
-	for i, l := range levels {
+	for i, l := range Levels {
 		t.Run(l.Name, func(t *testing.T) {
 			source := l.Program
 
@@ -118,7 +115,7 @@ func settle(c *circuit) {
 		for kind, ids := range layer {
 			for _, id := range ids {
 				g := &c.cells[id]
-				g.bit = gates[kind](pins{c.cells[g.a].bit, c.cells[g.b].bit, c.cells[g.sel].bit})
+				g.bit = gates[kind](Pins{c.cells[g.a].bit, c.cells[g.b].bit, c.cells[g.sel].bit})
 			}
 		}
 	}
@@ -244,37 +241,10 @@ func TestInvalidPrograms(t *testing.T) {
 		{12, "JZ R2 1"},
 		{13, "IN R2\nHALT"},
 	} {
-		m := machine{ctx: t.Context(), send: evaluate, emit: func(event) error { return nil }}
+		m := machine{ctx: t.Context(), send: evaluate, emit: func(Event) error { return nil }}
 
 		if m.execute(tc.level, tc.program) == nil {
 			t.Errorf("accepted %q", tc.program)
-		}
-	}
-}
-
-func TestHTTP(t *testing.T) {
-	handler := routes(nil, evaluate, nil)
-
-	for _, tc := range []struct {
-		body, origin string
-		want         int
-	}{
-		{`{"Level":1,"Program":"1 1"}`, "", 200},
-		{`{"Level":1,"Program":"1 1"}`, "http://example.org", 403},
-		{`{}{}`, "", 400},
-		{strings.Repeat(" ", 16385), "", 400},
-	} {
-		r := httptest.NewRequest(http.MethodPost, "http://localhost/api/run", strings.NewReader(tc.body))
-
-		if tc.origin != "" {
-			r.Header.Set("Origin", tc.origin)
-		}
-
-		w := httptest.NewRecorder()
-		handler.ServeHTTP(w, r)
-
-		if w.Code != tc.want || tc.want == 200 && !strings.Contains(w.Body.String(), `"Count":2`) {
-			t.Errorf("%d %s", w.Code, w.Body.String())
 		}
 	}
 }

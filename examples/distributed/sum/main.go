@@ -12,20 +12,15 @@ import (
 
 func main() {
 	service := relay.NewService(contracts.SumService)
-	contracts.Sum.On(service).Bind(chaos.Wrap(relay.Func(addNumbers)))
+	contracts.Sum.On(service).Bind(chaos.Wrap(relay.Func(sum)))
 
 	if err := worker.Serve(service); err != nil {
 		log.Fatal(err)
 	}
 }
 
-func addNumbers(numbers []int) int {
-	total := 0
-
-	for _, n := range numbers {
-		total += n
-	}
-
+func sum(numbers []int) int {
+	total := addNumbers(numbers)
 	fmt.Printf("Adding %v = %d\n", numbers, total)
 
 	return total

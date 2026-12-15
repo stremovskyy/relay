@@ -174,7 +174,7 @@ _start:
     ebreak
 ''', '42')
 assert trace[0]['PC'] == '12' and trace[0]['x10'] == '41'
-_, _, trace = execute(10, Path('programs/sum.s').read_text(), '169')
+_, _, trace = execute(10, Path('machine/programs/sum.s').read_text(), '169')
 assert [row['x7'] for row in trace if row['PC'] == '20'] == ['25', '144']
 execute(10, '02a00513\n00100073', '42')
 

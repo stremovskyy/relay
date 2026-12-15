@@ -4,7 +4,6 @@ package algebra
 import (
 	"math"
 
-	"github.com/stremovskyy/relay"
 	"github.com/stremovskyy/relay/examples/prism"
 )
 
@@ -36,7 +35,7 @@ func Local(p *prism.Packet) {
 // for the arithmetic. Values stay in lane order through every fan-in.
 func Step(p *prism.Packet, name, worker string, remote Evaluate) error {
 	if !p.Valid() {
-		return relay.Reject("invalid_packet")
+		return prism.Invalid("invalid_packet")
 	}
 
 	p.VectorCalls++
@@ -60,7 +59,7 @@ func Step(p *prism.Packet, name, worker string, remote Evaluate) error {
 		}
 
 		if len(values) != len(columns) {
-			return nil, relay.Reject("missing_columns")
+			return nil, prism.Invalid("missing_columns")
 		}
 
 		batch := prism.Batch{Run: run}
@@ -68,7 +67,7 @@ func Step(p *prism.Packet, name, worker string, remote Evaluate) error {
 
 		for i, v := range values {
 			if len(v.Data) != len(p.Lanes) {
-				return nil, relay.Reject("missing_lanes")
+				return nil, prism.Invalid("missing_lanes")
 			}
 
 			out[i] = v.Data
@@ -188,7 +187,7 @@ func Step(p *prism.Packet, name, worker string, remote Evaluate) error {
 		}
 
 	default:
-		return relay.Reject("invalid_stage")
+		return prism.Invalid("invalid_stage")
 	}
 
 	for i, f := range factors {

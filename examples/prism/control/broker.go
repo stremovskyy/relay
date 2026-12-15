@@ -31,7 +31,23 @@ func (s Broker) Check(ctx context.Context, frame int64) (bool, error) {
 }
 
 // Watch interrupts both local computation and waits for child runs.
-func (b Broker) Watch(ctx context.Context, frame int64, cancel context.CancelFunc) {
+// The caller releases the watcher before returning from the handler.
+func (b Broker) Watch(parent context.Context, frame int64, deadline time.Time) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithDeadline(parent, deadline)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+
+		b.watch(ctx, frame, cancel)
+	}()
+
+	return ctx, func() {
+		cancel()
+		<-done
+	}
+}
+
+func (b Broker) watch(ctx context.Context, frame int64, cancel context.CancelFunc) {
 	ticker := time.NewTicker(300 * time.Millisecond)
 	defer ticker.Stop()
 

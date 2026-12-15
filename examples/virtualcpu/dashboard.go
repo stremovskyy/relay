@@ -16,12 +16,13 @@ import (
 
 	"github.com/redis/go-redis/v9"
 	"github.com/stremovskyy/relay"
+	"github.com/stremovskyy/relay/examples/virtualcpu/machine"
 )
 
 //go:embed web
 var assets embed.FS
 
-func routes(node *relay.Node, send dispatch, broker *redis.Client) http.Handler {
+func routes(node *relay.Node, send machine.Dispatch, broker *redis.Client) http.Handler {
 	mux := http.NewServeMux()
 	var running sync.RWMutex
 	mux.HandleFunc("POST /api/scale", scaler(broker, &running))
@@ -30,7 +31,7 @@ func routes(node *relay.Node, send dispatch, broker *redis.Client) http.Handler 
 	mux.HandleFunc("GET /api/cluster", cluster(broker))
 	mux.HandleFunc("GET /api/levels", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(levels)
+		json.NewEncoder(w).Encode(machine.Levels)
 	})
 	mux.HandleFunc("GET /api/runs/{id}", func(w http.ResponseWriter, r *http.Request) {
 		status, err := node.Status(r.Context(), "demo", r.PathValue("id"))
@@ -78,7 +79,7 @@ func routes(node *relay.Node, send dispatch, broker *redis.Client) http.Handler 
 		w.Header().Set("Cache-Control", "no-store")
 		enc := json.NewEncoder(w)
 		start := time.Now()
-		m := machine{ctx: ctx, key: key, send: send, emit: func(e event) error {
+		emit := func(e machine.Event) error {
 			if e.Type == "done" {
 				e.ElapsedMicros = time.Since(start).Microseconds()
 			}
@@ -88,17 +89,18 @@ func routes(node *relay.Node, send dispatch, broker *redis.Client) http.Handler 
 			}
 
 			return http.NewResponseController(w).Flush()
-		}}
+		}
 
-		if err := m.execute(req.Level, req.Program); err != nil {
-			enc.Encode(event{Type: "error", Result: err.Error(), Count: m.count})
+		count, err := machine.Run(ctx, key, req.Level, req.Program, send, emit)
+		if err != nil {
+			enc.Encode(machine.Event{Type: "error", Result: err.Error(), Count: count})
 		}
 	})
 
 	return http.NewCrossOriginProtection().Handler(mux)
 }
 
-func dashboard(ctx context.Context, node *relay.Node, send dispatch, broker *redis.Client) error {
+func dashboard(ctx context.Context, node *relay.Node, send machine.Dispatch, broker *redis.Client) error {
 	s := http.Server{
 		Addr:         ":8080",
 		Handler:      routes(node, send, broker),

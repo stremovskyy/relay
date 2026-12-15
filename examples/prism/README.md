@@ -206,21 +206,27 @@ selected layer once all tiles arrive.
 
 ## Read the code
 
-Start with the [shared contracts](contract.go) and two short pipelines.
+Start with the [shared contracts](contracts/operations.go) and two short pipelines.
 
 ```go
 // caller
 render := relay.Pipe[prism.Patch, int]("render-tile").
-    Then(prism.Expose).
+    Then(contracts.Expose).
     Then(save).
     MustBuild()
 
 // camera
 plan := relay.Pipe[[]prism.Band, prism.Tile]("exposure").
-    Each(prism.Trace).
-    Then(prism.Develop).
+    Each(contracts.Trace).
+    Then(contracts.Develop).
     MustBuild()
 ```
+
+The [render data](render.go), [scalar math](math.go), [algebra](algebra/packet.go)
+and [optics](optics/trace.go) have no Relay dependency. The services bind
+operations and supply the callbacks that send work to another group.
+For example, [Trace](trace/handler.go) gives each packet a stable child
+key and passes the result back to the renderer.
 
 | Group | Responsibility |
 | --- | --- |
@@ -247,7 +253,7 @@ parent step, so retries observe the same child. When a bounded wait expires,
 `relay.Recheck` releases the handler slot. Trace can wait up to the frame
 deadline. A retry replays the same deterministic packet sequence.
 
-[SubmitAtomic and BindAtomic](caller/render.go) pair admission and
+[SubmitAtomic and BindAtomic](caller/workflow.go) pair admission and
 completion with their respective journal updates. Redis carries a short-lived
 stop signal and progress samples. MySQL fences late results from stopped
 and replaced frames. A child already dispatched may finish independently.

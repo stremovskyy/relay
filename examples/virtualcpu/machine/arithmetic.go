@@ -1,4 +1,4 @@
-package main
+package machine
 
 func (c *circuit) half(a, b wire) (wire, wire) {
 	return c.binary("XOR", a, b), c.binary("AND", a, b)

@@ -4,13 +4,12 @@ import (
 	"encoding/binary"
 	"math"
 
-	"github.com/stremovskyy/relay"
 	"github.com/stremovskyy/relay/examples/prism"
 )
 
 func Develop(planes []prism.Plane) (prism.Tile, error) {
 	if len(planes) != 3 || !planes[0].Patch.Valid() {
-		return prism.Tile{}, relay.Reject("invalid_planes")
+		return prism.Tile{}, prism.Invalid("invalid_planes")
 	}
 
 	tile := prism.Tile{Patch: planes[0].Patch}
@@ -20,7 +19,7 @@ func Develop(planes []prism.Plane) (prism.Tile, error) {
 
 	for c, plane := range planes {
 		if plane.Patch != tile.Patch || plane.Channel != c || len(plane.Data) != count*4 {
-			return prism.Tile{}, relay.Reject("mismatched_channels")
+			return prism.Tile{}, prism.Invalid("mismatched_channels")
 		}
 
 		tile.Bands[c] = plane.Stats

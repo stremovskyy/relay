@@ -13,6 +13,7 @@ import (
 	"github.com/stremovskyy/relay"
 	"github.com/stremovskyy/relay/examples/infra/worker"
 	"github.com/stremovskyy/relay/examples/prism"
+	"github.com/stremovskyy/relay/examples/prism/contracts"
 	"github.com/stremovskyy/relay/examples/prism/control"
 )
 
@@ -44,14 +45,14 @@ func serve() error {
 		return commit(tx, t)
 	})
 	render := relay.Pipe[prism.Patch, int]("render-tile").
-		Then(prism.Expose).
+		Then(contracts.Expose).
 		Then(save).
 		MustBuild()
 	probe := relay.Pipe[prism.Patch, prism.Tile]("probe").
-		Then(prism.Expose).
+		Then(contracts.Expose).
 		MustBuild()
 
-	node, db, closeConnections, err := worker.Connect(service, prism.Slots[service.Name], prism.BrokerPoll)
+	node, db, closeConnections, err := worker.Connect(service, control.Slots[service.Name], control.BrokerPoll)
 	if err != nil {
 		return err
 	}

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
+	"github.com/stremovskyy/relay/examples/virtualcpu/machine"
 )
 
 // Only run.sh controls Compose. Serialize changes and keep the configuration
@@ -26,7 +27,7 @@ func scaler(broker *redis.Client, running *sync.RWMutex) http.HandlerFunc {
 		decoder.DisallowUnknownFields()
 
 		if decoder.Decode(&req) != nil || decoder.Decode(&struct{}{}) != io.EOF ||
-			gates[req.Gate] == nil || req.Replicas < 1 || req.Replicas > 4 {
+			machine.Gate(req.Gate) == nil || req.Replicas < 1 || req.Replicas > 4 {
 			http.Error(w, "Choose a gate and 1–4 replicas", http.StatusBadRequest)
 
 			return

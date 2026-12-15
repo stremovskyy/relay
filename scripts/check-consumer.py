@@ -90,7 +90,8 @@ func TestVersion(t *testing.T) {{
 
     run('test', '-mod=mod', '-count=1', '.')
     run('test', '-mod=readonly', '-count=1', str(ROOT / 'quickstart_test.go'))
-    run('run', '-mod=readonly', str(ROOT / 'examples/quickstart/main.go'))
+    quickstart = ROOT / 'examples/quickstart'
+    run('run', '-mod=readonly', str(quickstart / 'main.go'), str(quickstart / 'math.go'))
     run('install', '-mod=readonly', MODULE + '/cmd/...')
     contracts = app / 'contracts'
     contracts.mkdir()

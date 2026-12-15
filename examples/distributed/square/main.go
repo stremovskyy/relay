@@ -13,17 +13,17 @@ import (
 
 func main() {
 	service := relay.NewService(contracts.SquareService)
-	contracts.Square.On(service).Bind(chaos.Wrap(relay.Func(squareNumber)))
+	contracts.Square.On(service).Bind(chaos.Wrap(relay.Func(slowSquare)))
 
 	if err := worker.Serve(service); err != nil {
 		log.Fatal(err)
 	}
 }
 
-func squareNumber(n int) int {
-	// Give the second replica time to claim the other item in this tiny batch.
+// Give both replicas a chance to claim work in the two-item demo.
+func slowSquare(n int) int {
 	time.Sleep(500 * time.Millisecond)
-	result := n * n
+	result := squareNumber(n)
 	fmt.Printf("%d squared = %d\n", n, result)
 
 	return result

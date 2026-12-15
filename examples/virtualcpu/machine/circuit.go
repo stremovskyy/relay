@@ -1,4 +1,4 @@
-package main
+package machine
 
 import (
 	"context"
@@ -124,11 +124,11 @@ type batch struct {
 	Reopened      bool
 	SampleWorker  string
 	Workers       map[string]int
-	Pins          pins
+	Pins          Pins
 	Bit           bool
 }
 
-type event struct {
+type Event struct {
 	ElapsedMicros int64 `json:",omitempty"`
 	Type          string
 	Instruction   string            `json:",omitempty"`
@@ -142,9 +142,9 @@ type event struct {
 type machine struct {
 	ctx  context.Context
 	key  string
-	send dispatch
+	send Dispatch
 
-	emit func(event) error
+	emit func(Event) error
 
 	tick, count int
 }
@@ -193,7 +193,7 @@ func (m *machine) clock(c *circuit, label string) error {
 			m.count += len(g.ids)
 		}
 
-		if err := m.emit(event{
+		if err := m.emit(Event{
 			Type: "layer", Instruction: label, Depth: depth + 1, Layers: len(c.layers),
 			Batches: results, Count: m.count,
 		}); err != nil {
@@ -205,11 +205,11 @@ func (m *machine) clock(c *circuit, label string) error {
 }
 
 func (m *machine) evaluate(c *circuit, kind string, ids []wire) (batch, error) {
-	input := make([]pins, len(ids))
+	input := make([]Pins, len(ids))
 
 	for j, id := range ids {
 		g := c.cells[id]
-		input[j] = pins{c.cells[g.a].bit, c.cells[g.b].bit, c.cells[g.sel].bit}
+		input[j] = Pins{c.cells[g.a].bit, c.cells[g.b].bit, c.cells[g.sel].bit}
 	}
 
 	// The first wire uniquely identifies the batch inside this circuit.

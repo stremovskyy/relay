@@ -23,15 +23,15 @@ go run ./examples/quickstart
 Sum of squares of [5 12] = 169
 ```
 
-[main.go](examples/quickstart/main.go) registers two ordinary Go functions
+[main.go](examples/quickstart/main.go) registers the two [math functions](examples/quickstart/math.go)
 and connects them in one workflow. The snippets below form the body of
 `calculate() error`. Only `main` calls `log.Fatal`, after cleanup has finished.
 
 ```go
 mathService := relay.NewService("math")
 
-square := relay.NewOperation(mathService, "square", relay.Func(squareNumberHandler)).ReadOnly()
-sum := relay.NewOperation(mathService, "sum", relay.Func(addNumbersHandler)).ReadOnly()
+square := relay.NewOperation(mathService, "square", relay.Func(squareNumber)).ReadOnly()
+sum := relay.NewOperation(mathService, "sum", relay.Func(addNumbers)).ReadOnly()
 
 sumOfSquares := relay.Pipe[[]int, int]("sum-of-squares").
     Each(square).
@@ -98,6 +98,9 @@ The [memory adapter](adapters/memory/config.go) creates a private queue and
 journal for the example. It disables message authentication. All data is
 lost when the process exits. To see Relay retry just the addition, run
 `go test -v quickstart_test.go` and read the [retry test](quickstart_test.go).
+
+[Explore the examples by Relay feature](examples/README.md) to find the workflow,
+worker bindings and computation in each demo.
 
 ## Distributed Quickstart
 

@@ -8,6 +8,7 @@ import (
 	"github.com/stremovskyy/relay/examples/infra/chaos"
 	"github.com/stremovskyy/relay/examples/infra/worker"
 	"github.com/stremovskyy/relay/examples/prism"
+	"github.com/stremovskyy/relay/examples/prism/contracts"
 	"github.com/stremovskyy/relay/examples/prism/control"
 )
 
@@ -21,7 +22,7 @@ func main() {
 	activity := control.Track(service.Name, name)
 	defer activity.Close()
 
-	prism.Calculate.On(service).Bind(chaos.Wrap(func(call relay.Call, e prism.Columns) (prism.Values, error) {
+	contracts.Calculate.On(service).Bind(chaos.Wrap(func(call relay.Call, e prism.Columns) (prism.Values, error) {
 		defer activity.Begin(e.Frame, call.RunID(), e.Op, len(e.A))()
 
 		result, err := prism.CalculateColumn(e)
@@ -31,10 +32,10 @@ func main() {
 
 		result.Worker = name
 
-		return result, err
+		return result, contracts.Failure(err)
 	}))
 
-	if err := worker.ServeWith(service, prism.Slots[service.Name], prism.BrokerPoll); err != nil {
+	if err := worker.ServeWith(service, control.Slots[service.Name], control.BrokerPoll); err != nil {
 		log.Fatal(err)
 	}
 }

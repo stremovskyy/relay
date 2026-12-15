@@ -81,6 +81,9 @@ the number of calls in the worker logs. It removes the test project on exit.
 ## How the work is shared
 
 Only [caller/main.go](caller/main.go) defines the workflow.
+[workflow.go](caller/workflow.go) submits a request by key and reads its
+status by ID. The [square](square/math.go) and [sum](sum/math.go) functions
+know only the numbers. Their workers handle logging and fault injection.
 
 ```go
 sumOfSquares := relay.Pipe[[]int, int]("sum-of-squares").

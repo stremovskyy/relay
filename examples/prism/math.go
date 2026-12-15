@@ -1,10 +1,6 @@
 package prism
 
-import (
-	"math"
-
-	"github.com/stremovskyy/relay"
-)
+import "math"
 
 type Level string
 
@@ -79,7 +75,7 @@ type Values struct {
 
 func CalculateColumn(e Columns) (Values, error) {
 	if len(e.A) < 1 || len(e.A) > 256 || (e.Op != "sqrt" && len(e.A) != len(e.B)) {
-		return Values{}, relay.Reject("invalid_column")
+		return Values{}, Invalid("invalid_column")
 	}
 
 	v := Values{Data: make([]float64, len(e.A))}
@@ -97,24 +93,16 @@ func CalculateColumn(e Columns) (Values, error) {
 		case "sqrt":
 			v.Data[i] = math.Sqrt(a)
 		default:
-			return Values{}, relay.Reject("invalid_operator")
+			return Values{}, Invalid("invalid_operator")
 		}
 
 		if math.IsInf(v.Data[i], 0) || math.IsNaN(v.Data[i]) {
-			return Values{}, relay.Reject("invalid_result")
+			return Values{}, Invalid("invalid_result")
 		}
 	}
 
 	return v, nil
 }
-
-var (
-	Transform = child[Packet, Packet]("mirror", "transform")
-	Dot       = child[Packet, Packet]("vector", "dot")
-	Factor    = child[Packet, Packet]("vector", "factor")
-	Apply     = child[Packet, Packet]("vector", "apply")
-	Calculate = relay.NewOperation[Columns, Values]("scalar", "calculate").ReadOnly()
-)
 
 func (p Packet) Valid() bool {
 	return p.Level.Valid() && p.Level != Bands && len(p.Lanes) > 0 && len(p.Lanes) <= 256 && p.Inspect >= -1 &&

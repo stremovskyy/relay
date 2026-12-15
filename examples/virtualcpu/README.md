@@ -3,6 +3,12 @@
 The [Quickstart](../quickstart/main.go) squares 5 and 12 and adds the results.
 Here the largest computation any worker knows how to perform is one bit.
 
+Start with [workflow.go](workflow.go) to see how the CPU registers one
+`Each` workflow per gate kind and reopens a batch by key. [main.go](main.go)
+runs either the CPU or a gate worker. The [machine](machine/circuit.go)
+groups independent gates and delegates each group through
+[Dispatch](machine/gates.go). Its tests supply a local evaluator.
+
 Start a private Docker Compose project from the repository root with Make, Bash
 and Docker Compose v2 (including `up --wait`).
 
@@ -16,7 +22,7 @@ Run a fresh program and watch the retry counters.
 
 Open [Virtual CPU](http://127.0.0.1:8091) and press **Run program**.
 Use `make virtualcpu CPU_PORT=9091` if the port is busy.
-The dashboard starts at level 9 with [squares.asm](programs/squares.asm).
+The dashboard starts at level 9 with [squares.asm](machine/programs/squares.asm).
 For standard [RISC-V assembly](#risc-v-programs), choose level 10 or load a
 `.s` file directly. The Docker build installs the assembler inside the demo.
 
@@ -92,7 +98,7 @@ Compose and the requested number of reporting workers before returning.
 
 ## Follow a bit
 
-A [half adder](arithmetic.go) draws two wires, one for the sum and one
+A [half adder](machine/arithmetic.go) draws two wires, one for the sum and one
 for the carry.
 
 ```go
@@ -101,11 +107,11 @@ func (c *circuit) half(a, b wire) (wire, wire) {
 }
 ```
 
-1. The [controller](circuit.go) builds each instruction as a graph of wire
+1. The [controller](machine/circuit.go) builds each instruction as a graph of wire
    addresses. At one depth, all inputs have already arrived. Gates with the
    same operation share a workflow of up to 256 items. Different groups can
    run concurrently.
-2. The [contract](gates.go) is a read-only `Each` over three Boolean pins.
+2. The [contract](workflow.go) is a read-only `Each` over three Boolean pins.
    Each item computes one bit. Relay can batch items and retry transport
    deliveries. The call count measures completed logical items, independent
    of Redis message count or delivery attempts.
@@ -141,12 +147,12 @@ func (c *circuit) half(a, b wire) (wire, wire) {
 | 5 | Multiplier | `13 13` gives a 16-bit product of 169 |
 | 6 | Restoring divider | `169 13` gives quotient 13 and remainder 0 |
 | 7 | ALU | `ADD 25 144` gives 169 with flags |
-| 8 | [Floating point unit](float.go) | `MUL 0x4a80 0x4a80` gives binary16 169. ADD and MUL round to nearest, ties to even, with subnormals, infinities and canonical NaN |
-| 9 | [8-bit CPU](cpu.go) | [Load, multiply, add and halt](programs/squares.asm) |
-| 10 | [RISC-V CPU](riscv.go) | [Assemble a program](programs/squares.s) or [load machine words](programs/squares.hex) and return a0 |
-| 11 | Multicore CPU | [Two independent programs](programs/dual.asm) have separate registers and PCs. Both cores issue into one circuit per cycle. The last adder joins their R0 values modulo 256 |
-| 12 | Teaching GPU | [Four SIMD lanes](programs/vector.asm) share a PC. VEC loads a vector and REDUCE broadcasts the byte sum into R0 |
-| 13 | Virtual computer | [Byte CPU with RAM and I/O](programs/computer.asm) saves the first square at address 42, reads it back and writes the result to OUT |
+| 8 | [Floating point unit](machine/float.go) | `MUL 0x4a80 0x4a80` gives binary16 169. ADD and MUL round to nearest, ties to even, with subnormals, infinities and canonical NaN |
+| 9 | [8-bit CPU](machine/cpu.go) | [Load, multiply, add and halt](machine/programs/squares.asm) |
+| 10 | [RISC-V CPU](machine/riscv.go) | [Assemble a program](machine/programs/squares.s) or [load machine words](machine/programs/squares.hex) and return a0 |
+| 11 | Multicore CPU | [Two independent programs](machine/programs/dual.asm) have separate registers and PCs. Both cores issue into one circuit per cycle. The last adder joins their R0 values modulo 256 |
+| 12 | Teaching GPU | [Four SIMD lanes](machine/programs/vector.asm) share a PC. VEC loads a vector and REDUCE broadcasts the byte sum into R0 |
+| 13 | Virtual computer | [Byte CPU with RAM and I/O](machine/programs/computer.asm) saves the first square at address 42, reads it back and writes the result to OUT |
 
 ### Byte programs
 
@@ -173,7 +179,7 @@ as remainder.
 
 ### RISC-V programs
 
-Use **Load file** with [squares.s](programs/squares.s), or paste the
+Use **Load file** with [squares.s](machine/programs/squares.s), or paste the
 following into level 10 and press **Run program**. The trace pairs each
 PC with its machine word and disassembled instruction. For example, the
 first `li` becomes `addi t0,zero,5`.
@@ -190,7 +196,7 @@ _start:
     ebreak
 ```
 
-Try [sum.s](programs/sum.s) for a loop over an array in RAM. The
+Try [sum.s](machine/programs/sum.s) for a loop over an array in RAM. The
 [assembler](assembler/server.go) runs GNU as and ld in a separate container
 on a private network with the controller. It receives no database or broker
 credentials and has a read-only root filesystem and temporary work directory.
@@ -260,7 +266,7 @@ go -C examples/virtualcpu test -race ./...
 make check-virtualcpu
 ```
 
-The [Go tests](machine_test.go) evaluate the wiring locally. The
+The [Go tests](machine/machine_test.go) evaluate the wiring locally. The
 [distributed check](check.py) starts a new project on an ephemeral port,
 stops XOR, observes a pending Redis command and restarts the worker.
 It compares the reported workers to container IDs and every level 9 batch

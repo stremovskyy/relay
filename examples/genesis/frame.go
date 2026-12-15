@@ -1,27 +1,19 @@
-// Package genesis defines the operations shared by the three services.
+// Package genesis defines the data exchanged by the simulation services.
 package genesis
 
 import (
 	"encoding/binary"
-	"time"
 
-	"github.com/stremovskyy/relay"
 	"github.com/stremovskyy/relay/examples/genesis/model"
 )
 
-const (
-	Tree    = "tree"
-	Gravity = "gravity"
-)
+type Invalid string
 
-var (
-	BuildTree = relay.NewOperation[Snapshot, []Block](Tree, "build-octree").ReadOnly()
-	Compute   = relay.NewOperation[Block, Result](
-		Gravity,
-		"accelerations",
-	).ReadOnly().
-		WithAttemptTimeout(2 * time.Minute)
-)
+func (e Invalid) Error() string { return string(e) }
+
+type Unavailable string
+
+func (e Unavailable) Error() string { return string(e) }
 
 type Snapshot struct {
 	Session   string
@@ -85,7 +77,7 @@ func NewResult(b Block, worker string, a []model.Vec, terms int) (Result, error)
 
 func (r Result) Decode(dst []model.Vec) error {
 	if len(r.Acceleration) != binary.Size(dst) {
-		return relay.Reject("invalid_accelerations")
+		return Invalid("invalid_accelerations")
 	}
 
 	_, err := binary.Decode(r.Acceleration, binary.LittleEndian, dst)

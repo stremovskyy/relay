@@ -10,20 +10,6 @@ import (
 	"github.com/stremovskyy/relay/adapters/memory"
 )
 
-func squareNumberHandler(n int) int {
-	return n * n
-}
-
-func addNumbersHandler(numbers []int) int {
-	total := 0
-
-	for _, n := range numbers {
-		total += n
-	}
-
-	return total
-}
-
 func main() {
 	if err := calculate(); err != nil {
 		log.Fatal(err)
@@ -33,8 +19,8 @@ func main() {
 func calculate() error {
 	mathService := relay.NewService("math")
 
-	square := relay.NewOperation(mathService, "square", relay.Func(squareNumberHandler)).ReadOnly()
-	sum := relay.NewOperation(mathService, "sum", relay.Func(addNumbersHandler)).ReadOnly()
+	square := relay.NewOperation(mathService, "square", relay.Func(squareNumber)).ReadOnly()
+	sum := relay.NewOperation(mathService, "sum", relay.Func(addNumbers)).ReadOnly()
 
 	sumOfSquares := relay.Pipe[[]int, int]("sum-of-squares").
 		Each(square).

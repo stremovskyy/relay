@@ -34,22 +34,22 @@ func serve() error {
 		Then(contracts.Sum).
 		MustBuild()
 
-	calculator, err := relay.Register(node, sumOfSquares)
+	flow, err := relay.Register(node, sumOfSquares)
 	if err != nil {
 		return err
 	}
 
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
 	server := &http.Server{
 		Addr:              ":8080",
-		Handler:           routes(node, calculator),
+		Handler:           routes(calculator{node, flow}),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      10 * time.Second,
 		IdleTimeout:       time.Minute,
 	}
-
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 
 	// Keep the scheduler alive across requests. Stop both servers if either fails.
 	httpDone := make(chan error, 1)

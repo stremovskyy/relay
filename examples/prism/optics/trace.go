@@ -6,7 +6,6 @@ import (
 	"math"
 	"runtime"
 
-	"github.com/stremovskyy/relay"
 	"github.com/stremovskyy/relay/examples/prism"
 )
 
@@ -36,7 +35,7 @@ func (p *path) random() float64 {
 // changing its size produces the same samples.
 func Trace(ctx context.Context, b prism.Band, run Transform) (prism.Plane, error) {
 	if !b.Patch.Valid() || b.Channel < 0 || b.Channel > 2 || b.Level != prism.Bands && run == nil {
-		return prism.Plane{}, relay.Reject("invalid_band")
+		return prism.Plane{}, prism.Invalid("invalid_band")
 	}
 
 	set := stage(b.Scene)

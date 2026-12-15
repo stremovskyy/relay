@@ -8,6 +8,7 @@ import (
 	"github.com/stremovskyy/relay/examples/infra/chaos"
 	"github.com/stremovskyy/relay/examples/infra/worker"
 	"github.com/stremovskyy/relay/examples/prism"
+	"github.com/stremovskyy/relay/examples/prism/contracts"
 	"github.com/stremovskyy/relay/examples/prism/control"
 	"github.com/stremovskyy/relay/examples/prism/optics"
 )
@@ -22,7 +23,7 @@ func main() {
 	activity := control.Track(service.Name, name)
 	defer activity.Close()
 
-	prism.Develop.On(service).Bind(chaos.Wrap(func(call relay.Call, planes []prism.Plane) (prism.Tile, error) {
+	contracts.Develop.On(service).Bind(chaos.Wrap(func(call relay.Call, planes []prism.Plane) (prism.Tile, error) {
 		if len(planes) > 0 {
 			defer activity.Begin(planes[0].Frame, call.RunID(), "develop", 1)()
 		}
@@ -30,10 +31,10 @@ func main() {
 		result, err := optics.Develop(planes)
 		result.Film = name
 
-		return result, err
+		return result, contracts.Failure(err)
 	}))
 
-	if err := worker.ServeWith(service, prism.Slots[service.Name], prism.BrokerPoll); err != nil {
+	if err := worker.ServeWith(service, control.Slots[service.Name], control.BrokerPoll); err != nil {
 		log.Fatal(err)
 	}
 }

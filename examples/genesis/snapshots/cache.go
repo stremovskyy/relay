@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
-	"github.com/stremovskyy/relay"
 	"github.com/stremovskyy/relay/examples/genesis"
 	"github.com/stremovskyy/relay/examples/genesis/model"
 )
@@ -26,13 +25,13 @@ func Publish(ctx context.Context, cache *redis.Client, raw []byte) (string, erro
 func Load(ctx context.Context, cache *redis.Client, id string) ([]model.Body, error) {
 	raw, err := cache.Get(ctx, "genesis:frame:"+id).Bytes()
 	if err != nil {
-		return nil, relay.Retry("frame_unavailable", time.Second)
+		return nil, genesis.Unavailable("frame_unavailable")
 	}
 
 	size := binary.Size(model.Body{})
 
 	if len(raw)%size != 0 || digest(raw) != id {
-		return nil, relay.Reject("invalid_frame")
+		return nil, genesis.Invalid("invalid_frame")
 	}
 
 	bodies := make([]model.Body, len(raw)/size)
@@ -65,7 +64,7 @@ func PublishTree(ctx context.Context, cache *redis.Client, frame string, tree *m
 func LoadTree(ctx context.Context, cache *redis.Client, ref genesis.TreeRef) (*model.Tree, error) {
 	raw, err := cache.Get(ctx, treeKey(ref.Frame)).Bytes()
 	if err != nil {
-		return nil, relay.Retry("tree_unavailable", time.Second)
+		return nil, genesis.Unavailable("tree_unavailable")
 	}
 
 	return decodeTree(raw, ref)
@@ -91,7 +90,7 @@ func decodeTree(raw []byte, ref genesis.TreeRef) (*model.Tree, error) {
 
 	if ref.Stars < 1 || ref.Nodes < 1 || ref.Nodes > len(raw)/cellSize || ref.Stars > len(raw)/starSize ||
 		len(raw) != ref.Nodes*cellSize+ref.Stars*starSize || digest(raw) != ref.Digest {
-		return nil, relay.Reject("invalid_tree")
+		return nil, genesis.Invalid("invalid_tree")
 	}
 
 	tree := &model.Tree{
@@ -124,7 +123,7 @@ func PublishResult(ctx context.Context, cache *redis.Client, result genesis.Resu
 	result.Digest = digest(result.Acceleration)
 	err := cache.Set(ctx, "genesis:acceleration:"+result.Digest, result.Acceleration, time.Minute).Err()
 	if err != nil {
-		return genesis.Result{}, relay.Retry("acceleration_cache_unavailable", time.Second)
+		return genesis.Result{}, genesis.Unavailable("acceleration_cache_unavailable")
 	}
 
 	result.Acceleration = nil

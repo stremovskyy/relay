@@ -33,7 +33,7 @@ func TestRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	api := routes(node, client)
+	api := routes(calculator{node, client})
 
 	request := func(method, path, body string, status int, keys ...string) *httptest.ResponseRecorder {
 		t.Helper()

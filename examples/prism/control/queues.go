@@ -7,7 +7,6 @@ import (
 
 	"github.com/hibiken/asynq"
 	transport "github.com/stremovskyy/relay/adapters/asynq"
-	"github.com/stremovskyy/relay/examples/prism"
 )
 
 // Queues samples broker deliveries separately from application handlers.
@@ -46,7 +45,7 @@ func (q *Queues) refresh(b Broker) {
 	inspector := asynq.NewInspectorFromRedisClient(b.Client)
 	data := make(map[string]Queue)
 
-	for role := range prism.Slots {
+	for role := range Slots {
 		name, err := transport.Queue(os.Getenv("RELAY_NAMESPACE"), role)
 		if err != nil {
 			continue

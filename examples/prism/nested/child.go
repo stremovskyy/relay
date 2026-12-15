@@ -11,7 +11,6 @@ import (
 
 	"github.com/stremovskyy/relay"
 	"github.com/stremovskyy/relay/examples/infra/worker"
-	"github.com/stremovskyy/relay/examples/prism"
 	"github.com/stremovskyy/relay/examples/prism/control"
 )
 
@@ -32,8 +31,8 @@ func (c *Child[I, O]) Serve(
 	defer stop()
 
 	c.activity = activity
-	slots := prism.Slots[service.Name]
-	node, _, closeConnections, err := worker.Connect(service, slots, prism.BrokerPoll)
+	slots := control.Slots[service.Name]
+	node, _, closeConnections, err := worker.Connect(service, slots, control.BrokerPoll)
 	if err != nil {
 		return err
 	}

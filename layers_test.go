@@ -4,6 +4,7 @@ import (
 	"go/parser"
 	"go/token"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -12,11 +13,15 @@ import (
 // Tests and application entry points can import concrete adapters.
 func TestLayerImports(t *testing.T) {
 	const root = "github.com/stremovskyy/relay/"
-	check := func(pattern string, forbidden ...string) {
+	checkImports := func(pattern string, forbidden func(string) bool) {
 		t.Helper()
 		paths, err := filepath.Glob(pattern)
 		if err != nil {
 			t.Fatal(err)
+		}
+
+		if len(paths) == 0 {
+			t.Fatalf("no files match %s", pattern)
 		}
 
 		for _, path := range paths {
@@ -35,14 +40,52 @@ func TestLayerImports(t *testing.T) {
 					t.Fatal(err)
 				}
 
-				for _, prefix := range forbidden {
-					if name == prefix || strings.HasPrefix(name, prefix+"/") {
-						t.Errorf("%s imports %s across layers", path, name)
-					}
+				if forbidden(name) {
+					t.Errorf("%s imports %s across layers", path, name)
 				}
 			}
 		}
 	}
+
+	check := func(pattern string, forbidden ...string) {
+		t.Helper()
+		checkImports(pattern, func(name string) bool {
+			for _, prefix := range forbidden {
+				if name == prefix || strings.HasPrefix(name, prefix+"/") {
+					return true
+				}
+			}
+
+			return false
+		})
+	}
+
+	// Computations can use the standard library and their own data types.
+	// Keep Relay policies, storage and broker dependencies in adapters.
+	domain := func(pattern string, allowed ...string) {
+		t.Helper()
+		checkImports("examples/"+pattern, func(name string) bool {
+			first, _, _ := strings.Cut(name, "/")
+
+			return strings.Contains(first, ".") && !slices.Contains(allowed, name)
+		})
+	}
+	const genesis = root + "examples/genesis"
+	const prism = root + "examples/prism"
+	domain("quickstart/math.go")
+	domain("distributed/square/math.go")
+	domain("distributed/sum/math.go")
+	domain("genesis/*.go", genesis+"/model")
+	domain("genesis/model/*.go")
+	domain("genesis/caller/frame.go", genesis, genesis+"/model")
+	domain("prism/*.go")
+	domain("prism/algebra/*.go", prism)
+	domain("prism/optics/*.go", prism)
+	domain("virtualcpu/machine/*.go", root+"examples/virtualcpu/assembler")
+	domain("virtualcpu/assembler/*.go")
+	domain("genesis/snapshots/*.go", genesis, genesis+"/model", "github.com/redis/go-redis/v9")
+	domain("genesis/caller/world.go", genesis, genesis+"/model")
+	domain("prism/caller/render.go", prism)
 
 	check(
 		"*.go",
@@ -68,13 +111,5 @@ func TestLayerImports(t *testing.T) {
 		"github.com/hibiken/asynq", "github.com/redis/go-redis", "github.com/go-sql-driver/mysql",
 	)
 	check("examples/infra/worker/*.go", root+"examples")
-	check(
-		"examples/genesis/*.go",
-		root+"examples/infra",
-		root+"examples/distributed",
-		root+"examples/genesis/snapshots",
-		"github.com/redis/go-redis",
-	)
-	check("examples/genesis/model/*.go", "github.com/stremovskyy/relay", "github.com/redis/go-redis")
 	check("examples/genesis/*/*.go", root+"examples/distributed", root+"adapters", root+"store", root+"security")
 }

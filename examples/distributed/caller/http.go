@@ -14,18 +14,7 @@ import (
 	"github.com/stremovskyy/relay/store"
 )
 
-const tenant = "demo"
-
-type response struct {
-	ID        string       `json:"id"`
-	State     relay.Status `json:"state,omitempty"`
-	Completed int          `json:"items_completed,omitempty"`
-	Total     int          `json:"items_total,omitempty"`
-	Result    *int         `json:"result,omitempty"`
-	Code      string       `json:"code,omitempty"`
-}
-
-func routes(node *relay.Node, calculator relay.WorkflowClient[[]int, int]) http.Handler {
+func routes(c calculator) http.Handler {
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("POST /runs", func(w http.ResponseWriter, r *http.Request) {
@@ -45,7 +34,7 @@ func routes(node *relay.Node, calculator relay.WorkflowClient[[]int, int]) http.
 			return
 		}
 
-		run, err := calculator.ForTenant(tenant).WithKey(keys[0]).WithInput(numbers).Submit(r.Context())
+		id, err := c.submit(r.Context(), keys[0], numbers)
 
 		if errors.Is(err, relay.ErrConflict) {
 			http.Error(w, "key already used with different numbers", http.StatusConflict)
@@ -59,13 +48,12 @@ func routes(node *relay.Node, calculator relay.WorkflowClient[[]int, int]) http.
 			return
 		}
 
-		w.Header().Set("Location", "/runs/"+run.ID)
-		writeJSON(w, http.StatusAccepted, response{ID: run.ID})
+		w.Header().Set("Location", "/runs/"+id)
+		writeJSON(w, http.StatusAccepted, response{ID: id})
 	})
 
 	mux.HandleFunc("GET /runs/{id}", func(w http.ResponseWriter, r *http.Request) {
-		run := relay.Get[int](node, tenant, r.PathValue("id"))
-		status, err := run.Status(r.Context())
+		body, err := c.read(r.Context(), r.PathValue("id"))
 
 		if errors.Is(err, store.ErrNotFound) {
 			http.NotFound(w, r)
@@ -77,22 +65,6 @@ func routes(node *relay.Node, calculator relay.WorkflowClient[[]int, int]) http.
 			http.Error(w, "could not read run", http.StatusInternalServerError)
 
 			return
-		}
-
-		body := response{
-			ID: run.ID, State: status.State, Code: status.Code,
-			Completed: status.ItemsCompleted, Total: status.ItemsTotal,
-		}
-
-		if status.State == relay.Succeeded {
-			result, err := run.Wait(r.Context())
-			if err != nil {
-				http.Error(w, "could not read result", http.StatusInternalServerError)
-
-				return
-			}
-
-			body.Result = &result
 		}
 
 		writeJSON(w, http.StatusOK, body)

@@ -69,12 +69,14 @@ A poll carrying the current session and step skips unchanged positions.
 ## One step
 
 Only the [caller](caller/main.go) registers the simulation workflow.
+[Operation contracts](contracts/operations.go) connect the three services.
+The [frame types](frame.go) and [physics](model/model.go) use ordinary Go values.
 
 ```go
 save := relay.NewOperation[[]genesis.Result, int](service, "commit").BindAtomic(c.commit)
 step := relay.Pipe[genesis.Snapshot, int]("gravity-step").
-    Then(genesis.BuildTree).
-    Each(genesis.Compute).
+    Then(contracts.BuildTree).
+    Each(contracts.Compute).
     Then(save).
     MustBuild()
 ```
@@ -83,15 +85,16 @@ step := relay.Pipe[genesis.Snapshot, int]("gravity-step").
    the same session, step number and first star as the idempotency key. `SubmitAtomic`
    marks the step in progress when MySQL accepts the workflow.
 2. One [tree worker](tree/main.go) builds an [octree](model/tree.go) and
-   returns a list of blocks. Each block contains a target range and a
+   [partitions the targets](tree/build.go). Each block contains a target range and a
    reference to the same tree. The default 1,000 stars produce eight
    blocks of up to 128 targets.
 3. Each [gravity worker](gravity/main.go) downloads and verifies the tree
-   once per frame. It computes accelerations for its targets, returning
+   once per frame. Its [solver](gravity/solver.go) computes accelerations, returning
    three float64 values per star in a compact byte slice.
-4. Relay collects blocks in order. The [final operation](caller/world.go)
-   checks the ranges, advances the bodies and commits the next frame and
-   workflow result together. A reset invalidates the old session.
+4. Relay collects blocks in order. The [atomic handler](caller/workflow.go)
+   uses Relay’s transaction to [check the ranges](caller/frame.go) and
+   [save the next frame](caller/world.go) with the workflow result.
+   A reset invalidates the old session.
 
 One workflow handles up to 256 blocks, matching Relay's default
 `MaxFanout`. A larger step continues with `gravity-page` workflows against

@@ -1,6 +1,7 @@
-package main
+package machine
 
 import (
+	"context"
 	_ "embed"
 	"fmt"
 	"strconv"
@@ -34,7 +35,7 @@ var vector string
 //go:embed programs/computer.asm
 var computer string
 
-var levels = []lesson{
+var Levels = []lesson{
 	{
 		"Half adder", "Enter two bits. Change the second 1 to 0 to swap sum and carry.", "1 1",
 		preview{"Add 1 + 1. XOR returns 0 and AND carries 1.", "0", 2, 2},
@@ -147,10 +148,25 @@ func operands(op string) int {
 	return 0
 }
 
+// Run executes one program and returns the number of gates reached, even on failure.
+func Run(
+	ctx context.Context,
+	key string,
+	level int,
+	program string,
+	send Dispatch,
+	emit func(Event) error,
+) (int, error) {
+	m := machine{ctx: ctx, key: key, send: send, emit: emit}
+	err := m.execute(level, program)
+
+	return m.count, err
+}
+
 func (m *machine) execute(level int, source string) error {
 	code := lines(source)
 
-	if level < 1 || level > len(levels) || len(code) == 0 || len(code) > 128 {
+	if level < 1 || level > len(Levels) || len(code) == 0 || len(code) > 128 {
 		return fmt.Errorf("choose level 1–13 and supply 1–128 lines")
 	}
 
@@ -175,11 +191,11 @@ func (m *machine) execute(level int, source string) error {
 		return err
 	}
 
-	return m.emit(event{Type: "done", Result: result, Count: m.count})
+	return m.emit(Event{Type: "done", Result: result, Count: m.count})
 }
 
 func (m *machine) step(label string, values map[string]string) error {
-	return m.emit(event{Type: "step", Instruction: label, Values: values, Count: m.count})
+	return m.emit(Event{Type: "step", Instruction: label, Values: values, Count: m.count})
 }
 
 func (m *machine) lab(level int, args []string) (string, error) {

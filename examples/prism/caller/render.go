@@ -5,24 +5,11 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log"
 	"time"
 
-	"github.com/stremovskyy/relay"
 	"github.com/stremovskyy/relay/examples/prism"
-	"github.com/stremovskyy/relay/examples/prism/control"
 )
-
-type controller struct {
-	queues   *control.Queues
-	activity *control.Activity
-	broker   control.Broker
-	db       *sql.DB
-	node     *relay.Node
-	tiles    relay.WorkflowClient[prism.Patch, int]
-	rays     relay.WorkflowClient[prism.Patch, prism.Tile]
-}
 
 type frame struct {
 	PendingPackets int
@@ -167,61 +154,44 @@ func (c controller) schedule(ctx context.Context) {
 	}
 }
 
-func (c controller) issue(ctx context.Context, f frame) error {
-	defer c.activity.Begin(f.Frame, "", "submit", 1)()
-
-	patch := prism.Patch{Settings: f.Settings, Frame: f.Frame, Until: f.Until, Index: f.Issued}
-	key := fmt.Sprintf("frame-%d-tile-%d", f.Frame, f.Issued)
-	_, err := c.tiles.WithKey(key).WithInput(patch).SubmitAtomic(ctx, func(tx relay.Transaction) error {
-		db, err := tx.SQL()
-		if err != nil {
-			return err
-		}
-
-		res, err := db.ExecContext(
-			tx.Context(),
-			"UPDATE render SET issued=issued+1 WHERE slot=1 AND frame=? AND issued=? AND NOT paused AND NOT stopped",
-			f.Frame,
-			f.Issued,
-		)
-		if err != nil {
-			return err
-		}
-
-		n, err := res.RowsAffected()
-		if err != nil {
-			return err
-		}
-
-		if n == 0 {
-			return moved
-		}
-
-		_, err = db.ExecContext(
-			tx.Context(),
-			"INSERT INTO tiles(frame,tile,run_id) VALUES(?,?,?)",
-			f.Frame,
-			f.Issued,
-			tx.Call.RunID(),
-		)
-
+func reserveTile(ctx context.Context, db *sql.Tx, f frame, runID string) error {
+	res, err := db.ExecContext(
+		ctx,
+		"UPDATE render SET issued=issued+1 WHERE slot=1 AND frame=? AND issued=? AND NOT paused AND NOT stopped",
+		f.Frame,
+		f.Issued,
+	)
+	if err != nil {
 		return err
-	})
+	}
+
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+
+	if n == 0 {
+		return moved
+	}
+
+	_, err = db.ExecContext(
+		ctx,
+		"INSERT INTO tiles(frame,tile,run_id) VALUES(?,?,?)",
+		f.Frame,
+		f.Issued,
+		runID,
+	)
 
 	return err
 }
 
+var errTileMismatch = errors.New("tile mismatch")
+
 // The sequence number is assigned under the frame lock. A slow tile
 // cannot slip behind a browser's cursor, even with several callers.
-func commit(tx relay.Transaction, t prism.Tile) (int, error) {
-	db, err := tx.SQL()
-	if err != nil {
-		return 0, err
-	}
-
-	ctx := tx.Context()
+func saveTile(ctx context.Context, db *sql.Tx, t prism.Tile, runID string, now time.Time) (int, error) {
 	var ordinal int
-	err = db.QueryRowContext(ctx, "SELECT finished+1 FROM render WHERE slot=1 AND frame=? AND NOT stopped FOR UPDATE", t.Frame).
+	err := db.QueryRowContext(ctx, "SELECT finished+1 FROM render WHERE slot=1 AND frame=? AND NOT stopped FOR UPDATE", t.Frame).
 		Scan(&ordinal)
 
 	// A previous frame may still have tiles in flight after reset.
@@ -233,7 +203,7 @@ func commit(tx relay.Transaction, t prism.Tile) (int, error) {
 		return 0, err
 	}
 
-	data, err := json.Marshal(receipt{Tile: t, Run: tx.Call.RunID(), Ordinal: ordinal})
+	data, err := json.Marshal(receipt{Tile: t, Run: runID, Ordinal: ordinal})
 	if err != nil {
 		return 0, err
 	}
@@ -245,7 +215,7 @@ func commit(tx relay.Transaction, t prism.Tile) (int, error) {
 		data,
 		t.Frame,
 		t.Index,
-		tx.Call.RunID(),
+		runID,
 	)
 	if err != nil {
 		return 0, err
@@ -257,10 +227,83 @@ func commit(tx relay.Transaction, t prism.Tile) (int, error) {
 	}
 
 	if n != 1 {
-		return 0, relay.Attention("tile_mismatch")
+		return 0, errTileMismatch
 	}
 
-	_, err = db.ExecContext(ctx, "UPDATE render SET finished=?,updated=? WHERE slot=1", ordinal, tx.Now().UnixMilli())
+	_, err = db.ExecContext(ctx, "UPDATE render SET finished=?,updated=? WHERE slot=1", ordinal, now.UnixMilli())
 
 	return ordinal, err
+}
+
+func (c controller) page(ctx context.Context, f *frame, after int) error {
+	now := time.Now().UnixMilli()
+
+	if !f.Stopped && now < f.Until && f.Issued > f.Finished && now-max(f.Started, f.Updated) > 4000 {
+		var id string
+
+		if err := c.db.QueryRowContext(ctx, "SELECT run_id FROM tiles WHERE frame=? AND ordinal IS NULL LIMIT 1", f.Frame).Scan(&id); err == nil {
+			problem, err := c.problem(ctx, id)
+			if err != nil {
+				return err
+			}
+
+			f.Problem = problem
+		}
+	}
+
+	if !f.Stopped && f.Level != prism.Bands && f.Finished < f.Issued {
+		pending, err := c.db.QueryContext(ctx, "SELECT tile FROM tiles WHERE frame=? AND ordinal IS NULL", f.Frame)
+		if err != nil {
+			return err
+		}
+
+		defer pending.Close()
+
+		var indexes []int
+
+		for pending.Next() {
+			var index int
+
+			if err := pending.Scan(&index); err != nil {
+				return err
+			}
+
+			indexes = append(indexes, index)
+		}
+
+		if err := pending.Err(); err != nil {
+			return err
+		}
+
+		f.PendingPackets = c.broker.Pending(ctx, f.Frame, indexes)
+	}
+
+	if after == f.Finished {
+		return nil
+	}
+
+	rows, err := c.db.QueryContext(
+		ctx,
+		`SELECT data FROM tiles WHERE frame=? AND ordinal>? AND ordinal<=? ORDER BY ordinal LIMIT 16`,
+		f.Frame,
+		after,
+		f.Finished,
+	)
+	if err != nil {
+		return err
+	}
+
+	defer rows.Close()
+
+	for rows.Next() {
+		var data []byte
+
+		if err := rows.Scan(&data); err != nil {
+			return err
+		}
+
+		f.Tiles = append(f.Tiles, data)
+	}
+
+	return rows.Err()
 }

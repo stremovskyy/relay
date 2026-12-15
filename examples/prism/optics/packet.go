@@ -4,7 +4,6 @@ import (
 	"context"
 	"iter"
 
-	"github.com/stremovskyy/relay"
 	"github.com/stremovskyy/relay/examples/prism"
 )
 
@@ -98,7 +97,7 @@ func dispatch(level prism.Level, plane *prism.Plane, group []*request, unit bool
 	}
 
 	if len(result.Lanes) != len(group) || result.Unit != unit || result.Level != level {
-		return relay.Reject("invalid_transform")
+		return prism.Invalid("invalid_transform")
 	}
 
 	for i, r := range group {
