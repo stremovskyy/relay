@@ -43,8 +43,16 @@ of the number of worker slots.
 | Named effects per step | 32 |
 | Combined timer and wait names / signal names per step | 32 / 64 |
 
-A worker renews a running task every third of its lease (one second by
-default). After a crash another replica can claim it on the first scan
+A worker schedules renewals every third of the lease (one second by
+default). On built-in stores, up to 32 attempts started close together
+on the same node for one tenant share a timer. The first attempt sets
+the schedule, so later arrivals can renew slightly earlier. Siblings
+update their run once. Independent runs share a batch even when
+`ResultBatchDelay` is zero. Atomic handlers, workers with
+`TenantConcurrency` enabled and stores without `store.BatchUpdater`
+renew individually.
+
+After a crash another replica can claim the task on the first scan
 after expiry. A process pause or writer outage longer than the lease can
 also cause a retry. Set `Lease` above the longest expected scheduler pause
 and journal write latency, allowing time for renewal. A longer lease costs

@@ -199,6 +199,16 @@ exceptions to first-attempt success. `Snapshot` expands this description
 on request. `Inspect` also reads the archived pages for local details.
 `Wait` can observe completion from the run record alone.
 
+### Lease renewal
+
+A heartbeat groups active attempts by run and checks each fencing token
+and expiry against the journal clock under lock. A stale attempt loses its
+context while valid siblings renew together. If all attempts in a run
+are stale, its revision stays unchanged. A failed write cancels the
+affected calls. An uncertain batch commit cancels the whole group.
+Heartbeats continue until result persistence finishes, including the time
+a completed handler spends waiting for its siblings.
+
 ### Result commits
 
 Within one run, the scheduler already groups completed siblings. With

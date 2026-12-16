@@ -59,6 +59,7 @@ type Node struct {
 	offset      int
 	clientOnly  bool
 
+	leases  leaseQueue
 	waitMu  sync.Mutex
 	waiters map[store.Key]map[chan Snapshot]struct{}
 }
@@ -323,79 +324,96 @@ func (n *Node) transact(
 	batch *[]message,
 	write func(context.Context, store.Key, func(store.Transaction) error) error,
 ) error {
-	var due bool
-	var result Snapshot
-	apply := func(tx store.Transaction) error {
-		r := tx.Record()
-		var s *runState
-		if len(r.Data) == 0 {
-			if init == nil {
-				return store.ErrNotFound
-			}
-
-			s = init(tx.Now().UnixMilli())
-		} else {
-			var err error
-			s, err = n.decodeState(*r)
-			if err != nil {
-				return err
-			}
-		}
-
-		s.tx = tx
-		sequence := s.MessageSequence
-
-		if err := fn(s, tx); err != nil {
-			return err
-		}
-
-		if err := n.advance(s, tx.Now().UnixMilli()); err != nil {
-			return err
-		}
-
-		s.UpdatedAt = tx.Now().UnixMilli()
-
-		if batch != nil && !s.refilled && s.MessageSequence != sequence {
-			*batch = n.claimMessages(s, s.UpdatedAt)
-		}
-
-		// Capture the result before encoding removes duplicate projections.
-		result = s.Snapshot
-		result.Steps = nil
-		data, err := n.encodeState(s)
-		if err != nil {
-			return err
-		}
-
-		r.Data = data
-		r.WakeAt = s.wake()
-		due = r.WakeAt <= s.UpdatedAt
-
-		return nil
-	}
-
-	err := write(ctx, key, apply)
+	var notice commitNotice
+	err := write(ctx, key, func(tx store.Transaction) error {
+		return n.apply(tx, init, fn, batch, &notice)
+	})
 
 	if err == errUnchanged {
 		return nil
 	}
 
+	if err == nil {
+		n.committed(key, notice)
+	}
+
+	return err
+}
+
+// Waiters and workers may see a change only after its journal write succeeds.
+type commitNotice struct {
+	result Snapshot
+	due    bool
+}
+
+func (n *Node) apply(
+	tx store.Transaction,
+	init func(int64) *runState,
+	fn func(*runState, store.Transaction) error,
+	batch *[]message,
+	notice *commitNotice,
+) error {
+	r := tx.Record()
+	var s *runState
+	if len(r.Data) == 0 {
+		if init == nil {
+			return store.ErrNotFound
+		}
+
+		s = init(tx.Now().UnixMilli())
+	} else {
+		var err error
+		s, err = n.decodeState(*r)
+		if err != nil {
+			return err
+		}
+	}
+
+	s.tx = tx
+	sequence := s.MessageSequence
+
+	if err := fn(s, tx); err != nil {
+		return err
+	}
+
+	if err := n.advance(s, tx.Now().UnixMilli()); err != nil {
+		return err
+	}
+
+	s.UpdatedAt = tx.Now().UnixMilli()
+
+	if batch != nil && !s.refilled && s.MessageSequence != sequence {
+		*batch = n.claimMessages(s, s.UpdatedAt)
+	}
+
+	// Capture the result before encoding removes duplicate projections.
+	notice.result = s.Snapshot
+	notice.result.Steps = nil
+	data, err := n.encodeState(s)
 	if err != nil {
 		return err
 	}
+
+	r.Data = data
+	r.WakeAt = s.wake()
+	notice.due = r.WakeAt <= s.UpdatedAt
+
+	return nil
+}
+
+func (n *Node) committed(key store.Key, notice commitNotice) {
+	result := notice.result
 
 	if result.State.Terminal() || result.State == RequiresAttention {
 		n.publishResult(key, result)
 	}
 
-	if due {
+	if notice.due {
 		if w := n.worker.Load(); w != nil && !w.ready.offer(key) {
 			// The journal owns the work even if the hint queue is full.
 			n.notify()
 		}
 	}
-
-	return nil
 }
 
 // Returning this from a journal callback rolls back a stale scan or a

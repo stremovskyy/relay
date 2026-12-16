@@ -136,63 +136,17 @@ func (n *Node) beginCall(parent context.Context, key store.Key, a attempt) (Call
 	scope := &callScope{node: n, key: key, task: t.ID, token: t.Token, ctx: ctx, worker: parent, info: info}
 	scope.active.Store(true)
 	c := Call{scope}
-	heartbeatStop := make(chan struct{})
-	heartbeatDone := make(chan struct{})
-	// Most handlers finish before their first renewal. Only start a
-	// heartbeat goroutine when the first lease interval actually elapses.
-	interval := n.cfg.Lease / 3
-	heartbeat := time.AfterFunc(interval, func() {
-		defer close(heartbeatDone)
-
-		ticker := time.NewTicker(interval)
-		defer ticker.Stop()
-
-		for ctx.Err() == nil {
-			if err := n.renewLease(c); err != nil {
-				cancel()
-
-				return
-			}
-
-			select {
-			case <-heartbeatStop:
-				return
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-			}
-		}
-	})
+	stop := n.keepAlive(c, cancel, a.binding.spec.Atomic)
 	// A completed handler may wait behind a sibling's SQL transaction.
 	// Keep renewing until the journal has accepted or fenced its result.
 	finish := func(err error) {
-		if !heartbeat.Stop() {
-			close(heartbeatStop)
-			<-heartbeatDone
-		}
-
+		stop()
 		scope.active.Store(false)
 		end(err)
 		cancel()
 	}
 
 	return c, finish
-}
-
-func (n *Node) renewLease(c Call) error {
-	beatCtx, beatCancel := detached(c.Context())
-	defer beatCancel()
-
-	return n.update(beatCtx, c.scope.key, nil, func(s *runState, tx store.Transaction) error {
-		current, err := checkTask(s, c, tx.Now().UnixMilli())
-		if err != nil {
-			return err
-		}
-
-		current.LeaseUntil = tx.Now().UnixMilli() + n.cfg.Lease.Milliseconds()
-
-		return n.updateSlot(beatCtx, tx, current, current.LeaseUntil)
-	})
 }
 
 func (n *Node) executeAtomic(c Call, binding *Binding) error {
