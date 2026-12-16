@@ -5,7 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -341,10 +341,15 @@ func (n *Node) claimMessages(s *runState, now int64) []message {
 		}
 	}
 
-	sort.Strings(ids)
-	var batch []message
+	if len(ids) == 0 {
+		return nil
+	}
 
-	for _, id := range ids[:min(32, len(ids))] {
+	slices.Sort(ids)
+	ids = ids[:min(32, len(ids))]
+	batch := make([]message, 0, len(ids))
+
+	for _, id := range ids {
 		out := s.Outbox[id]
 		out.Attempts++
 		out.NextAt = now + n.cfg.retryPolicy(nil).backoff(out.Attempts, id).Milliseconds()
