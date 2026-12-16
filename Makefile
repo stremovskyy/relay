@@ -16,14 +16,10 @@ quickstart-distributed:
 	@./scripts/quickstart-distributed.sh
 check-distributed:
 	@./scripts/quickstart-distributed.sh --check
-genesis:
-	@./scripts/genesis.sh
-check-genesis:
-	@./scripts/genesis.sh --check
-prism:
-	@./scripts/prism.sh
-check-prism:
-	@./scripts/prism.sh --check
+genesis prism:
+	@./scripts/demo.sh $@
+check-genesis check-prism:
+	@./scripts/demo.sh $(@:check-%=%) --check
 virtualcpu:
 	@./examples/virtualcpu/run.sh
 check-virtualcpu:
