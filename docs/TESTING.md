@@ -15,8 +15,10 @@ Start in the repository root. Use the smallest check that covers your change.
 | `make genesis` | [Interactive 3D simulation](../examples/genesis/README.md) with independently scalable caller, tree and gravity services | Docker Compose, Bash, Make and Python 3.9+ |
 | `make check-genesis` | Lose a cached octree mid-step, recover, rescale all three services and compare trajectories | Same as Genesis |
 | `make prism` | [Interactive ray tracing](../examples/prism/README.md) with nested workflows and seven scalable worker groups | Same as Genesis |
-| `make check-chaos` | Inject four worker faults into each distributed example and verify the results | Docker Compose v2 with Linux containers, Bash, Make and Python 3.9+ |
 | `make check-prism` | Compare all four ray levels, recover from caller loss and check scalar calls, Stop and timeout | Same as Genesis |
+| `make virtualcpu` | [Virtual CPU](../examples/virtualcpu/README.md) with Redis and PostgreSQL | Same as Genesis |
+| `make check-virtualcpu` | Run all 13 levels, replay, recover the queue and verify scaling and RV32IM assembly | Same as Genesis |
+| `make check-chaos` | Inject four worker faults into each distributed example and verify the results | Docker Compose v2 with Linux containers, Bash, Make and Python 3.9+ |
 | `make external` | Integration tests with the race detector, rejecting skipped backend tests | [Four disposable services](#external-modules) |
 
 ## Worker failure drills

@@ -33,41 +33,24 @@ jobs:
           echo "$output"
           test "$output" = 'Sum of squares of [5 12] = 169'
 
-      - name: Check Genesis physics and frame assembly
-        run: go -C examples/genesis test -mod=readonly -race ./...
+      - name: Test the simulation, renderer and virtual CPU
+        run: |
+          for demo in genesis prism virtualcpu; do
+            go -C "examples/$demo" test -mod=readonly -race ./...
+          done
 
-      - name: Check Prism optics and tile assembly
-        run: go -C examples/prism test -mod=readonly -race ./...
-
-  distributed:
+  examples:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        demo: [distributed, genesis, prism, virtualcpu]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Kill caller A and recover the same run on caller B
-        run: make check-distributed
-
-  genesis:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Recover a pending step and scale all three Genesis services
-        run: make check-genesis
-
-  prism:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Compare nested renders and recover after losing a caller
-        run: make check-prism
+      - run: make check-${{ matrix.demo }}
 
   chaos:
     runs-on: ubuntu-latest
