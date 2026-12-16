@@ -302,6 +302,16 @@ func (n *Node) parkTask(s *runState, t *taskState, code string, now int64) {
 	n.progress(s, t, now)
 }
 
+func (o outcome) stepStatus(after bool) StepStatus {
+	step := StepStatus{State: string(o.Phase), Attempt: o.Attempt, AfterSuccess: after}
+
+	if o.Problem != nil {
+		step.Code = o.Problem.Code
+	}
+
+	return step
+}
+
 func (s *runState) projection(expand bool) Snapshot {
 	c := s.Control
 	steps := len(s.Manifest.Nodes)
@@ -328,22 +338,17 @@ func (s *runState) projection(expand bool) Snapshot {
 		ss := StepStatus{State: string(waiting), AfterSuccess: spec.After}
 
 		if o, ok := c.Global[spec.ID]; ok {
-			ss.State = string(o.Phase)
+			ss = o.stepStatus(spec.After)
 
-			for _, child := range o.Children {
-				cs := StepStatus{State: string(child.Phase), Attempt: child.Attempt, AfterSuccess: spec.After}
-
-				if child.Problem != nil {
-					cs.Code = child.Problem.Code
+			if expand && o.Items != nil {
+				for i := range o.Items.Total {
+					view.Steps[itemID(spec.ID, i)] = o.Items.status(i, spec.After, o.Phase.terminal())
 				}
-
-				view.Steps[child.Step] = cs
 			}
 
-			ss.Attempt = o.Attempt
-
-			if o.Problem != nil {
-				ss.Code = o.Problem.Code
+			// Live items take precedence over the archived window summary.
+			for _, child := range o.Children {
+				view.Steps[child.Step] = child.stepStatus(spec.After)
 			}
 
 			if !spec.After && !o.Phase.terminal() {
@@ -393,30 +398,8 @@ func (s *runState) projection(expand bool) Snapshot {
 func (s *runState) snapshot() Snapshot {
 	view := s.Snapshot
 
-	if s.Control == nil {
-		return view
-	}
-
-	view.Steps = s.projection(true).Steps
-
-	for _, spec := range s.Manifest.Nodes {
-		p := s.Control.Global[spec.ID].Items
-		if p == nil {
-			continue
-		}
-
-		g := *p
-		terminal := phase(view.Steps[spec.ID].State).terminal()
-
-		for i := 0; i < g.Total; i++ {
-			id := itemID(spec.ID, i)
-
-			if _, found := view.Steps[id]; found {
-				continue
-			}
-
-			view.Steps[id] = g.status(i, spec.After, terminal)
-		}
+	if s.Control != nil {
+		view.Steps = s.projection(true).Steps
 	}
 
 	return view
@@ -438,8 +421,7 @@ func (n *Node) project(s *runState, now int64) {
 	}
 
 	c.LastSnapshotHash = hash
-	c.Revision++
-	view.Sequence = c.Revision
+	view.Sequence = s.Snapshot.Sequence + 1
 	view.UpdatedAt = now
 	s.Snapshot = view
 }

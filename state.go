@@ -146,7 +146,6 @@ type controlState struct {
 	UndoSent         bool               `json:"undo_sent,omitempty"`
 	FinalStatus      Status             `json:"final_status,omitempty"`
 	Problem          string             `json:"problem,omitempty"`
-	Revision         uint64             `json:"revision"`
 	LastSnapshotHash string             `json:"last_snapshot_hash,omitempty"`
 }
 type outbound struct {
@@ -196,12 +195,12 @@ func (s *runState) stopping(t *taskState) bool {
 }
 
 // Allocate optional state only on the first write.
-func put[V any](entries *map[string]V, name string, value V) {
+func put[K comparable, V any](entries *map[K]V, key K, value V) {
 	if *entries == nil {
-		*entries = make(map[string]V)
+		*entries = make(map[K]V)
 	}
 
-	(*entries)[name] = value
+	(*entries)[key] = value
 }
 
 func newTask(id, node string, after bool) *taskState {

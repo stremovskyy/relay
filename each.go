@@ -372,34 +372,22 @@ func (p *archivedPage) UnmarshalJSON(data []byte) error {
 
 func (n *Node) sealItems(s *runState, t *taskState) error {
 	p := t.Pages
-	next := min(p.Progress.Total, p.Progress.Done+eachWindow)
-	p.Progress.Done += t.part * t.width()
+	offset := p.Progress.Done + t.part*t.width()
 	tasks := make([]*taskState, 0, len(t.Children))
 
-	for _, id := range t.Children {
+	for i, id := range t.Children {
 		c := s.Tasks[id]
 		tasks = append(tasks, c)
 
 		if c.Phase != success || c.Attempt != 1 {
-			if p.Progress.Exceptions == nil {
-				p.Progress.Exceptions = map[int]StepStatus{}
-			}
-
-			st := StepStatus{State: string(c.Phase), Attempt: c.Attempt, AfterSuccess: c.After}
-
-			if c.Problem != nil {
-				st.Code = c.Problem.Code
-			}
-
-			p.Progress.Exceptions[p.Progress.Done] = st
+			put(&p.Progress.Exceptions, offset+i, taskOutcome(c).stepStatus(c.After))
 		}
 
-		p.Progress.Done++
 		delete(s.Tasks, id)
 	}
 
-	window := archivedWindow(t.ID, p.Progress.Done-len(tasks), tasks)
-	p.Progress.Done = next
+	window := archivedWindow(t.ID, offset, tasks)
+	p.Progress.Done = min(p.Progress.Total, p.Progress.Done+eachWindow)
 	data, err := marshalState(window, n.cfg.MaxStateBytes, "relay: result page exceeds state limit")
 	if err != nil {
 		return err
