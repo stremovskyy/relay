@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -221,7 +222,7 @@ func (s *runState) releaseEachInput(id string) {
 	for _, spec := range s.Manifest.Nodes {
 		t := s.Tasks[spec.ID]
 
-		if t != nil && !t.Started && !t.Phase.terminal() && contains(spec.Dependencies, id) {
+		if t != nil && !t.Started && !t.Phase.terminal() && slices.Contains(spec.Dependencies, id) {
 			return
 		}
 	}
@@ -448,7 +449,7 @@ func (n *Node) readHistory(read func(uint64) ([]byte, error), t *taskState, inde
 		c := &page.tasks[i]
 
 		if c.ID != itemID(t.ID, offset+i) || c.Parent != t.ID || c.Node != t.Node || c.After != t.After ||
-			c.Undo || !c.Phase.terminal() || c.Signals == nil || c.Effects == nil || (c.Phase == success && len(c.Output) == 0) {
+			c.Undo || !c.Phase.terminal() || c.Effects == nil || (c.Phase == success && len(c.Output) == 0) {
 			return ErrCorruptState
 		}
 
@@ -607,7 +608,7 @@ func (s *runState) usePageOutput(group *taskState) bool {
 			return false
 		}
 
-		if !contains(spec.Dependencies, group.ID) {
+		if !slices.Contains(spec.Dependencies, group.ID) {
 			continue
 		}
 

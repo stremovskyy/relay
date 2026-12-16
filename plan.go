@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"reflect"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 
 	"github.com/stremovskyy/relay/internal/routing"
@@ -227,44 +227,33 @@ type NodeSpec struct {
 
 // CallTask adds a single operation to the plan and returns a reference to its output.
 func CallTask[I, O any](b *Builder, op Operation[I, O], in Value[I]) Ref[O] {
+	return addTask[O](b, op.definition(), in, false)
+}
+
+// Each seals the input collection before any child executes. Child IDs use the
+// persisted array index. The group owner is the operation's service.
+func Each[I, O any](b *Builder, op Operation[I, O], in Value[[]I]) Ref[[]O] {
+	return addTask[[]O](b, op.definition(), in, true)
+}
+
+func addTask[O, I any](b *Builder, op OperationSpec, in Value[I], each bool) Ref[O] {
 	if b == nil {
 		return Ref[O]{}
 	}
 
 	if b.sealed {
 		b.bad("plan already sealed")
+
+		return Ref[O]{}
 	}
 
-	var e Expr
 	if nilLike(in) {
 		b.bad("nil task input")
-	} else {
-		e = b.check(in.RelayRef())
+
+		return Ref[O]{}
 	}
 
-	return Ref[O]{b, b.addNode(op.definition(), e, false)}
-}
-
-// Each seals the input collection before any child executes. Child IDs use the
-// persisted array index. The group owner is the operation's service.
-func Each[I, O any](b *Builder, op Operation[I, O], in Value[[]I]) Ref[[]O] {
-	if b == nil {
-		return Ref[[]O]{}
-	}
-
-	if b.sealed {
-		b.bad("plan already sealed")
-	}
-
-	if nilLike(in) {
-		b.bad("nil Each input")
-
-		return Ref[[]O]{}
-	}
-
-	e := b.check(in.RelayRef())
-
-	return Ref[[]O]{b, b.addNode(op.definition(), e, true)}
+	return Ref[O]{b, b.addNode(op, b.check(in.RelayRef()), each)}
 }
 
 func (b *Builder) addNode(op OperationSpec, input Expr, each bool) Expr {
@@ -424,9 +413,9 @@ func Define[I, O any](name, version string, build func(*Builder, Ref[I]) Plan[O]
 
 		n.After = !main[n.ID]
 
-		if n.After && !contains(n.Dependencies, result.Node) {
+		if n.After && !slices.Contains(n.Dependencies, result.Node) {
 			n.Dependencies = append(n.Dependencies, result.Node)
-			sort.Strings(n.Dependencies)
+			slices.Sort(n.Dependencies)
 		}
 	}
 
@@ -495,7 +484,7 @@ func dependencies(e Expr) []string {
 		out = append(out, k)
 	}
 
-	sort.Strings(out)
+	slices.Sort(out)
 
 	return out
 }
@@ -507,16 +496,6 @@ func usesInput(e Expr) bool {
 
 	for _, v := range e.Fields {
 		if usesInput(v) {
-			return true
-		}
-	}
-
-	return false
-}
-
-func contains(ss []string, s string) bool {
-	for _, x := range ss {
-		if x == s {
 			return true
 		}
 	}

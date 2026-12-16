@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -170,7 +171,7 @@ func TestAfterSuccessAlwaysDependsOnMainResult(t *testing.T) {
 	})
 	m := w.Definition()
 
-	if !contains(m.Nodes[1].Dependencies, m.Result) || !m.Nodes[1].After {
+	if !slices.Contains(m.Nodes[1].Dependencies, m.Result) || !m.Nodes[1].After {
 		t.Fatal("after effect not gated")
 	}
 }
