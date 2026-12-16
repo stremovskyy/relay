@@ -18,7 +18,7 @@ type leaseQueue struct {
 type leaseGroup struct {
 	joinUntil time.Time
 	timer     *time.Timer
-	active    map[*lease]struct{}
+	active    map[Call]context.CancelFunc
 	writing   chan struct{}
 }
 
@@ -33,7 +33,6 @@ func (n *Node) keepAlive(c Call, cancel context.CancelFunc, atomic bool) func() 
 	q := &n.leases
 	tenant := c.scope.key.Tenant
 	interval := n.cfg.Lease / 3
-	l := &lease{call: c, cancel: cancel}
 
 	// Atomic handlers can hold a row lock for the entire call. Tenant slots
 	// must be updated in the same SQL transaction as their owning attempt.
@@ -44,25 +43,21 @@ func (n *Node) keepAlive(c Call, cancel context.CancelFunc, atomic bool) func() 
 	g := q.pending[tenant]
 
 	if !share || g == nil || len(g.active) >= maxLeaseBatch || time.Now().After(g.joinUntil) {
-		g = &leaseGroup{active: make(map[*lease]struct{}), joinUntil: time.Now().Add(interval / 3)}
+		g = &leaseGroup{active: make(map[Call]context.CancelFunc), joinUntil: time.Now().Add(interval / 3)}
 
 		if share {
-			if q.pending == nil {
-				q.pending = make(map[string]*leaseGroup)
-			}
-
-			q.pending[tenant] = g
+			put(&q.pending, tenant, g)
 		}
 
 		g.timer = time.AfterFunc(interval, func() { n.heartbeat(tenant, g) })
 	}
 
-	g.active[l] = struct{}{}
+	g.active[c] = cancel
 	q.mu.Unlock()
 
 	return func() {
 		q.mu.Lock()
-		delete(g.active, l)
+		delete(g.active, c)
 
 		if len(g.active) == 0 {
 			g.timer.Stop()
@@ -91,15 +86,15 @@ func (n *Node) heartbeat(tenant string, g *leaseGroup) {
 		delete(q.pending, tenant)
 	}
 
-	active := make([]*lease, 0, len(g.active))
+	active := make([]lease, 0, len(g.active))
 
-	for l := range g.active {
-		if l.call.Context().Err() != nil {
-			delete(g.active, l)
+	for c, cancel := range g.active {
+		if c.Context().Err() != nil {
+			delete(g.active, c)
 			continue
 		}
 
-		active = append(active, l)
+		active = append(active, lease{c, cancel})
 	}
 
 	if len(active) == 0 {
@@ -125,7 +120,7 @@ func (n *Node) heartbeat(tenant string, g *leaseGroup) {
 }
 
 // Siblings share a journal record but each token must still own its lease.
-func (n *Node) renewRun(ctx context.Context, leases []*lease) func(*runState, store.Transaction) error {
+func (n *Node) renewRun(ctx context.Context, leases []lease) func(*runState, store.Transaction) error {
 	return func(s *runState, tx store.Transaction) error {
 		now := tx.Now().UnixMilli()
 		until := now + n.cfg.Lease.Milliseconds()
@@ -155,31 +150,33 @@ func (n *Node) renewRun(ctx context.Context, leases []*lease) func(*runState, st
 	}
 }
 
-func (n *Node) renewLeases(active []*lease) {
+func (n *Node) renewLeases(active []lease) {
 	ctx, cancel := detached(active[0].call.Context())
 	defer cancel()
 
-	var runs map[store.Key][]*lease
+	key := active[0].call.scope.key
 
-	if len(active) > 1 {
-		runs = make(map[store.Key][]*lease)
+	for _, l := range active[1:] {
+		if l.call.scope.key != key {
+			n.renewBatch(ctx, active)
 
-		for _, l := range active {
-			key := l.call.scope.key
-			runs[key] = append(runs[key], l)
+			return
 		}
 	}
 
-	if len(runs) <= 1 {
-		key := active[0].call.scope.key
-
-		if err := n.update(ctx, key, nil, n.renewRun(ctx, active)); err != nil {
-			for _, l := range active {
-				l.cancel()
-			}
+	if err := n.update(ctx, key, nil, n.renewRun(ctx, active)); err != nil {
+		for _, l := range active {
+			l.cancel()
 		}
+	}
+}
 
-		return
+func (n *Node) renewBatch(ctx context.Context, active []lease) {
+	runs := make(map[store.Key][]lease)
+
+	for _, l := range active {
+		key := l.call.scope.key
+		runs[key] = append(runs[key], l)
 	}
 
 	changes := make([]store.Change, 0, len(runs))

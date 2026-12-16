@@ -13,7 +13,19 @@ func TestReadyQueueCoalescesClaimsAndPreservesConcurrentCommit(t *testing.T) {
 	a := store.Key{Run: "a"}
 	b := store.Key{Run: "b"}
 
-	if !q.offer(a) || !q.offer(a) || q.offer(b) || q.begin(a, false) {
+	offerTwice := func() {
+		t.Helper()
+
+		for range 2 {
+			if !q.offer(a) {
+				t.Fatal("rejected a repeated hint")
+			}
+		}
+	}
+
+	offerTwice()
+
+	if q.offer(b) || q.begin(a, false) {
 		t.Fatal("duplicate or overflow lost the pending hint")
 	}
 
@@ -21,7 +33,9 @@ func TestReadyQueueCoalescesClaimsAndPreservesConcurrentCommit(t *testing.T) {
 		t.Fatal("concurrent claim")
 	}
 
-	if !q.offer(a) || !q.offer(a) || !q.finish(a) || len(q.keys) != 1 {
+	offerTwice()
+
+	if !q.finish(a) || len(q.keys) != 1 {
 		t.Fatal("a racing commit needs exactly one more claim")
 	}
 
