@@ -98,7 +98,7 @@ func waitTimer[O any](c Call, name string, at time.Time, delay time.Duration, si
 			}
 
 			timer.Done = !pending
-			t.Timers[name] = timer
+			put(&t.Timers, name, timer)
 
 			return nil
 		})
@@ -141,10 +141,6 @@ func (t *taskState) timer(name string, now, at time.Time, delay time.Duration, s
 
 	if delay > 0 {
 		at = now.Add(delay)
-	}
-
-	if t.Timers == nil {
-		t.Timers = make(map[string]timerState)
 	}
 
 	return timerState{At: wakeMillis(at), Signal: signal}, false, nil

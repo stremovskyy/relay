@@ -2,7 +2,7 @@ package relay
 
 import (
 	"encoding/json"
-	"sort"
+	"slices"
 	"strconv"
 
 	"github.com/stremovskyy/relay/internal/routing"
@@ -115,8 +115,8 @@ type taskState struct {
 	ResultBytes   int                     `json:"result_bytes,omitempty"`
 	Children      []string                `json:"children,omitempty"`
 	Effects       map[string]*effectState `json:"effects"`
-	Signals       map[string]signalState  `json:"signals"`
-	WaitDeadlines map[string]int64        `json:"wait_deadlines"`
+	Signals       map[string]signalState  `json:"signals,omitempty"`
+	WaitDeadlines map[string]int64        `json:"wait_deadlines,omitempty"`
 	Timers        map[string]timerState   `json:"timers,omitempty"`
 }
 type outcome struct {
@@ -195,15 +195,22 @@ func (s *runState) stopping(t *taskState) bool {
 	return s.Stopping && !t.After && !t.Undo
 }
 
+// Allocate optional state only on the first write.
+func put[V any](entries *map[string]V, name string, value V) {
+	if *entries == nil {
+		*entries = make(map[string]V)
+	}
+
+	(*entries)[name] = value
+}
+
 func newTask(id, node string, after bool) *taskState {
 	return &taskState{
-		ID:            id,
-		Node:          node,
-		After:         after,
-		Phase:         waiting,
-		Effects:       map[string]*effectState{},
-		Signals:       map[string]signalState{},
-		WaitDeadlines: map[string]int64{},
+		ID:      id,
+		Node:    node,
+		After:   after,
+		Phase:   waiting,
+		Effects: map[string]*effectState{},
 	}
 }
 
@@ -278,7 +285,7 @@ func sortedTasks(s *runState) []string {
 		ids = append(ids, id)
 	}
 
-	sort.Strings(ids)
+	slices.Sort(ids)
 
 	return ids
 }
@@ -398,7 +405,7 @@ func (n *Node) decodeState(row store.Record) (*runState, error) {
 	var children, links int
 
 	for id, t := range s.Tasks {
-		if t == nil || t.ID != id || t.Effects == nil || t.Signals == nil || t.WaitDeadlines == nil ||
+		if t == nil || t.ID != id || t.Effects == nil ||
 			t.RetryBase < 0 || t.RetryBase > t.Attempt || len(t.Timers)+len(t.WaitDeadlines) > maxWaits {
 			return bad()
 		}

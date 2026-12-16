@@ -75,18 +75,14 @@ func (n *Node) Signal(ctx context.Context, tenant, id, step, name, key string, v
 			}
 		}
 
-		t.Signals[name] = signalState{
+		put(&t.Signals, name, signalState{
 			Key: key, Hash: digest(raw), Value: raw, ReceivedAt: now, Late: awaited && now >= deadline,
-		}
+		})
 
 		if s.Tasks[step] == nil {
 			p := s.Tasks[t.Parent].Pages
 
-			if p.Signals == nil {
-				p.Signals = map[string]map[string]signalState{}
-			}
-
-			p.Signals[step] = t.Signals
+			put(&p.Signals, step, t.Signals)
 		}
 
 		if ((awaited || armed) && waitingForEvent(t)) || polling(t) {
@@ -149,7 +145,7 @@ func await[O any](c Call, name string, timeout time.Duration) (O, error) {
 			}
 
 			deadline = tx.Now().UnixMilli() + max(1, timeout.Milliseconds())
-			t.WaitDeadlines[name] = deadline
+			put(&t.WaitDeadlines, name, deadline)
 		}
 
 		pending = waitUntilSignal(deadline, tx.Now().UnixMilli())
