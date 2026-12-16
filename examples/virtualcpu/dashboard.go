@@ -62,7 +62,7 @@ func routes(node *relay.Node, send machine.Dispatch, broker *redis.Client) http.
 		decoder.DisallowUnknownFields()
 
 		if decoder.Decode(&req) != nil || decoder.Decode(&struct{}{}) != io.EOF {
-			http.Error(w, "expected JSON with Level and Program (max 16 KiB)", 400)
+			http.Error(w, "expected JSON with Level and Program (max 16 KiB)", http.StatusBadRequest)
 
 			return
 		}

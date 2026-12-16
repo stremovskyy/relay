@@ -50,7 +50,7 @@ func scaler(broker *redis.Client, running *sync.RWMutex) http.HandlerFunc {
 		request := fmt.Sprintf("%s %d %s", role, req.Replicas, ticket)
 
 		if err := broker.RPush(ctx, "virtualcpu:scale", request).Err(); err != nil {
-			http.Error(w, "Redis could not queue the scale request", 503)
+			http.Error(w, "Redis could not queue the scale request", http.StatusServiceUnavailable)
 
 			return
 		}
@@ -63,7 +63,11 @@ func scaler(broker *redis.Client, running *sync.RWMutex) http.HandlerFunc {
 		for {
 			select {
 			case <-ctx.Done():
-				http.Error(w, "Workers did not report the requested size. Check run.sh and the instance table.", 504)
+				http.Error(
+					w,
+					"Workers did not report the requested size. Check run.sh and the instance table.",
+					http.StatusGatewayTimeout,
+				)
 
 				return
 			case <-tick.C:
@@ -77,7 +81,7 @@ func scaler(broker *redis.Client, running *sync.RWMutex) http.HandlerFunc {
 				}
 
 				if err != nil || status != "ok" {
-					http.Error(w, "Compose failed to scale the gate. Check run.sh.", 503)
+					http.Error(w, "Compose failed to scale the gate. Check run.sh.", http.StatusServiceUnavailable)
 
 					return
 				}

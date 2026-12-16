@@ -106,7 +106,7 @@ func serve() error {
 			err := c.advance(ctx)
 
 			switch {
-			case err == nil, errors.Is(err, superseded):
+			case err == nil, errors.Is(err, errSuperseded):
 			case errors.Is(err, sql.ErrNoRows):
 				time.Sleep(160 * time.Millisecond)
 

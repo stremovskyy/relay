@@ -89,7 +89,7 @@ func (c controller) advance(ctx context.Context) error {
 		}
 
 		if next.Session != w.Session || next.Step != w.Step || next.Completed != w.Completed {
-			return superseded
+			return errSuperseded
 		}
 
 		w = next

@@ -18,7 +18,7 @@ func (c controller) routes() http.Handler {
             FROM world WHERE slot=1`, r.URL.Query().Get("seen")).
 			Scan(&wld.Session, &wld.Step, &wld.Target, &wld.Started, &wld.Completed, &wld.BlockSize, &raw)
 		if err != nil {
-			http.Error(w, "checkpoint unavailable", 503)
+			http.Error(w, "checkpoint unavailable", http.StatusServiceUnavailable)
 
 			return
 		}
@@ -26,7 +26,7 @@ func (c controller) routes() http.Handler {
 		data := make(map[string]json.RawMessage)
 
 		if len(raw) > 0 && json.Unmarshal(raw, &data) != nil {
-			http.Error(w, "invalid preview", 503)
+			http.Error(w, "invalid preview", http.StatusServiceUnavailable)
 
 			return
 		}
@@ -50,15 +50,15 @@ func (c controller) routes() http.Handler {
 			var input struct{ Count, Block int }
 
 			if json.NewDecoder(http.MaxBytesReader(w, r.Body, 512)).Decode(&input) != nil {
-				http.Error(w, "invalid star or block count", 400)
+				http.Error(w, "invalid star or block count", http.StatusBadRequest)
 
 				return
 			}
 
 			err = reset(ctx, c.db, input.Count, input.Block, false)
 
-			if errors.Is(err, invalidSize) || errors.Is(err, tooLarge) {
-				http.Error(w, err.Error(), 400)
+			if errors.Is(err, errInvalidSize) || errors.Is(err, errTooLarge) {
+				http.Error(w, err.Error(), http.StatusBadRequest)
 
 				return
 			}
@@ -77,7 +77,7 @@ func (c controller) routes() http.Handler {
 		}
 
 		if err != nil {
-			http.Error(w, "checkpoint unavailable", 503)
+			http.Error(w, "checkpoint unavailable", http.StatusServiceUnavailable)
 
 			return
 		}

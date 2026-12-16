@@ -118,7 +118,7 @@ func (c controller) stop(ctx context.Context, f frame) error {
 	return c.broker.Stop(ctx, f.Frame)
 }
 
-var moved = errors.New("render cursor moved")
+var errMoved = errors.New("render cursor moved")
 
 // The window applies to the whole cluster. Replicas racing for a tile
 // submit the same key and advance the cursor in the submission transaction.
@@ -147,7 +147,7 @@ func (c controller) schedule(ctx context.Context) {
 			err = c.issue(ctx, f)
 		}
 
-		if err != nil && !errors.Is(err, moved) && ctx.Err() == nil {
+		if err != nil && !errors.Is(err, errMoved) && ctx.Err() == nil {
 			log.Print(err)
 			time.Sleep(time.Second)
 		}
@@ -171,7 +171,7 @@ func reserveTile(ctx context.Context, db *sql.Tx, f frame, runID string) error {
 	}
 
 	if n == 0 {
-		return moved
+		return errMoved
 	}
 
 	_, err = db.ExecContext(

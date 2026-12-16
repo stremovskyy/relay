@@ -27,7 +27,7 @@ func Serve() error {
 	mux.HandleFunc("POST /assemble", func(w http.ResponseWriter, r *http.Request) {
 		source, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 16384))
 		if err != nil {
-			http.Error(w, "assembly source exceeds 16 KiB", 413)
+			http.Error(w, "assembly source exceeds 16 KiB", http.StatusRequestEntityTooLarge)
 
 			return
 		}
@@ -36,7 +36,7 @@ func Serve() error {
 		case slot <- struct{}{}:
 			defer func() { <-slot }()
 		default:
-			http.Error(w, "assembler busy", 503)
+			http.Error(w, "assembler busy", http.StatusServiceUnavailable)
 
 			return
 		}
@@ -46,7 +46,7 @@ func Serve() error {
 
 		img, err := build(ctx, source)
 		if err != nil {
-			http.Error(w, err.Error(), 400)
+			http.Error(w, err.Error(), http.StatusBadRequest)
 
 			return
 		}

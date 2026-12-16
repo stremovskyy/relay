@@ -52,7 +52,7 @@ func (c controller) routes() http.Handler {
 			var s prism.Settings
 
 			if body.Decode(&s) != nil || !s.Valid() {
-				http.Error(w, "invalid settings", 400)
+				http.Error(w, "invalid settings", http.StatusBadRequest)
 
 				return
 			}
@@ -63,7 +63,7 @@ func (c controller) routes() http.Handler {
 			var q struct{ Frame int64 }
 
 			if body.Decode(&q) != nil || q.Frame < 1 {
-				http.Error(w, "frame required", 400)
+				http.Error(w, "frame required", http.StatusBadRequest)
 
 				return
 			}
@@ -92,7 +92,7 @@ func (c controller) routes() http.Handler {
 
 			if body.Decode(&q) != nil || f.Stopped || f.Frame != q.Frame || q.X < 0 || q.X >= f.Width || q.Y < 0 ||
 				q.Y >= f.Height() {
-				http.Error(w, "invalid pixel or stale frame", 400)
+				http.Error(w, "invalid pixel or stale frame", http.StatusBadRequest)
 
 				return
 			}
@@ -124,7 +124,7 @@ func (c controller) routes() http.Handler {
 func respond(w http.ResponseWriter, value any, err error) {
 	if err != nil {
 		log.Print(err)
-		http.Error(w, "render unavailable", 503)
+		http.Error(w, "render unavailable", http.StatusServiceUnavailable)
 
 		return
 	}

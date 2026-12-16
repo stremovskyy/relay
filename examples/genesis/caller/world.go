@@ -30,13 +30,13 @@ func readWorld(row *sql.Row) (world, error) {
 }
 
 var (
-	invalidSize = errors.New("use a positive star count and a block size from 1 to the star count")
-	tooLarge    = errors.New("checkpoint exceeds MySQL max_allowed_packet")
+	errInvalidSize = errors.New("use a positive star count and a block size from 1 to the star count")
+	errTooLarge    = errors.New("checkpoint exceeds MySQL max_allowed_packet")
 )
 
 func reset(ctx context.Context, db *sql.DB, count, block int, initial bool) error {
 	if count < 1 || block < 1 || block > count {
-		return invalidSize
+		return errInvalidSize
 	}
 
 	var packet int
@@ -46,7 +46,7 @@ func reset(ctx context.Context, db *sql.DB, count, block int, initial bool) erro
 	}
 
 	if count > (packet-1)/binary.Size(model.Body{}) {
-		return tooLarge
+		return errTooLarge
 	}
 
 	var nonce [16]byte
@@ -237,7 +237,7 @@ func (w world) save(ctx context.Context, db *sql.Tx, parts []genesis.Result, run
 	return w.Step + 1, err
 }
 
-var superseded = errors.New("simulation changed")
+var errSuperseded = errors.New("simulation changed")
 
 func (w world) start(ctx context.Context, db *sql.Tx, now time.Time) error {
 	res, err := db.ExecContext(
@@ -254,7 +254,7 @@ func (w world) start(ctx context.Context, db *sql.Tx, now time.Time) error {
 	rows, err := res.RowsAffected()
 
 	if err == nil && rows == 0 {
-		return superseded
+		return errSuperseded
 	}
 
 	return err
