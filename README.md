@@ -8,8 +8,9 @@ When it comes back, it registers the receipt using the saved charge. If the
 customer submits the same order again, the same request key reopens the
 original run. A notification can finish later.
 
-Relay is unreleased. The core uses only the Go standard library.
-[MIT license](LICENSE).
+**Release candidate [v0.1.0-rc.3](CHANGELOG.md).** The core requires Go 1.23+
+and uses only the standard library. The five [integration adapters](docs/ADAPTERS.md)
+require Go 1.26+. Relay is licensed under the [MIT license](LICENSE).
 
 ## Quickstart
 
@@ -184,12 +185,26 @@ four examples with one fault at a time.
 
 ## Use Relay in a service
 
-To use a local checkout in another Go module, adjust the path below and
-run these commands in that module.
+Run the following commands in your application's Go module. If you are
+using the source archive, unpack it next to your application and point Go
+at that directory first. Skip this step for a published module.
 
 ```sh
 go mod edit -replace github.com/stremovskyy/relay=../relay
-go get github.com/stremovskyy/relay
+```
+
+Install the core at the candidate version.
+
+```sh
+go get github.com/stremovskyy/relay@v0.1.0-rc.3
+```
+
+Add only the adapters you use. For Redis with Asynq, install the matching
+adapter. When using the archive, first add a [local replacement](docs/ADAPTERS.md)
+for the adapter as well.
+
+```sh
+go get github.com/stremovskyy/relay/adapters/asynq@v0.1.0-rc.3
 ```
 
 Import `github.com/stremovskyy/relay`. Pass a handler that takes a `relay.Call`

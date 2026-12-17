@@ -1,36 +1,41 @@
 # Changelog
 
-## Unreleased
+## v0.1.0-rc.3
+
+**Compatibility.** Start with empty journals and queues. Earlier records and
+messages are incompatible with journal schema 3, wire protocol 2 and Asynq
+task type `relay.envelope.v2`. Deploy matching versions of callers and providers.
+
+The [Quickstart](README.md#quickstart) runs on Go 1.23+ without external
+services. The [adapter modules](docs/ADAPTERS.md) require Go 1.26+.
 
 ### Distributed execution
 
 - Remote read-only `Each` windows can use up to four independent provider
   records. Workers batch fast results, retain per-item leases and let
   the caller assemble results in input order. Caller journals omit redundant
-  copies of completed results. Upgrade callers and providers together
-  before starting new runs with partitioned providers.
-
+  copies of completed results.
 - Only the caller registers the workflow. It resolves inputs, schedules
   operations, assembles ordered `Each` results and handles cancellation and
   compensation. A provider binds its operations once and can serve new
   workflows without redeployment.
-- This pre-release uses wire protocol 2, Asynq task type `relay.envelope.v2`
-  and journal schema 3. Start with empty journals and queues. Earlier
-  records and messages are incompatible.
 
 ### Examples
 
-- `make genesis` runs the [Barnes–Hut simulation](examples/genesis/README.md).
-  Scale the caller, tree and gravity services independently. The dashboard
-  reports tree size and force evaluations. `make check-genesis` tests
-  recovery after Redis loses a tree and checks trajectories after scaling.
-- `make quickstart-distributed` starts two HTTP callers, two square workers
-  and a sum worker. Submit a calculation with an idempotency key and read
+- `make quickstart-distributed` starts [two HTTP callers](examples/distributed/README.md),
+  two square workers and a sum worker. Submit a calculation with an idempotency key and read
   its result by run ID from either caller. `make check-distributed` tests
-  recovery after a caller crashes.
-- Each service has its own schema and user on one MySQL instance. The
-  launcher prepares signing keys before Compose starts. Redis carries
-  operation requests and replies.
+  recovery after a caller crashes. Each service has its own MySQL schema
+  and user. Redis carries operation requests and replies.
+- `make genesis` runs the [Barnes–Hut simulation](examples/genesis/README.md).
+  Scale the caller, tree and gravity services independently. `make check-genesis`
+  tests recovery after Redis loses a tree and checks trajectories after scaling.
+- `make prism` renders a [ray-traced scene](examples/prism/README.md). Choose
+  how much work to distribute, from image tiles down to scalar operations.
+- `make virtualcpu` runs the [Virtual CPU](examples/virtualcpu/README.md).
+  Scale individual logic gates and compare runs across 13 levels.
+- `make check-chaos` exercises [worker failures](docs/TESTING.md#worker-failure-drills)
+  in all four distributed examples.
 
 ### Contracts
 
@@ -100,7 +105,6 @@
   reads without retaining timers. New signals wake confirmed provider polls.
 - [`ListRuns` and `Prune`](docs/OPERATIONS.md#retention) support operator
   searches and retirement of settled single-service payloads.
-
 - `Run.Status` reads progress without expanding collection history.
   `InspectPage` checks the journal revision between pages.
   [Diagnostic exports](docs/SUPPORT.md#report-a-problem) omit identifiers and payloads.

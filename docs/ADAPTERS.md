@@ -16,7 +16,12 @@ or the [Kafka adapter](#kafka). The following adapters are Go 1.26+ modules unde
 
 For a [local checkout](../README.md#use-relay-in-a-service), add a
 [`replace` directive](https://go.dev/ref/mod#go-mod-file-replace) for each
-module you use.
+adapter alongside the one for the core. For example, run this before
+installing the Asynq adapter from the source archive.
+
+```sh
+go mod edit -replace github.com/stremovskyy/relay/adapters/asynq=../relay/adapters/asynq
+```
 
 ## Queue and topic names
 
