@@ -633,3 +633,102 @@ func TestResultBatchRollsBackAllSQLWritesOnFailure(t *testing.T) {
 		t.Fatalf("last UPDATE changed %d rows: %v", count, err)
 	}
 }
+
+func TestSQLInvalidStore(t *testing.T) {
+	db, _ := sqlDatabase(t)
+
+	if _, err := sqlstore.New(nil, sqlstore.SQLite); err == nil {
+		t.Fatal("accepted nil writer")
+	}
+
+	if _, err := sqlstore.New(db, "unknown"); err == nil {
+		t.Fatal("accepted unsupported dialect")
+	}
+}
+
+func TestSQLCanceledQueries(t *testing.T) {
+	_, s := sqlDatabase(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	if rows, err := s.ScanRuns(ctx, store.RunScan{Limit: 1}); !errors.Is(err, context.Canceled) || len(rows) != 0 {
+		t.Fatalf("canceled scan: %v, %v", rows, err)
+	}
+
+	changes := []store.Change{{Apply: func(store.Transaction) error {
+		t.Fatal("canceled batch invoked callback")
+
+		return nil
+	}}}
+
+	if err := s.UpdateBatch(ctx, changes); !errors.Is(err, context.Canceled) {
+		t.Fatal("canceled batch", err)
+	}
+}
+
+func TestSQLInvalidLeasesRollBackRun(t *testing.T) {
+	db, s := sqlDatabase(t)
+	ctx := context.Background()
+	key := store.Key{Namespace: "test", Service: "worker", Tenant: "a", Run: "run"}
+	update := func(tx store.Transaction) error {
+		tx.Record().Data = []byte("claimed")
+
+		return s.UpdateSlots(ctx, tx, func(map[string]int64) error {
+			t.Fatal("slot callback received invalid leases")
+
+			return nil
+		})
+	}
+
+	if err := s.Update(ctx, key, update); err == nil {
+		t.Fatal("accepted missing slots table")
+	}
+
+	storetest.CreateSchema(t, ctx, db, "store/sqlstore/schema/slots/sqlite.sql")
+	_, err := db.Exec("INSERT INTO relay_slots (namespace,service,tenant,leases) VALUES (?,?,?,'null')",
+		key.Namespace, key.Service, key.Tenant)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := s.Update(ctx, key, update); err == nil || err.Error() != "relay/sqlstore: invalid tenant leases" {
+		t.Fatal("invalid leases", err)
+	}
+
+	if _, err := s.Get(ctx, key); !errors.Is(err, store.ErrNotFound) {
+		t.Fatal("run survived a failed slot claim", err)
+	}
+}
+
+func TestSQLBatchCannotChangeTenantSlots(t *testing.T) {
+	db, s := sqlDatabase(t)
+	ctx := context.Background()
+	storetest.CreateSchema(t, ctx, db, "store/sqlstore/schema/slots/sqlite.sql")
+	key := store.Key{Namespace: "test", Service: "worker", Tenant: "a", Run: "run"}
+
+	if err := s.Update(ctx, key, func(tx store.Transaction) error {
+		tx.Record().Data = []byte("idle")
+
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	changes := []store.Change{{Key: key, Apply: func(tx store.Transaction) error {
+		tx.Record().Data = []byte("claimed")
+
+		return s.UpdateSlots(ctx, tx, func(map[string]int64) error {
+			t.Fatal("batch admitted a tenant slot")
+
+			return nil
+		})
+	}}}
+
+	if err := s.UpdateBatch(ctx, changes); err != nil || !errors.Is(changes[0].Err, store.ErrNoSQL) {
+		t.Fatalf("batch: %v, change: %v", err, changes[0].Err)
+	}
+
+	if row, err := s.Get(ctx, key); err != nil || string(row.Data) != "idle" {
+		t.Fatalf("rejected claim changed the run: %v, %v", row, err)
+	}
+}

@@ -213,3 +213,184 @@ func TestUnpublishedPageIsInvisibleAndReplacedOnRetry(t *testing.T) {
 		t.Fatalf("expected only lock, page and record: %v %v", entries, err)
 	}
 }
+
+func TestInvalidEntryReleasesLock(t *testing.T) {
+	for _, name := range []string{"broken.json", "directory.json", "linked.page"} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, name)
+			var err error
+
+			switch name {
+			case "broken.json":
+				err = os.WriteFile(path, []byte("{"), 0600)
+			case "directory.json":
+				err = os.Mkdir(path, 0700)
+			case "linked.page":
+				err = os.Symlink(filepath.Join(dir, "missing"), path)
+			}
+
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if s, err := Open(dir); err == nil {
+				s.Close()
+
+				t.Fatal("invalid journal accepted")
+			}
+
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+
+			s, err := Open(dir)
+			if err != nil {
+				t.Fatal("cannot reopen repaired journal", err)
+			}
+
+			if err := s.Close(); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestRetirePagesAndScanAfterRestart(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	defer s.Close()
+
+	key := store.Key{Namespace: "test", Service: "worker", Tenant: "a", Run: "run"}
+	err = s.Update(ctx, key, func(tx store.Transaction) error {
+		tx.AppendPage([]byte("one"))
+		tx.AppendPage([]byte("two"))
+		tx.Record().Data = []byte("active")
+
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// An already missing page must not prevent cleanup of later pages.
+	if err := os.Remove(filepath.Join(dir, pageName(key, 1))); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := s.ReadPage(ctx, key, 1); !errors.Is(err, store.ErrNotFound) {
+		t.Fatal("missing page", err)
+	}
+
+	err = s.Update(ctx, key, func(tx store.Transaction) error {
+		tx.(store.PagePruner).DiscardPages()
+		tx.Record().Data = []byte("retired")
+
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := os.Stat(filepath.Join(dir, pageName(key, 2))); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("retired page still on disk", err)
+	}
+
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	s, err = Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	defer s.Close()
+
+	q := store.RunScan{Namespace: key.Namespace, Service: key.Service, Limit: 1, Prefix: 3}
+	rows, err := s.ScanRuns(ctx, q)
+
+	if err != nil || len(rows) != 1 || rows[0].Key != key || rows[0].PageCount != 0 || string(rows[0].Data) != "ret" {
+		t.Fatalf("scan after restart: %+v, %v", rows, err)
+	}
+
+	q.After = store.RunCursor{Tenant: key.Tenant, ID: key.Run}
+
+	if rows, err := s.ScanRuns(ctx, q); err != nil || len(rows) != 0 {
+		t.Fatalf("repeated record after cursor: %+v, %v", rows, err)
+	}
+}
+
+func TestInvalidDirectory(t *testing.T) {
+	dir := t.TempDir()
+
+	if err := os.Mkdir(filepath.Join(dir, "LOCK"), 0700); err != nil {
+		t.Fatal(err)
+	}
+
+	file := filepath.Join(dir, "regular")
+
+	if err := os.WriteFile(file, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, path := range []string{"", file, dir} {
+		if s, err := Open(path); err == nil {
+			s.Close()
+
+			t.Fatalf("opened invalid journal path %q", path)
+		}
+	}
+}
+
+func TestCanceledAndClosedOperations(t *testing.T) {
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	defer s.Close()
+
+	key := store.Key{Namespace: "test", Service: "worker", Tenant: "a", Run: "run"}
+	apply := func(store.Transaction) error {
+		t.Fatal("unexpected write")
+
+		return nil
+	}
+	check := func(ctx context.Context, want string) {
+		t.Helper()
+		checkError := func(name string, err error) {
+			t.Helper()
+
+			if err == nil || err.Error() != want {
+				t.Fatalf("%s: got %v, want %q", name, err, want)
+			}
+		}
+		_, err := s.Get(ctx, key)
+		checkError("Get", err)
+		_, err = s.ReadPage(ctx, key, 1)
+		checkError("ReadPage", err)
+		_, err = s.Due(ctx, key.Namespace, key.Service, 1)
+		checkError("Due", err)
+		checkError("Update", s.Update(ctx, key, apply))
+		checkError("UpdateBatch", s.UpdateBatch(ctx, []store.Change{{Key: key, Apply: apply}}))
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	check(ctx, context.Canceled.Error())
+
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	check(context.Background(), "relay/file: closed")
+
+	if _, err := s.ScanRuns(context.Background(), store.RunScan{Limit: 1}); err == nil {
+		t.Fatal("scan on closed store")
+	}
+}

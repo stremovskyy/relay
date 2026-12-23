@@ -6,7 +6,7 @@ so a worker can pick up unfinished work after a restart.
 [Run Relay in your browser](https://stremovskyy.github.io/relay/) and make
 the last step fail once. Compare the handler counts before and after a retry.
 
-[Go documentation](https://pkg.go.dev/github.com/stremovskyy/relay) · [v0.1.0 test coverage](https://stremovskyy.github.io/relay/coverage-v0.1.0.html) · [Discussions](https://github.com/stremovskyy/relay/discussions)
+[Go documentation](https://pkg.go.dev/github.com/stremovskyy/relay) · [Test coverage](https://stremovskyy.github.io/relay/coverage.html) · [Discussions](https://github.com/stremovskyy/relay/discussions)
 
 For example, checkout records a charge and the receipt service goes offline.
 When it comes back, it registers the receipt using the saved charge. If the
