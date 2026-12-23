@@ -54,3 +54,7 @@ footer{font-size:14px;padding:25px 0;color:var(--dim)}
 :focus-visible{outline:3px solid #f49943;outline-offset:4px}
 @media(max-width:880px){.wrap{max-width:610px}.hero,.more{grid-template-columns:1fr;gap:36px;padding:42px 0}.hero{padding-bottom:50px}.intro>p:not(.kicker){font-size:18px}.sq{font-size:16px}.caveat{padding:32px 0}}
 @media(max-width:490px){header{height:69px}.brand{font-size:21px;gap:6px}.brand img{width:28px;height:28px}nav{font-size:13px;gap:12px}h1{font-size:13vw}.cta{margin-right:10px;padding:11px 13px;font-size:15px}.version{font-size:12px}form{padding:19px}.branches label{gap:7px}input[type=number]{width:46px;font-size:18px}.sq{font-size:14px}.math svg{width:10%}.box{min-width:77px}.counts{font-size:12px}.panelnote{font-size:11px}.status{font-size:14px}.more{gap:40px}}
+:lang(uk) h1{font-size:clamp(46px,5vw,68px)}
+nav,footer{flex-wrap:wrap}
+footer{gap:10px}
+@media(max-width:540px){header{height:auto;min-height:72px;gap:18px}nav{justify-content:flex-end;gap:6px 12px;padding:12px 0}.brand{flex-shrink:0}:lang(uk) h1{font-size:10vw}}

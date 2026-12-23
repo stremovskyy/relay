@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Relay · Відновлення після збоїв у Go</title>
+<meta name="description" content="Запустіть Go-код у браузері, спричиніть збій одного кроку й перевірте, скільки разів Relay викличе кожну функцію.">
+<link rel="canonical" href="https://stremovskyy.github.io/relay/uk.html">
+<link rel="alternate" hreflang="en" href="https://stremovskyy.github.io/relay/">
+<link rel="alternate" hreflang="uk" href="https://stremovskyy.github.io/relay/uk.html">
+<link rel="alternate" hreflang="x-default" href="https://stremovskyy.github.io/relay/">
+<link rel="icon" href="./mark.svg">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://stremovskyy.github.io/relay/uk.html">
+<meta property="og:title" content="Relay · Як повторити один крок у Go">
+<meta property="og:description" content="Спричиніть збій у браузері та перевірте, яку функцію Relay викличе двічі.">
+<meta property="og:image" content="https://stremovskyy.github.io/relay/preview.png">
+<meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Relay повторює додавання та зберігає обидва квадрати.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#f8f9f4">
+<link rel="stylesheet" href="./style.css">
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"SoftwareSourceCode","name":"Relay","description":"Бібліотека для Go, яка зберігає результати кроків і відновлює роботу між сервісами.","url":"https://stremovskyy.github.io/relay/uk.html","codeRepository":"https://github.com/stremovskyy/relay","programmingLanguage":"Go","license":"https://github.com/stremovskyy/relay/blob/v0.1.0/LICENSE","version":"0.1.0","runtimePlatform":"Go 1.23+"}
+</script>
+<script defer src="./app.js"></script>
+</head>
+<body>
+<header class="wrap">
+<a href="./" class="brand"><img src="./mark.svg" alt="" width="34" height="34">Relay</a>
+<nav><a href="https://pkg.go.dev/github.com/stremovskyy/relay">Go API</a><a href="https://github.com/stremovskyy/relay/tree/v0.1.0/examples">Приклади</a><a href="https://github.com/stremovskyy/relay">GitHub ↗</a><a href="./" lang="en" hreflang="en">EN</a></nav>
+</header>
+<main class="wrap">
+<section class="hero">
+<div class="intro">
+<p class="kicker">Відновлення після збоїв у Go</p>
+<h1>Повторіть лише<br>крок <em>зі збоєм.</em></h1>
+<p>Relay об’єднує типізовані Go-функції в послідовність кроків. Кожен сервіс записує прогрес у журнал, щоб після перезапуску продовжити роботу.</p>
+<p class="guide">Спричиніть збій під час додавання. Скільки разів Relay обчислить квадрат кожного числа?</p>
+<a href="#start" class="cta">Як почати ↓</a><a class="version" href="https://github.com/stremovskyy/relay/releases/tag/v0.1.0">Що нового у v0.1.0 ↗</a>
+</div>
+<form id="demo">
+<div class="panelhead"><strong>Сума квадратів</strong><span>Go · WASM</span></div>
+<div class="math">
+<div class="branches">
+<label>Перше число<input id="a" required type="number" min="1" max="99" value="5"><span class="sq" id="first">5²</span></label>
+<label>Друге число<input id="b" required type="number" min="1" max="99" value="12"><span class="sq" id="second">12²</span></label>
+</div>
+<svg viewBox="0 0 52 112" aria-hidden="true" preserveAspectRatio="none"><path d="M0 26H10 Q17 26 21 36L29 50 Q32 56 39 56 H52M0 86H10 Q17 86 21 76L29 62 Q32 56 39 56" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+<div class="box" id="total"><span>Сума</span><output id="result" for="a b">–</output></div>
+</div>
+<label class="toggle"><input type="checkbox" id="fault" checked>Збій на першій спробі додавання</label>
+<button type="submit" id="run">Запустити <span aria-hidden="true">→</span></button>
+<div class="status" role="status"><div id="message">Готово до запуску в браузері.</div><div class="counts">Обчислень квадратів <b id="squares">–</b> &nbsp; Спроб додавання <b id="sums">–</b></div></div>
+<div class="panelnote">Кожен запуск має новий журнал у пам’яті <a href="https://github.com/stremovskyy/relay/blob/gh-pages/demo/main.go">Код на Go ↗</a></div>
+<noscript>Для демо потрібен JavaScript. Команди нижче можна виконати локально.</noscript>
+</form>
+</section>
+<section id="start" class="more">
+<div><p class="kicker">01 / Локальний запуск</p><h2>Почніть із двох функцій.</h2>
+<p>У своєму Go-модулі встановіть Relay і запустіть приклад у пам’яті. Ядро працює на Go 1.23 і новіших версіях та використовує лише стандартну бібліотеку.</p>
+<pre><code>go get github.com/stremovskyy/relay@v0.1.0
+go run github.com/stremovskyy/relay/examples/quickstart@v0.1.0</code></pre>
+<a href="https://github.com/stremovskyy/relay/blob/v0.1.0/quickstart_test.go">Тест повторної спроби ↗</a></div>
+<div><p class="kicker">02 / Відновлення</p><h2>Зупиніть процес під час роботи.</h2>
+<p>Клонуйте репозиторій і запустіть тест із Go 1.26+ та Docker Compose. Після запису обох квадратів тест зупиняє першу репліку й перевіряє, чи друга завершить те саме завдання.</p>
+<pre><code>git clone -b v0.1.0 https://github.com/stremovskyy/relay.git
+cd relay
+make check-distributed</code></pre>
+<a href="https://github.com/stremovskyy/relay/tree/v0.1.0/examples/distributed">Як працює тест ↗</a></div>
+</section>
+<section class="caveat">
+<h2>А якщо операція вже відбулася?</h2>
+<p>Після збою обробник може запуститися знову. Для платежу чи іншої зовнішньої операції збережіть ключ ідемпотентності. Якщо відповідь загубилася, перевірте результат за цим ключем перед повторною спробою. <a href="https://github.com/stremovskyy/relay/blob/v0.1.0/docs/EFFECTS.md">Зовнішні операції ↗</a></p>
+</section>
+</main>
+<footer class="wrap"><span>Relay · Ліцензія MIT · <a href="./coverage-v0.1.0.html">Покриття тестами</a></span><a href="https://github.com/stremovskyy/relay/discussions">Обговорення ↗</a></footer>
+</body>
+</html>

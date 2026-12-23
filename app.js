@@ -1,4 +1,5 @@
 "use strict";
+const uk = document.documentElement.lang === "uk";
 const byId = id => document.getElementById(id);
 const a = byId("a"), b = byId("b"), fault = byId("fault");
 const text = (id, value) => { byId(id).textContent = value; };
@@ -12,7 +13,7 @@ function reset() {
   });
   byId("total").classList.remove("busy");
   ["result","squares","sums"].forEach(id => text(id, "–"));
-  text("message", "Ready to run locally in your browser.");
+  text("message", (uk ? "Готово до запуску в браузері." : "Ready to run locally in your browser."));
 }
 byId("demo").addEventListener("input", reset);
 byId("demo").addEventListener("submit", event => {
@@ -21,9 +22,9 @@ byId("demo").addEventListener("submit", event => {
   const numbers = [a.valueAsNumber, b.valueAsNumber];
   const done = new Set();
   inputs.forEach(input => { input.disabled = true; });
-  text("message", "Starting Relay in this browser…");
+  text("message", (uk ? "Запускаємо Relay у браузері…" : "Starting Relay in this browser…"));
   let worker;
-  const timer = setTimeout(() => finish("Timed out. Try again or run the Go example below."), 30000);
+  const timer = setTimeout(() => finish((uk ? "Час вичерпано. Спробуйте ще раз або запустіть приклад локально." : "Timed out. Try again or run the Go example below.")), 30000);
   function finish(message) {
     clearTimeout(timer);
     worker?.terminate();
@@ -31,7 +32,7 @@ byId("demo").addEventListener("submit", event => {
     byId("total").classList.remove("busy");
     inputs.forEach(input => { input.disabled = false; });
   }
-  const failed = () => finish("Couldn’t run here. Try the Go example below.");
+  const failed = () => finish((uk ? "Не вдалося запустити демо. Скористайтеся командами нижче." : "Couldn’t run here. Try the Go example below."));
   try {
     worker = new Worker("./worker.js");
     worker.onerror = failed;
@@ -49,14 +50,14 @@ byId("demo").addEventListener("submit", event => {
         }
         case "sum": case "attempts": text("sums",value); break;
         case "busy":
-          text("message","Sum failed. Retrying with the saved squares…");
-          text("result","busy");
+          text("message",(uk ? "Збій додавання. Використовуємо збережені квадрати…" : "Sum failed. Retrying with the saved squares…"));
+          text("result",uk ? "збій" : "busy");
           byId("total").classList.add("busy");
           break;
         case "calls": text("squares",value); break;
         case "result":
           text("result", value);
-          finish(fault.checked ? "Done. Only the sum ran twice." : "Done. Every step succeeded on its first attempt.");
+          finish(fault.checked ? (uk ? "Готово. Лише додавання виконано двічі." : "Done. Only the sum ran twice.") : (uk ? "Готово. Усі кроки пройшли з першої спроби." : "Done. Every step succeeded on its first attempt."));
           break;
         default: failed();
       }
