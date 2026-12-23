@@ -5,8 +5,8 @@ go 1.26.0
 require (
 	github.com/go-sql-driver/mysql v1.10.1
 	github.com/hibiken/asynq v0.26.0
-	github.com/stremovskyy/relay v0.1.0-rc.3
-	github.com/stremovskyy/relay/adapters/asynq v0.1.0-rc.3
+	github.com/stremovskyy/relay v0.1.0
+	github.com/stremovskyy/relay/adapters/asynq v0.1.0
 )
 
 require (

@@ -1,6 +1,6 @@
 # Changelog
 
-## v0.1.0-rc.3
+## v0.1.0
 
 **Compatibility.** Start with empty journals and queues. Earlier records and
 messages are incompatible with journal schema 3, wire protocol 2 and Asynq

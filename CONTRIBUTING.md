@@ -34,5 +34,4 @@ integration services and the extra dependencies for Docker examples.
    Go module using the [source checkout instructions](README.md#use-relay-in-a-service).
 
 Keep credentials, private keys, customer data and local logs out of commits.
-Report [security issues](SECURITY.md) privately. See the [release checklist](docs/RELEASING.md)
-for publication requirements.
+Report [security issues](SECURITY.md) privately.

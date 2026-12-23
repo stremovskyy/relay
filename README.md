@@ -8,7 +8,7 @@ When it comes back, it registers the receipt using the saved charge. If the
 customer submits the same order again, the same request key reopens the
 original run. A notification can finish later.
 
-**Release candidate [v0.1.0-rc.3](CHANGELOG.md).** The core requires Go 1.23+
+**Release [v0.1.0](CHANGELOG.md).** The core requires Go 1.23+
 and uses only the standard library. The five [integration adapters](docs/ADAPTERS.md)
 require Go 1.26+. Relay is licensed under the [MIT license](LICENSE).
 
@@ -193,10 +193,10 @@ at that directory first. Skip this step for a published module.
 go mod edit -replace github.com/stremovskyy/relay=../relay
 ```
 
-Install the core at the candidate version.
+Install the core module.
 
 ```sh
-go get github.com/stremovskyy/relay@v0.1.0-rc.3
+go get github.com/stremovskyy/relay@v0.1.0
 ```
 
 Add only the adapters you use. For Redis with Asynq, install the matching
@@ -204,7 +204,7 @@ adapter. When using the archive, first add a [local replacement](docs/ADAPTERS.m
 for the adapter as well.
 
 ```sh
-go get github.com/stremovskyy/relay/adapters/asynq@v0.1.0-rc.3
+go get github.com/stremovskyy/relay/adapters/asynq@v0.1.0
 ```
 
 Import `github.com/stremovskyy/relay`. Pass a handler that takes a `relay.Call`
@@ -260,4 +260,4 @@ or [reopen the run](docs/API.md#submit-observe-and-recover) by ID.
 - [Timers and business deadlines](docs/API.md#timers-and-business-deadlines) · [Operation retries](docs/API.md#operation-retries)
 - [API](docs/API.md) · [Adapters](docs/ADAPTERS.md) · [Architecture](docs/ARCHITECTURE.md)
 - [Troubleshooting and diagnostics](docs/SUPPORT.md) · [Recovery](docs/RECOVERY.md) · [Operations](docs/OPERATIONS.md)
-- [Contributing](CONTRIBUTING.md) · [Testing](docs/TESTING.md) · [Releasing](docs/RELEASING.md) · [Changelog](CHANGELOG.md)
+- [Contributing](CONTRIBUTING.md) · [Testing](docs/TESTING.md) · [Changelog](CHANGELOG.md)

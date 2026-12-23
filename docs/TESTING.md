@@ -72,7 +72,7 @@ go test -run '^$' -fuzz FuzzEnvelopeDecoder -fuzztime 30s -parallel 2 .
 ## Security
 
 Choose a patched release toolchain and install the scanner on your PATH.
-For this candidate, use at least Go 1.26.12 or 1.27.5. Review the
+Use at least Go 1.26.12 or 1.27.5. Review the
 [Go security fixes](https://go.dev/doc/devel/release) before each release
 and use a newer patch within those branches when available.
 
@@ -195,8 +195,8 @@ separately. Keep concurrency, Go version, memory limit and input identical.
 ## Publication checks
 
 Review local links and example commands in the release documentation.
-Use the [release process](RELEASING.md#source-packages) to build and verify
-the source archive. Record tool and infrastructure versions alongside results.
+Verify the source archive checksum and run Quickstart from the extracted copy.
+Record tool and infrastructure versions alongside results.
 
 ## Remote result exchange
 
