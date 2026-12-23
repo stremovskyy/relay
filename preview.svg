@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
+<defs><pattern id="dots" width="26" height="26" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1.6" fill="#34515b"/></pattern></defs>
+<rect width="1200" height="630" fill="#112b34"/><rect x="640" width="560" height="630" fill="url(#dots)"/>
+<g font-family="Helvetica Neue,Arial,sans-serif" fill="#f8f9f4" font-weight="bold">
+<g transform="translate(56,52) scale(1.35)"><path d="M11 14h8l10 10H38M11 34h8l10-10" fill="none" stroke="#8bf6c3" stroke-width="4.5"/><circle cx="11" cy="14" r="4.5" fill="#8bf6c3"/><circle cx="11" cy="34" r="4.5" fill="#8bf6c3"/><circle cx="37" cy="24" r="4.5"/></g>
+<text x="131" y="101" font-size="47" letter-spacing="-1.5">Relay</text>
+<text x="65" y="260" font-size="82" letter-spacing="-3">Retry the step</text>
+<text x="65" y="358" font-size="82" letter-spacing="-3">that <tspan fill="#8bf6c3">failed.</tspan></text>
+<text x="67" y="471" font-size="36" font-weight="normal" fill="#b5cdd2">Durable workflows in Go</text>
+<text x="67" y="555" font-family="Menlo,monospace" font-weight="normal" font-size="23" fill="#8bf6c3">github.com/stremovskyy/relay</text>
+<g fill="none" stroke="#83cdb0" stroke-width="5"><path d="M835 220 H868 C902 220 882 315 922 315 H968 M835 410 H868 C902 410 882 315 922 315"/></g>
+<g fill="#1c3b45" stroke="#648d8b" stroke-width="2"><rect x="671" y="158" width="170" height="124" rx="19"/><rect x="671" y="348" width="170" height="124" rx="19"/><rect x="954" y="253" width="170" height="124" rx="19" fill="#8bf6c3" stroke="#8bf6c3"/></g>
+<g text-anchor="middle" font-family="Menlo,monospace"><g font-size="20" font-weight="normal" fill="#b5cdd2"><text x="756" y="202">5²</text><text x="756" y="392">12²</text><text x="1039" y="297" fill="#112b34">SUM × 2</text></g><g font-size="39"><text x="756" y="253">25</text><text x="756" y="443">144</text><text x="1039" y="348" fill="#112b34">169</text></g></g>
+</g></svg>

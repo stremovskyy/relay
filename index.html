@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Relay · Durable workflows in Go with step-level retries</title>
+<meta name="description" content="Run a typed Go workflow in your browser. Make one step fail, watch Relay retry it and inspect how often each handler ran. Explore recovery across services.">
+<link rel="canonical" href="https://stremovskyy.github.io/relay/">
+<link rel="icon" href="./mark.svg">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://stremovskyy.github.io/relay/">
+<meta property="og:title" content="Relay · Durable workflows in Go">
+<meta property="og:description" content="Make a step fail in your browser. See exactly what runs twice.">
+<meta property="og:image" content="https://stremovskyy.github.io/relay/preview.png">
+<meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Relay retries a failed sum while keeping two completed squares.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#f8f9f4">
+<link rel="stylesheet" href="./style.css">
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"SoftwareSourceCode","name":"Relay","description":"Typed Go workflows with durable execution and retries across services.","url":"https://stremovskyy.github.io/relay/","codeRepository":"https://github.com/stremovskyy/relay","programmingLanguage":"Go","license":"https://github.com/stremovskyy/relay/blob/v0.1.0/LICENSE","version":"0.1.0","runtimePlatform":"Go 1.23+"}
+</script>
+<script defer src="./app.js"></script>
+</head>
+<body>
+<header class="wrap">
+<a href="./" class="brand"><img src="./mark.svg" alt="" width="34" height="34">Relay</a>
+<nav><a href="https://pkg.go.dev/github.com/stremovskyy/relay">Go docs</a><a href="https://github.com/stremovskyy/relay/tree/v0.1.0/examples">Examples</a><a href="https://github.com/stremovskyy/relay">GitHub ↗</a></nav>
+</header>
+<main class="wrap">
+<section class="hero">
+<div class="intro">
+<p class="kicker">Durable workflows in Go</p>
+<h1>Retry the step<br>that <em>failed.</em></h1>
+<p>Relay connects typed Go functions into workflows. Each service journals progress so a worker can resume unfinished work after a restart.</p>
+<p class="guide">Try it here. Make the sum fail once and count how many times the squares run.</p>
+<a href="#start" class="cta">Get started ↓</a><a class="version" href="https://github.com/stremovskyy/relay/releases/tag/v0.1.0">v0.1.0 release notes ↗</a>
+</div>
+<form id="demo">
+<div class="panelhead"><strong>Sum of squares</strong><span>Go · WASM</span></div>
+<div class="math">
+<div class="branches">
+<label>First number<input id="a" required type="number" min="1" max="99" value="5"><span class="sq" id="first">5²</span></label>
+<label>Second number<input id="b" required type="number" min="1" max="99" value="12"><span class="sq" id="second">12²</span></label>
+</div>
+<svg viewBox="0 0 52 112" aria-hidden="true" preserveAspectRatio="none"><path d="M0 26H10 Q17 26 21 36L29 50 Q32 56 39 56 H52M0 86H10 Q17 86 21 76L29 62 Q32 56 39 56" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+<div class="box" id="total"><span>Sum</span><output id="result" for="a b">–</output></div>
+</div>
+<label class="toggle"><input type="checkbox" id="fault" checked>Fail the first sum attempt</label>
+<button type="submit" id="run">Run workflow <span aria-hidden="true">→</span></button>
+<div class="status" role="status"><div id="message">Ready to run locally in your browser.</div><div class="counts">Square calls <b id="squares">–</b> &nbsp; Sum attempts <b id="sums">–</b></div></div>
+<div class="panelnote">In-memory journal · resets each run <a href="https://github.com/stremovskyy/relay/blob/gh-pages/demo/main.go">Go source ↗</a></div>
+<noscript>This demo requires JavaScript. The Go commands below run locally.</noscript>
+</form>
+</section>
+<section id="start" class="more">
+<div><p class="kicker">01 / Run it locally</p><h2>Start with two functions.</h2>
+<p>In a Go module, install Relay and run the in-memory example. The core uses the Go standard library and supports Go 1.23 or later.</p>
+<pre><code>go get github.com/stremovskyy/relay@v0.1.0
+go run github.com/stremovskyy/relay/examples/quickstart@v0.1.0</code></pre>
+<a href="https://github.com/stremovskyy/relay/blob/v0.1.0/quickstart_test.go">Read the retry test ↗</a></div>
+<div><p class="kicker">02 / Test a crash</p><h2>Stop a caller mid-run.</h2>
+<p>Clone the repo and run the Docker test with Go 1.26+ and Docker Compose. It kills one caller after both squares commit and checks that a second caller finishes the run.</p>
+<pre><code>git clone -b v0.1.0 https://github.com/stremovskyy/relay.git
+cd relay
+make check-distributed</code></pre>
+<a href="https://github.com/stremovskyy/relay/tree/v0.1.0/examples/distributed">See how the test works ↗</a></div>
+</section>
+<section class="caveat">
+<h2>What if the operation already happened?</h2>
+<p>A handler can run again after a crash. For a payment or another external effect, keep a stable idempotency key and look up an uncertain outcome before trying again. <a href="https://github.com/stremovskyy/relay/blob/v0.1.0/docs/EFFECTS.md">Read about external effects ↗</a></p>
+</section>
+</main>
+<footer class="wrap"><span>Relay · MIT license</span><a href="https://github.com/stremovskyy/relay/discussions">Discuss Relay ↗</a></footer>
+</body>
+</html>
