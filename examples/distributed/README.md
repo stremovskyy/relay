@@ -6,14 +6,14 @@ adds the results.
 
 ## Start the services
 
-From the repository root, with Docker Compose and Make installed, run
+From the repository root, with Go 1.26+, Docker Compose, Bash and Make installed, run
 
 ```sh
 make quickstart-distributed
 ```
 
 For [random worker failures](../../docs/TESTING.md#worker-failure-drills), run
-`CHAOS=1 CHAOS_SERVICE=sum make quickstart-distributed` with Python 3.9+.
+`CHAOS=1 CHAOS_SERVICE=sum make quickstart-distributed`.
 Submit several different keys and compare the results on both callers.
 
 Leave this terminal open to see the worker logs. The first run builds the
@@ -65,13 +65,13 @@ temporary keys. A new demo starts empty.
 
 ## See what happens when A crashes
 
-Run the same check as CI with Docker Compose, Make and Python 3.9+.
+Run the same check as CI with the prerequisites above.
 
 ```sh
 make check-distributed
 ```
 
-The [test](../../scripts/check-callers.py) starts a separate project on
+The [test](docker_test.go) runs against a separate project on
 temporary ports. It stops `sum`, submits a run through A and waits until B
 sees both squares committed. It kills A with `SIGKILL` and starts `sum`.
 B must finish the original run before the test sends another POST. The test
@@ -108,7 +108,7 @@ workflow definitions.
 [Compose](compose.yaml) runs one Redis broker and one MySQL instance.
 Each service has its own schema, user, queue and signing identity.
 Replicas of the same service share those resources. The
-[launcher](../../scripts/quickstart-distributed.sh) generates temporary
+[launcher](run.sh) generates temporary
 Ed25519 keys before Compose starts. Each instance mounts its service's
 private key and the public keyring read-only. [MySQL](../infra/init.sh) provisions
 only schemas, tables and database credentials.

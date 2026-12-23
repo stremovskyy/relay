@@ -41,7 +41,6 @@ service and ID. Ed25519 also checks the private key's embedded public half.
    Relay signs pending outbox messages on send. Messages already queued
    can still have older signatures.
 
-Use `relaykeys` only for local development.
 Manage production keys through the deployment’s secret management process.
 
 ## API authorization

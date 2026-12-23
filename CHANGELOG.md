@@ -46,10 +46,7 @@ services. The [adapter modules](docs/ADAPTERS.md) require Go 1.26+.
 - Declare [shared contracts](docs/API.md#shared-contracts) with a service
   name. Each worker uses `.On(service)` to bind its own copy.
 - Operations and workflows default to `v1`. Each has a `.Version` method.
-- The optional [generator](docs/API.md#optional-code-generation) emits
-  operations and bindings. Add `//relay:plan` for typed plan methods.
-- `relay.NewService` and generated binders return `*relay.Service`. Regenerate
-  existing bindings. Build a worker with
+- `relay.NewService` returns `*relay.Service`. Build a worker with
   `relay.NewNode(config).Service(service).Build()`. One service
   supplies the node name by default. `memory.Config` now takes only a namespace.
 - `node.Start(ctx)` launches a background worker. Use `defer node.Stop()`
@@ -60,8 +57,6 @@ services. The [adapter modules](docs/ADAPTERS.md) require Go 1.26+.
   `client.ForTenant(tenant).WithInput(input).Submit(ctx)` creates a new run.
   Add `WithKey(key)` before `WithInput` to retry safely. `SubmitAtomic` requires
   a key. Workers that only process incoming work can use `NodeBuilder.Workflow`.
-- Generated methods now use `relay.Ref[T]`. Call `relay.Each` and `relay.Field`
-  directly for collections and field access.
 
 ### Workflows
 
@@ -110,5 +105,4 @@ services. The [adapter modules](docs/ADAPTERS.md) require Go 1.26+.
   [Diagnostic exports](docs/SUPPORT.md#report-a-problem) omit identifiers and payloads.
 - An uninitialized run returns `relay.ErrInvalidRun`, including from `Cancel`.
 - Workers reject mismatched signing and verification keys at startup.
-- `make check-security` checks the Go patch level and scans all modules.
-  `make check-consumer` builds a separate module against the local sources.
+- `make check-security` scans the core, adapters, integrations and examples.

@@ -63,6 +63,4 @@ jobs:
           REDIS_ADDR: 127.0.0.1:6379
           MYSQL_DSN: root:integration-only@tcp(127.0.0.1:3306)/relaytest?parseTime=true
           POSTGRES_DSN: postgres://postgres:integration-only@127.0.0.1:5432/relaytest?sslmode=disable
-        run: ./scripts/check-external.sh --integration
-      - name: Build an independent consumer from local module archives
-        run: make check-consumer
+        run: make external

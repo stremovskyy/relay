@@ -17,7 +17,7 @@ make virtualcpu
 ```
 
 For [random worker failures](../../docs/TESTING.md#worker-failure-drills), run
-`CHAOS=1 CHAOS_SERVICE=xor make virtualcpu` with Python 3.9+.
+`CHAOS=1 CHAOS_SERVICE=xor make virtualcpu` with Go 1.26+ installed.
 Run a fresh program and watch the retry counters.
 
 Open [Virtual CPU](http://127.0.0.1:8091) and press **Run program**.
@@ -258,8 +258,8 @@ returns 204. A running program or another resize returns 409.
 
 ## Verify
 
-From the repository root, run the Go tests with Go 1.26+ and the distributed
-check with Docker Compose and Python 3.9+.
+From the repository root, run tests with Go 1.26+. The distributed check
+also uses Docker Compose.
 
 ```sh
 go -C examples/virtualcpu test -race ./...
@@ -267,7 +267,8 @@ make check-virtualcpu
 ```
 
 The [Go tests](machine/machine_test.go) evaluate the wiring locally. The
-[distributed check](check.py) starts a new project on an ephemeral port,
+Before the [distributed check](docker_test.go) runs, the launcher starts a new
+project on an ephemeral port. The check
 stops XOR, observes a pending Redis command and restarts the worker.
 It compares the reported workers to container IDs and every level 9 batch
 to Relay's journal. It verifies replay without new handler attempts,

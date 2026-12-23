@@ -5,21 +5,24 @@ Start in the repository root. Use the smallest check that covers your change.
 | Check | What it exercises | Prerequisites |
 |---|---|---|
 | `go test -v quickstart_test.go` | One workflow and a retry in memory | Go 1.23+ |
-| `make check-core` | Core tests, race detector, formatting, Quickstart, lint and documentation checks | Go, Bash, Make, Python 3.9+ and a C compiler |
+| `make check-core` | Core tests, race detector, formatting, Quickstart and vet | Go, Bash, Make and a C compiler |
 | `make check` | All of the above plus dependency verification, vet and test compilation in all nested modules | Go 1.26+ and the pinned dependencies |
-| `make check-consumer` | Quickstart, retry test and installed generator in a separate module | Run `make check` first |
-| `make check-security` | Toolchain and known vulnerabilities in all modules including tests | [Security prerequisites](#security) |
+| `make check-security` | Scan all modules for known vulnerabilities, including tests | [Security prerequisites](#security) |
 | `make quickstart` | [Sum of squares](../examples/quickstart/main.go) in one process | Go 1.23+ and Make |
-| `make quickstart-distributed` | [Two HTTP callers, two square workers and a sum worker](../examples/distributed/README.md) with Redis and MySQL | Docker Compose and Make |
-| `make check-distributed` | Caller failover, HTTP idempotency and schema isolation on a disposable stack | Docker Compose, Make and Python 3.9+ |
-| `make genesis` | [Interactive 3D simulation](../examples/genesis/README.md) with independently scalable caller, tree and gravity services | Docker Compose, Bash, Make and Python 3.9+ |
+| `make quickstart-distributed` | [Two HTTP callers, two square workers and a sum worker](../examples/distributed/README.md) with Redis and MySQL | Go 1.26+, Docker Compose, Bash and Make |
+| `make check-distributed` | Caller failover, HTTP idempotency and schema isolation on a disposable stack | Same as Distributed Quickstart |
+| `make genesis` | [Interactive 3D simulation](../examples/genesis/README.md) with independently scalable caller, tree and gravity services | Same as Distributed Quickstart |
 | `make check-genesis` | Lose a cached octree mid-step, recover, rescale all three services and compare trajectories | Same as Genesis |
 | `make prism` | [Interactive ray tracing](../examples/prism/README.md) with nested workflows and seven scalable worker groups | Same as Genesis |
 | `make check-prism` | Compare all four ray levels, recover from caller loss and check scalar calls, Stop and timeout | Same as Genesis |
-| `make virtualcpu` | [Virtual CPU](../examples/virtualcpu/README.md) with Redis and PostgreSQL | Same as Genesis |
-| `make check-virtualcpu` | Run all 13 levels, replay, recover the queue and verify scaling and RV32IM assembly | Same as Genesis |
-| `make check-chaos` | Inject four worker faults into each distributed example and verify the results | Docker Compose v2 with Linux containers, Bash, Make and Python 3.9+ |
+| `make virtualcpu` | [Virtual CPU](../examples/virtualcpu/README.md) with Redis and PostgreSQL | Docker Compose, Bash and Make |
+| `make check-virtualcpu` | Run all 13 levels, replay, recover the queue and verify scaling and RV32IM assembly | Virtual CPU prerequisites and Go 1.26+ |
+| `make check-chaos` | Inject four worker faults into each distributed example and verify the results | Same as Distributed Quickstart |
 | `make external` | Integration tests with the race detector, rejecting skipped backend tests | [Four disposable services](#external-modules) |
+
+The Distributed Quickstart, Genesis and Prism launchers build a temporary Go
+program to prepare Ed25519 keys and run the local controller. The launchers
+remove it when the Compose project stops.
 
 ## Worker failure drills
 
@@ -38,7 +41,7 @@ Omit `CHAOS` for normal operation.
 
 Eligible workers are `square` and `sum`, `tree` and `gravity`, the six Prism
 roles from `camera` through `scalar` including `film`, and the ten CPU gates in
-lowercase. The [host controller](../scripts/chaos.py) uses only the current
+lowercase. The [host controller](../examples/infra/host/chaos.go) uses only the current
 demo project. Containers receive no Docker socket. Callers, databases,
 brokers and the assembler stay up. The [handler wrapper](../examples/infra/chaos/chaos.go)
 arms at most one pending error or crash per process. An idle worker will
@@ -69,10 +72,9 @@ go test -run '^$' -fuzz FuzzEnvelopeDecoder -fuzztime 30s -parallel 2 .
 ## Security
 
 Choose a patched release toolchain and install the scanner on your PATH.
-The source compatibility check on Go 1.23 is separate. The release check
-accepts Go 1.26 starting with 1.26.12 and Go 1.27 starting with 1.27.5.
-Review [Go security fixes](https://go.dev/doc/devel/release) before each
-release and use a newer patch within those branches when available.
+For this candidate, use at least Go 1.26.12 or 1.27.5. Review the
+[Go security fixes](https://go.dev/doc/devel/release) before each release
+and use a newer patch within those branches when available.
 
 ```sh
 export GOTOOLCHAIN=go1.27.5
@@ -110,9 +112,9 @@ export POSTGRES_DSN='postgres://postgres:integration-only@127.0.0.1:5432/relayte
 make external
 ```
 
-Verification uses read-only module mode. For an intentional dependency
-update, `make bootstrap-external` runs `go mod tidy` and `go mod verify`
-in every nested module. Review `go.mod` and `go.sum` changes explicitly.
+Verification uses read-only module mode. When updating dependencies, run
+`go mod tidy` and `go mod verify` in the affected module, then review
+its `go.mod` and `go.sum` diff.
 
 ## Journal benchmarks
 
@@ -192,17 +194,9 @@ separately. Keep concurrency, Go version, memory limit and input identical.
 
 ## Publication checks
 
-`python3 scripts/check-public.py` checks Markdown links, heading fragments
-and paired code fences. Use relative paths for local links. Targets must
-stay inside the repository and outside directories excluded from packaging.
-The script skips HTTP, HTTPS and email links. It also checks example imports and
-matches the Go version constant to `VERSION`.
-
-Packaging tests cover checksums, permissions, symlinks and secret files.
-
-Record tools, commands, skipped cases and infrastructure versions in release
-evidence. Keep workstation logs and credentials out of source packages.
-See the [release process](RELEASING.md).
+Review local links and example commands in the release documentation.
+Use the [release process](RELEASING.md#source-packages) to build and verify
+the source archive. Record tool and infrastructure versions alongside results.
 
 ## Remote result exchange
 
@@ -250,10 +244,10 @@ DSNs, the corresponding server cases are skipped.
 The [Quickstart workflow](../.github/workflows/examples.yml) runs
 `make quickstart` with `GOPROXY=off` and `CGO_ENABLED=0` on a clean
 checkout. It checks that the sum of 5² and 12² is 169. A separate job runs
-`make check-distributed`. The [failover test](../scripts/check-callers.py)
+`make check-distributed`. The [failover test](../examples/distributed/docker_test.go)
 kills caller A after both squares have committed, checks the result on B
 and on the restarted A and verifies that each operation ran once.
 The [operation tests](../operation_test.go) exercise plan-free providers,
 windowed calls, duplicate delivery, restart and cancellation before delivery.
-The [schema check](../scripts/check-distributed.sh) verifies the same run
+The [schema check](../examples/distributed/check-schemas.sh) verifies the same run
 ID in each journal and tests all six cross-service reads for access denial.

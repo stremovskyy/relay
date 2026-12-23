@@ -70,7 +70,6 @@ For a [shared contract](API.md#shared-contracts), declare `.Atomic()` in the
 contract package and call `contracts.Activate.On(storage).BindAtomic(activateHandler)`
 in each worker.
 
-The optional [generator](API.md#optional-code-generation) selects it from the method signature.
 For a final step on the caller, Relay commits the business rows, workflow
 result and outgoing messages together. For a remote step, the provider
 commits the business rows and outgoing reply. The caller records workflow

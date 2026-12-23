@@ -1,27 +1,25 @@
 #!/usr/bin/env bash
 set -euo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../../.."
 
 case ${1:-} in
-  genesis) services=caller,tree,gravity ;;
-  prism) services=caller,camera,trace,film,mirror,vector,scalar ;;
+  genesis) services=caller,tree,gravity; port=${GENESIS_PORT:-8090} ;;
+  prism) services=caller,camera,trace,film,mirror,vector,scalar; port=${PRISM_PORT:-8092} ;;
   *) echo "usage: $0 genesis|prism [--check]" >&2; exit 2 ;;
 esac
 
 export COMPOSE_PROJECT_NAME="relay-$1-$$"
 demo=examples/$1
-source scripts/compose-demo.sh
+source examples/infra/host/compose-demo.sh
 
 docker compose --progress quiet up --build --quiet-build --detach
 start_chaos
-trap 'exit 0' INT
-
 if [[ ${2:-} == --check ]]; then
-  python3 "$root/scripts/check-$1.py" || {
+  GOWORK=off go test -mod=readonly -tags relay_demo -run '^TestDockerDemo$' -count=1 -timeout 10m -v . || {
     IFS=, read -ra roles <<< "$services"
     docker compose logs --tail 20 "${roles[@]}"
     exit 1
   }
 else
-  python3 "$root/scripts/$1.py"
+  "$demo_host" dashboard "$port"
 fi

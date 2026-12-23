@@ -6,13 +6,12 @@ checksums. Keep evidence for each check separate from the source package.
 
 ## Required checks
 
-Use a current security patch of Go 1.26 or 1.27. The [security check](TESTING.md#security)
-requires at least 1.26.12 or 1.27.5 respectively. Verify the source, the
-consumer build and all modules from the same checkout.
+Use a current security patch of Go 1.26 or 1.27 and install the scanner
+described in the [testing guide](TESTING.md#security). Run both checks from
+the checkout you plan to release.
 
 ```sh
 RELAY_SQLITE_TEST=1 make check
-make check-consumer
 make check-security
 ```
 
@@ -43,27 +42,8 @@ Run the provider checks against the authorized sandbox and the failover
 drill on the intended replication topology. Record local gateway tests
 and same-host restores separately.
 
-## Run the release gate
-
-The [release script](../scripts/release-check.sh) runs both suites in
-one shell. Export the following variables.
-
-- `MYSQL_DSN` and `POSTGRES_DSN` for the disposable databases.
-- `REDIS_ADDR` and `KAFKA_BROKERS` for the test brokers.
-
-Check the endpoints, install the reviewed `govulncheck` tool and record its
-version and database.
-Only after an authorized maintainer approves the domain and operational
-review, set `RELAY_DOMAIN_REVIEW_APPROVED` to the exact contents of
-`VERSION` without a leading `v`. Keep that approval scoped to this build.
-
-```sh
-make release-check
-```
-
-The script runs the security scan first. After checking prerequisites and
-approval, it runs the core suite with SQLite, Quickstart, external integrations
-and consumer build. Tagging and publication are separate steps.
+Record the reviewer’s approval against the commit and source archive
+checksum before tagging the release.
 
 ## Module publication
 
@@ -73,14 +53,9 @@ adapters. The nested modules under `integration` and `examples` are for
 development only.
 The in-memory Quickstart belongs to the root module.
 
-Before tagging, run `make check-consumer` after `make check`. The check
-stages the core and adapter sources in a temporary file proxy. It builds an
-independent Go module with an isolated module cache and runs Quickstart
-and the retry test. It then installs the CLI tools, generates bindings for
-a temporary interface with `relaygen`, verifies the output and compiles it.
-The check reads third-party dependencies from the Go download cache
-populated by `make check`.
-The candidate's module files and the consumer's module cache stay separate.
+Before tagging, build a separate Go module against the candidate using
+the [local checkout instructions](../README.md#use-relay-in-a-service).
+Add a local replacement for each [adapter](ADAPTERS.md) used by that consumer.
 
 After publication, repeat installation from the public module source in a
 fresh directory without a workspace or local `replace` directives. Verify
@@ -88,17 +63,18 @@ that every adapter tag resolves to the intended core version.
 
 ## Source packages
 
-Use a clean checkout without `.env`, `.relay-keys` or private files.
-Run the following from the repository root. Output goes to a sibling
-directory. `shasum` verifies the ZIP against its companion checksum.
+Review the files tracked in the release commit for credentials, symlinks
+and generated binaries. From a clean checkout of that commit, create the
+ZIP and its checksum in the parent directory.
 
 ```sh
 version=$(cat VERSION)
-make package
-( cd ../relay-source-archives && shasum -a 256 -c "relay-v$version.sha256" )
+archive="relay-v$version.zip"
+(umask 022 && git archive --format=zip --prefix=relay/ --output="../$archive" HEAD)
+(cd .. && shasum -a 256 "$archive" > "relay-v$version.sha256")
+(cd .. && shasum -a 256 -c "relay-v$version.sha256")
 ```
 
-The [packager](../scripts/package.py) normalizes timestamps and permissions
-and generates `MANIFEST-SHA256.txt` inside the ZIP. It rejects symlinks
-and recognized secret filenames. Review the file list and contents before
-distribution and include the [MIT license](../LICENSE).
+The ZIP contains the tracked tree, including the [MIT license](../LICENSE).
+Check the archive contents and run Quickstart from the extracted copy
+before uploading it.

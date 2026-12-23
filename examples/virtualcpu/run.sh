@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 export COMPOSE_PROJECT_NAME="relay-virtualcpu-$$"
-source ../../scripts/chaos.sh
+source ../infra/host/chaos.sh
 random_key() { od -An -N32 -tx1 /dev/urandom | tr -d ' \n'; }
 DB_PASSWORD=$(random_key)
 RELAY_SECRET=$(random_key)
@@ -39,9 +39,11 @@ cleanup() {
   fi
   docker compose --progress quiet down --volumes
   docker image rm "$COMPOSE_PROJECT_NAME-cpu" "$COMPOSE_PROJECT_NAME-assembler" >/dev/null 2>&1 || true
+  remove_host
 }
 trap cleanup EXIT
 trap 'exit 0' INT TERM
+if [[ $RELAY_DEMO_CHAOS == 1 ]]; then prepare_host; fi
 docker compose --progress quiet build cpu assembler
 docker compose --progress quiet up --no-build --detach --wait
 start_chaos
@@ -49,7 +51,8 @@ address=$(docker compose port cpu 8080)
 scale_gates &
 scaler=$!
 if [[ ${1:-} == --check ]]; then
-  PYTHONPATH=../../scripts python3 check.py "http://$address" || {
+  export RELAY_DEMO_URL="http://$address"
+  GOWORK=off go test -mod=readonly -tags relay_demo -run '^TestDockerDemo$' -count=1 -timeout 12m -v . || {
     docker compose logs --tail 10
     exit 1
   }

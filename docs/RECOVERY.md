@@ -86,17 +86,7 @@ For a [shared contract](API.md#shared-contracts), declare `.Reversible()` in
 the contract package. In each worker, use
 `contracts.Allocate.On(storage).Bind(allocateHandler).WithCompensation(releaseHandler)`.
 
-With [code generation](API.md#optional-code-generation), declare both
-methods on the same interface and name the compensator with `//relay:undo`.
-
-```go
-//relay:undo Release
-Allocate(relay.Call, Request) (Resource, error)
-Release(relay.Call, relay.Compensation[Request, Resource]) (relay.Unit, error)
-```
-
 For reversible SQL work, use `Local` inside a managed handler.
-The generator rejects `//relay:undo` on a `relay.Transaction` method.
 
 Once all required services have responded, Relay checks that every step
 that made a confirmed change has a compensator. If any are missing, Relay

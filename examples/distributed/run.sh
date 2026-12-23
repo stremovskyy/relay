@@ -1,11 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 
 export COMPOSE_PROJECT_NAME=relay-quickstart-$$
 demo=examples/distributed
-services=caller,square,sum
-source scripts/compose-demo.sh
+source examples/infra/host/compose-demo.sh
 
 if [[ ${1:-} == --check ]]; then
   export CALLER_A_PORT=0 CALLER_B_PORT=0
@@ -14,11 +13,11 @@ fi
 docker compose --progress quiet up --build --quiet-build --detach
 start_chaos
 if [[ ${1:-} == --check ]]; then
-  python3 ../../scripts/check-callers.py || {
+  GOWORK=off go test -mod=readonly -tags relay_demo -run '^TestDockerDemo$' -count=1 -timeout 4m -v . || {
     docker compose logs --no-color caller-a caller-b square sum
     exit 1
   }
-  docker compose exec -T mysql bash -s < ../../scripts/check-distributed.sh
+  docker compose exec -T mysql bash -s < check-schemas.sh
   exit
 fi
 

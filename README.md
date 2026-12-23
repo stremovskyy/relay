@@ -105,7 +105,8 @@ worker bindings and computation in each demo.
 
 ## Distributed Quickstart
 
-Run the same calculation with Docker Compose from the repository root.
+Run the same calculation from the repository root with Docker Compose.
+See the [distributed example](examples/distributed/README.md) for setup.
 
 ```sh
 make quickstart-distributed
@@ -143,7 +144,7 @@ make genesis
 
 Open [the local dashboard](http://127.0.0.1:8090) and press **Run simulation**.
 Use **Worker** colors to see how Redis and Relay distribute the blocks.
-The demo requires Docker Compose, Make, Bash and Python 3.9+.
+See the [Genesis guide](examples/genesis/README.md) for setup and controls.
 
 ## Prism
 
@@ -158,9 +159,8 @@ make prism
 Open [the light laboratory](http://127.0.0.1:8092). Switch to **Workers**
 to see which instances computed each colour channel. Choose **Scalar lab**
 to distribute every ray or **One by one** to submit a separate call for
-each scalar operation in normalization and reflection. The demo uses Docker
-Compose, Make, Bash and Python 3.9+. Run `make check-prism` to compare
-renders before and after losing a caller.
+each scalar operation in normalization and reflection. Run `make check-prism`
+to compare renders before and after losing a caller.
 
 ## Virtual CPU
 
@@ -258,6 +258,6 @@ or [reopen the run](docs/API.md#submit-observe-and-recover) by ID.
 
 - [Quickstart source](examples/quickstart/main.go) · [Payment workflow](docs/PAYMENT.md)
 - [Timers and business deadlines](docs/API.md#timers-and-business-deadlines) · [Operation retries](docs/API.md#operation-retries)
-- [API and code generation](docs/API.md) · [Adapters](docs/ADAPTERS.md) · [Architecture](docs/ARCHITECTURE.md)
+- [API](docs/API.md) · [Adapters](docs/ADAPTERS.md) · [Architecture](docs/ARCHITECTURE.md)
 - [Troubleshooting and diagnostics](docs/SUPPORT.md) · [Recovery](docs/RECOVERY.md) · [Operations](docs/OPERATIONS.md)
 - [Contributing](CONTRIBUTING.md) · [Testing](docs/TESTING.md) · [Releasing](docs/RELEASING.md) · [Changelog](CHANGELOG.md)

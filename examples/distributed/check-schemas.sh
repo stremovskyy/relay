@@ -7,8 +7,8 @@ mysql_as_service() {
     -h127.0.0.1 -u "$user" -D "$service" -NB -e "$1"
 }
 
-if command -v relaykeys >/dev/null || [[ -e /run/secrets/private.key || -e /run/secrets/trusted.json ]]; then
-  echo "MySQL has access to Relay signing material or the key generator" >&2
+if [[ -e /run/secrets/private.key || -e /run/secrets/trusted.json ]]; then
+  echo "MySQL has access to Relay signing material" >&2
   exit 1
 fi
 

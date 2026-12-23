@@ -138,7 +138,7 @@ func configure(
 	}, nil
 }
 
-// relaykeys writes one base64 private key per service and a shared public keyring.
+// The demo launcher mounts the service's private key and shared public keyring.
 func signingIdentity(service string) (*security.Ed25519, error) {
 	encoded, err := os.ReadFile("/run/secrets/private.key")
 	if err != nil {

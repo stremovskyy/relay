@@ -4,15 +4,15 @@ Trace a reflection from a glass sphere all the way to the workers that
 multiplied two numbers. The image, diagnostics and arithmetic come from
 the same Go renderer.
 
-From the repository root, with Make, Bash, Docker Compose v2 with
-`scale` support and Python 3.9+ installed, run
+From the repository root, with Go 1.26+, Make, Bash and Docker Compose v2
+with `scale` support, run
 
 ```sh
 make prism
 ```
 
 For [random worker failures](../../docs/TESTING.md#worker-failure-drills), run
-`CHAOS=1 CHAOS_SERVICE=trace make prism` with Python 3.9+.
+`CHAOS=1 CHAOS_SERVICE=trace make prism`.
 Choose a long render and watch which workers wait for Trace.
 
 Open [the light laboratory](http://127.0.0.1:8092). The first frame

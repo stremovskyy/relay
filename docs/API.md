@@ -4,7 +4,7 @@ The [sum of squares example](../examples/quickstart/main.go) uses `import "githu
 
 | Task | API |
 |---|---|
-| Describe work | [Operations and plans](#plans) or [optional code generation](#optional-code-generation) |
+| Describe work | [Shared contracts](#shared-contracts) and [plans](#plans) |
 | Wait for a time or callback | [Timers and business deadlines](#timers-and-business-deadlines) |
 | Bound attempts and retries | [`WithAttemptTimeout` and `WithRetry`](#operation-retries) |
 | Find runs or retire old payloads | [`ListRuns` and `Prune`](OPERATIONS.md#retention) |
@@ -69,54 +69,6 @@ contracts.Save.On(payments).BindAtomic(saveHandler)
 `NodeBuilder.Build` rejects missing, nil or duplicate handlers and mismatched
 transaction or compensation modes. Finish local registration before
 building workflows or creating nodes. Both keep their own settings.
-
-### Optional code generation
-
-If several workers share Go interfaces, `relaygen` can derive their operations
-and bindings from one file. Consider a payment service with one method.
-
-```go
-//relay:service banker
-type Banker interface {
-    Charge(relay.Call, Request) (Charged, error)
-}
-```
-
-This generates `BankerChargeOperation` for the plan and `BindBanker` for the worker.
-The default operation ID is `banker/charge@v1`. Only the first letter of the
-method name is lowercased.
-
-Add `//relay:plan Create Request Active` to generate plan methods.
-For a service method with several arguments, the generator combines the
-inputs into one typed object. Methods return `relay.Ref[T]`.
-Use `relay.Field` to select a JSON field. For a collection of workspace
-IDs, `relay.Each(p.Builder, StorageAllocateOperation, ids)` uses the same
-builder as `p.Storage.Allocate`. [Submit the workflow](#submit-observe-and-recover)
-through the registered client scoped to the caller’s tenant.
-
-| Directive | Where to put it | Meaning |
-|---|---|---|
-| `//relay:service banker` | Above an interface | Set the service ID |
-| `//relay:op register v2` | Above a method | Override the operation name and version |
-| `//relay:readonly` | Above a method | Declare that the operation has no mutable business effects |
-| `//relay:undo Release` | Above a managed method | Name the [compensator](RECOVERY.md#explicit-compensations) in the same interface |
-| `//relay:plan Create Request Active` | Contract file | Add `CreatePlan`, `DefineCreate`, `MustCreate` and service methods |
-
-Keep annotated interfaces in one file and import the SDK as `relay`.
-With `//relay:plan`, the names `Builder` and `Input` are reserved for plan fields.
-Embedded and generic service interfaces and variadic methods are unsupported.
-Bindings reject nil and typed-nil implementations.
-
-Run these commands in the directory containing your `contracts.go`.
-The first writes `relay_gen.go`. The second checks it without writing files.
-
-```sh
-go run github.com/stremovskyy/relay/cmd/relaygen
-go run github.com/stremovskyy/relay/cmd/relaygen -check
-```
-
-Commit the generated file with its contract. Consumers can build it with
-`go build`.
 
 ## Plans
 
@@ -441,18 +393,6 @@ It can change even when the status sequence stays the same.
 `run.Snapshot(ctx)` expands all projected steps and can include the full business
 result. `node.Inspect` expands the projection and reads the full local
 history without the result. Keep both views private.
-
-## Static analysis
-
-To check the example handlers, run
-
-```sh
-go run ./cmd/relaylint ./examples/quickstart
-```
-
-`relaylint` checks handler syntax for ignored managed errors and goroutines.
-It cannot follow every call into helper functions. Run `go vet` and the
-race detector as well.
 
 ## Journal-only clients
 

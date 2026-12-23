@@ -24,7 +24,7 @@ jobs:
           go-version: ${{ matrix.go }}
           cache: false
       - run: sudo apt-get update && sudo apt-get install -y libsqlite3-dev
-      - run: RELAY_SQLITE_TEST=1 ./scripts/check.sh
+      - run: RELAY_SQLITE_TEST=1 make check-core
       - run: go test -run '^$' -fuzz FuzzEnvelopeDecoder -fuzztime 10s -parallel 2 .
       - name: Scan core, adapters, integrations and examples
         run: |

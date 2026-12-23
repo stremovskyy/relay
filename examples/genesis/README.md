@@ -7,7 +7,7 @@ block sizes and worker counts.
 
 ## Start
 
-Use Docker Compose with `docker compose scale`, Make, Bash and Python 3.9+
+Use Go 1.26+, Docker Compose with `docker compose scale`, Make and Bash
 on a local Docker host. From the repository root, run
 
 ```sh
@@ -15,7 +15,7 @@ make genesis
 ```
 
 For [random worker failures](../../docs/TESTING.md#worker-failure-drills), run
-`CHAOS=1 CHAOS_SERVICE=gravity make genesis` with Python 3.9+.
+`CHAOS=1 CHAOS_SERVICE=gravity make genesis`.
 Press Run and watch the block assignments across replicas.
 
 Open [Genesis](http://127.0.0.1:8090). Use `GENESIS_PORT=9090 make genesis`
@@ -122,7 +122,7 @@ acceleration payload triggers a separate `restore-vectors` run for just
 the missing blocks. The caller checks the original signed digests again
 before committing a page. Recovery runs cannot advance the world.
 
-The [local launcher](../../scripts/genesis.py) serves the dashboard on
+The [local dashboard](../infra/host/dashboard.go) listens on
 loopback and calls Docker Compose to scale the three application services.
 No container receives the Docker socket. Use the demo locally. It has no
 account or tenant authentication.
@@ -170,7 +170,7 @@ go -C examples/genesis test -v -run TestAccuracy ./model
 go -C examples/genesis test -run '^$' -bench BenchmarkStep -benchmem -cpu 1 ./model
 ```
 
-Run the [recovery test](../../scripts/check-genesis.py) with Docker.
+Run the [recovery test](docker_test.go) with Docker.
 
 ```sh
 make check-genesis

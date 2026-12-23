@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-// Test oracle for wiring. Only tests bypass transport. check.py sends the
+// Test oracle for wiring. Only tests bypass transport. The Docker test sends the
 // same programs to separate processes using Redis and inspects the journals.
 func evaluate(_ context.Context, kind, key string, in []Pins) ([]Signal, string, bool, error) {
 	out := make([]Signal, len(in))
